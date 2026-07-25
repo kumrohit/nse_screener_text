@@ -1109,6 +1109,133 @@ function renderCohortScorecard(p){
     ${retHtml}`;
 }
 
+// ---------------------------------------------------------------- pairs (ROADMAP Item 21)
+// Sector-restricted pairs discovery/monitoring — a genuinely separate
+// engine from the single-symbol screener (see screener/pairs.py's own
+// module docstring for why), so this section deliberately doesn't
+// reuse the match/cohort rendering above beyond the generic spark()
+// sparkline renderer, which already accepts an arbitrary series+levels
+// shape and needs no pairs-specific changes at all.
+let PAIRS_LIST=[], PAIRS_SIGNALS=[], PAIRS_VIEW="list", PAIRS_METHOD="distance",
+    PAIRS_EXPANDED=null, PAIRS_SPREAD_CACHE={};
+
+function togglePairs(){
+  const p=$("pairsPanel"), opening=p.style.display==="none";
+  p.style.display=opening?"block":"none";
+  $("btnPairs").textContent=opening?"hide pairs":"🔗 pairs";
+  if(opening){ PAIRS_VIEW="list"; loadPairsList(); }
+}
+
+async function loadPairsList(){
+  const p=$("pairsPanel");
+  p.innerHTML=`<div class="pdesc" style="display:block">forming pairs (first run can take a moment)…</div>`;
+  try{
+    const j=await api("/api/pairs");
+    PAIRS_LIST=j.pairs;
+    renderPairsPanel();
+  }catch(e){
+    p.innerHTML=`<div class="pdesc" style="display:block">Could not load pairs: ${e.message||e}</div>`;
+  }
+}
+
+async function loadPairsScreen(){
+  const p=$("pairsPanel");
+  p.innerHTML=`<div class="pdesc" style="display:block">screening…</div>`;
+  try{
+    const j=await api(`/api/pairs/screen?method=${PAIRS_METHOD}`);
+    PAIRS_SIGNALS=j.pairs;
+    renderPairsPanel();
+  }catch(e){
+    p.innerHTML=`<div class="pdesc" style="display:block">Could not screen pairs: ${e.message||e}</div>`;
+  }
+}
+
+function pairsSetView(view){ PAIRS_VIEW=view; PAIRS_EXPANDED=null;
+  view==="screen" ? loadPairsScreen() : renderPairsPanel(); }
+function pairsSetMethod(method){ PAIRS_METHOD=method; loadPairsScreen(); }
+
+async function togglePairDetail(short, long){
+  const key=short+"/"+long;
+  if(PAIRS_EXPANDED===key){ PAIRS_EXPANDED=null; renderPairsPanel(); return }
+  PAIRS_EXPANDED=key;
+  renderPairsPanel();
+  if(!PAIRS_SPREAD_CACHE[key]){
+    try{
+      PAIRS_SPREAD_CACHE[key]=await api(`/api/pairs/spread?short=${short}&long=${long}`);
+    }catch(e){ PAIRS_SPREAD_CACHE[key]={error:e.message||String(e)} }
+    if(PAIRS_EXPANDED===key) renderPairsPanel();
+  }
+}
+
+// a minimal always-valid spec, purely to satisfy /api/chart's
+// dsl.validate() call — irrelevant to what the chart actually shows
+// (pairs have no DSL spec of their own to pass instead)
+const PAIRS_CHART_SPEC={logic:"AND", conditions:[{type:"trend", direction:"up"}]};
+
+function renderPairDetail(row){
+  const key=row.short_leg+"/"+row.long_leg;
+  const sp=PAIRS_SPREAD_CACHE[key];
+  const sparkHtml = !sp ? `<div class="mini">loading spread…</div>`
+    : sp.error ? `<div class="mini">spread unavailable: ${sp.error}</div>`
+    : spark({spark:{...sp, series:{}}});
+  return `<div style="padding:8px 10px;border-top:1px dashed var(--line);background:var(--panel-2,transparent)">
+    <div class="mini">hedge ratio ${row.hedge_ratio}  ·  ADF p ${row.adf_p}  ·  SSD ${row.ssd}  ·  `+
+      `half-life ${row.half_life ?? "—"}${row.half_life_tradable?"":" (outside 5–40 tradable band)"}  ·  `+
+      `convergence ${row.convergence_rate!==null?(row.convergence_rate*100).toFixed(0)+"%":"—"} `+
+      `(${row.n_excursions} excursion${row.n_excursions===1?"":"s"})</div>
+    <div class="mini" style="margin-top:4px">formation mean ${row.spread_mean}  ±2σ band `+
+      `[${(row.spread_mean-2*row.spread_std).toFixed(4)}, ${(row.spread_mean+2*row.spread_std).toFixed(4)}]  `+
+      `as of ${row.formation_end}</div>
+    <div style="margin-top:6px">${sparkHtml}</div>
+    <div style="margin-top:6px">
+      <button class="btnsm" onclick="openChart('${row.short_leg}', PAIRS_CHART_SPEC)" type="button">chart: ${row.short_leg} (short leg)</button>
+      <button class="btnsm" onclick="openChart('${row.long_leg}', PAIRS_CHART_SPEC)" type="button">chart: ${row.long_leg} (long leg)</button>
+    </div>
+  </div>`;
+}
+
+function renderPairsPanel(){
+  const p=$("pairsPanel");
+  const rows = PAIRS_VIEW==="screen" ? PAIRS_SIGNALS : PAIRS_LIST;
+  const listRows = rows.map(r=>{
+    const key=r.short_leg+"/"+r.long_leg;
+    const sigCols = PAIRS_VIEW==="screen"
+      ? `<td style="padding:5px 8px">${r.z_now>0?"+":""}${r.z_now}</td>`+
+        `<td style="padding:5px 8px">${r.days_in_signal}d</td>`+
+        `<td style="padding:5px 8px">${r.tradeable?"":"<span class=\"mini\" style=\"color:var(--red,#c33)\">UNTRADEABLE-THIS-SIDE</span> "}${r.direction}</td>`
+      : `<td style="padding:5px 8px" colspan="3">${r.half_life?.toFixed?r.half_life.toFixed(1)+"-bar half-life":"—"}  ·  `+
+        `${r.adf_p<0.05?"cointegrated (p<0.05)":"not cointegrated"}</td>`;
+    return `<tr style="border-bottom:1px dashed var(--line);cursor:pointer" onclick="togglePairDetail('${r.short_leg}','${r.long_leg}')">
+      <td style="padding:5px 8px">${r.pair}</td>
+      <td style="padding:5px 8px">${r.sector}</td>
+      ${sigCols}
+    </tr>${PAIRS_EXPANDED===key?`<tr><td colspan="5">${renderPairDetail(r)}</td></tr>`:""}`;
+  }).join("");
+  const header = PAIRS_VIEW==="screen"
+    ? `<th style="padding:5px 8px">z</th><th style="padding:5px 8px">days</th><th style="padding:5px 8px">direction</th>`
+    : `<th style="padding:5px 8px" colspan="3">half-life / cointegration</th>`;
+  p.innerHTML=`
+    <div class="pdesc" style="display:block">
+      🔗 <b>Pairs</b> — sector-restricted, short-leg-in-F&O constrained. Discovery/monitoring only:
+      execution, sizing and P&L are pairstrader's job, not this screener's (see LITERATURE.md §11).
+    </div>
+    <div style="margin-top:8px">
+      <button class="btnsm" onclick="pairsSetView('list')" ${PAIRS_VIEW==="list"?'style="font-weight:600"':""} type="button">all formed pairs</button>
+      <button class="btnsm" onclick="pairsSetView('screen')" ${PAIRS_VIEW==="screen"?'style="font-weight:600"':""} type="button">live signals (|z|≥2)</button>
+      ${PAIRS_VIEW==="screen"?`
+      <select onchange="pairsSetMethod(this.value)" style="margin-left:8px">
+        <option value="distance" ${PAIRS_METHOD==="distance"?"selected":""}>rank: distance (SSD)</option>
+        <option value="cointegration" ${PAIRS_METHOD==="cointegration"?"selected":""}>rank: cointegration (ADF)</option>
+      </select>`:""}
+    </div>
+    <table style="width:100%;border-collapse:collapse;font-family:var(--sans);font-size:12px;margin-top:8px">
+      <thead><tr style="border-bottom:1px solid var(--line);text-align:left;color:var(--muted)">
+        <th style="padding:5px 8px">pair (short / long)</th><th style="padding:5px 8px">sector</th>${header}
+      </tr></thead>
+      <tbody>${listRows || `<tr><td colspan="5" class="mini" style="padding:8px">no pairs yet — click "all formed pairs" or check back after the universe has sector data</td></tr>`}</tbody>
+    </table>`;
+}
+
 async function init(){
   try{
     BUILTIN_PRESETS = await api("/api/presets");

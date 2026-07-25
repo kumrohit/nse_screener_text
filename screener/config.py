@@ -66,6 +66,19 @@ def indicator_store(universe_id: str = DEFAULT_UNIVERSE) -> Path:
     return universe_dir(universe_id) / "indicators.parquet"
 
 
+def pairs_store(universe_id: str = DEFAULT_UNIVERSE) -> Path:
+    """ROADMAP Item 21 — one pairs-formation cache per universe, same
+    convention as `indicator_store`. See `screener/pairs.py`."""
+    return universe_dir(universe_id) / "pairs.parquet"
+
+
+def fno_list_file() -> Path:
+    """ROADMAP Item 21 — NSE's F&O-eligible underlying list (the
+    short-leg constraint), exchange-wide, not per-universe — one file,
+    same flat-`data/` convention as `BHAVCOPY_STORE` above."""
+    return DATA_DIR / "fno_eligible.csv"
+
+
 # Kept as plain attributes (not just the functions above) so existing
 # `monkeypatch.setattr(config, "PRICE_STORE", ...)`-style test fixtures
 # keep working unchanged — the functions defer to these for the default

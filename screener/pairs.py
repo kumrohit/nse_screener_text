@@ -1,0 +1,476 @@
+"""Pairs discovery engine (ROADMAP Item 21, v0.19).
+
+Division of labour (the architecture decision — see ROADMAP.md Item 21
+and TECHNICAL_DESIGN.md §12o): this module DISCOVERS and MONITORS
+pairs — formation stats, live z-scores, entry signals, evidence trails.
+A separate repo, pairstrader, owns the strategy: execution, sizing,
+stops, P&L. Integration is a CSV export (`export_pairstrader_csv`)
+pairstrader ingests. There is deliberately NO pairs P&L backtest here
+— `convergence_diagnostic()` below is a screening-quality stat (did
+past excursions revert, historically), not a strategy backtest (no
+fills, no costs, no compounding — the same posture `cohorts.py` and
+`backtest.py` already take toward *single-symbol* filters, applied
+here to pairs).
+
+This is a genuinely separate engine from the single-symbol DSL
+(`dsl.py`/`evaluator.py`) on purpose: a pair condition (two prices, a
+hedge ratio, a spread z-score) doesn't fit per-symbol evaluation, and
+forcing it in would damage both — same reasoning that already kept the
+cohort tracker and backtester as their own modules rather than DSL
+condition types.
+
+Formation methodology — locked, see ROADMAP.md Item 21:
+
+  Candidate set        Same-sector pairs only (needs `industry` data —
+                        nifty500 only until nse_full gets sector
+                        mapping), both legs above the universe's
+                        liquidity gate, and at least one leg F&O-
+                        eligible (the short-leg constraint — Indian
+                        markets have no uncovered equity short
+                        selling, so the short leg of a pair MUST have
+                        single-stock futures/options).
+  Two ranking methods   Both computed for every surviving pair, not
+                        two separate formation runs: (a) distance —
+                        SSD between normalised cumulative return series
+                        (Gatev, Goetzmann & Rouwenhorst 2006); (b)
+                        cointegration — Engle-Granger OLS hedge ratio +
+                        ADF test on the residual. Which one a caller
+                        ranks/filters by is a presentation choice on
+                        top of one shared stats table, not a
+                        structural fork.
+  Half-life             OU mean-reversion half-life fit on the spread
+                        (the SAME spread the cointegration regression
+                        produces, reused rather than a second
+                        construction) — a tradability band [5, 40]
+                        bars is flagged, not silently dropped.
+  Convergence diagnostic  Of historical |z| >= 2 excursions in the
+                        formation window, the fraction that reverted
+                        to |z| <= 0.5 within 20 bars. Screening-quality
+                        only — see the module docstring above.
+  Frozen formation stats  spread mean/std and the hedge ratio are
+                        computed once over the formation window and
+                        frozen — the live z-score always measures
+                        against that frozen baseline, the same
+                        "dates/stats frozen at signal time" discipline
+                        `cohorts.py` already established for single-
+                        symbol milestones.
+"""
+from __future__ import annotations
+
+import itertools
+import json
+
+import numpy as np
+import pandas as pd
+
+from . import backtest, config
+
+FORMATION_WINDOW = 252
+ENTRY_Z = 2.0
+CONVERGENCE_ENTRY_Z = 2.0
+CONVERGENCE_EXIT_Z = 0.5
+CONVERGENCE_LOOKAHEAD = 20
+HALF_LIFE_BAND = (5, 40)
+ADF_P_GATE = 0.05
+SCHEMA_VERSION = 1
+
+# Pairs formation needs real sector/industry classification — only
+# nifty500 carries it today (see evaluator.SECTOR_DEPENDENT_TYPES /
+# sector_data_gap_warning for the identical gap on the DSL side).
+# Unlike that soft per-condition warning, this is a hard gate: a pairs
+# run on a universe with no sector data would silently produce zero
+# candidate pairs, which is worse than refusing outright.
+SUPPORTED_UNIVERSES = ("nifty500",)
+
+
+class PairsUniverseError(ValueError):
+    pass
+
+
+def _require_sector_data(universe_id: str, universe_df: pd.DataFrame) -> None:
+    if universe_id not in SUPPORTED_UNIVERSES:
+        raise PairsUniverseError(
+            f"pairs discovery needs sector/industry data, only present "
+            f"on {SUPPORTED_UNIVERSES!r} today — got {universe_id!r}")
+    if "industry" not in universe_df.columns or \
+            not universe_df["industry"].notna().any():
+        raise PairsUniverseError(
+            f"universe {universe_id!r} has no sector/industry data — "
+            "pairs formation would silently produce zero candidates")
+
+
+# ------------------------------------------------------------ candidate pairs
+def _candidate_pairs(universe_df: pd.DataFrame) -> list[tuple[str, str, str]]:
+    """[(symbol_a, symbol_b, sector), ...] — every unordered pair of
+    symbols sharing a non-null sector, sorted for determinism (stable
+    test fixtures, stable cache content)."""
+    out = []
+    for sector, grp in universe_df.dropna(subset=["industry"]).groupby(
+            "industry"):
+        symbols = sorted(grp["symbol"].tolist())
+        for a, b in itertools.combinations(symbols, 2):
+            out.append((a, b, sector))
+    return sorted(out)
+
+
+def _passes_liquidity(panel: pd.DataFrame, min_turnover_cr: float) -> bool:
+    if not min_turnover_cr:
+        return True
+    med = panel["turnover_cr"].tail(20).median()
+    return bool(pd.notna(med) and med >= min_turnover_cr)
+
+
+def _resolve_short_long(symbol_a: str, symbol_b: str,
+                        fno_symbols: set[str],
+                        panels: dict[str, pd.DataFrame],
+                        require_fno: bool = True
+                        ) -> tuple[str, str] | None:
+    """Which leg is the designated short (F&O-eligible), which is the
+    designated long. `None` if neither leg is F&O-eligible AND
+    `require_fno` is True (the default) — the pair is untradeable
+    regardless of any future signal, so it's dropped at formation
+    rather than carried forward only to always show
+    UNTRADEABLE-THIS-SIDE. With `require_fno=False` (the locked spec's
+    own "constraint toggleable but ON by default" — an exploratory mode
+    for surfacing the full statistically-ranked universe regardless of
+    current tradability) a neither-eligible pair is kept, falling
+    through to the same tie-break as the both-eligible case below, on
+    the understanding that neither direction is actually shortable
+    today. Both/neither-eligible tie-break: higher recent median
+    turnover becomes the short leg — an arbitrary but documented,
+    reproducible convention (the locked spec names "that leg" singular,
+    i.e. assumes exactly one designated short per pair; this is this
+    implementation's own resolution of the tie case, not specified in
+    the locked text)."""
+    a_ok, b_ok = symbol_a in fno_symbols, symbol_b in fno_symbols
+    if a_ok and not b_ok:
+        return symbol_a, symbol_b
+    if b_ok and not a_ok:
+        return symbol_b, symbol_a
+    if not a_ok and not b_ok and require_fno:
+        return None
+    turn_a = panels[symbol_a]["turnover_cr"].tail(20).median()
+    turn_b = panels[symbol_b]["turnover_cr"].tail(20).median()
+    if pd.isna(turn_a) or pd.isna(turn_b) or turn_b > turn_a:
+        return symbol_b, symbol_a
+    return symbol_a, symbol_b
+
+
+# ------------------------------------------------------------ formation stats
+def _ssd(norm_a: pd.Series, norm_b: pd.Series) -> float:
+    """Sum of squared differences between two cumulative-return series
+    normalised to 1.0 at the start of the window (Gatev, Goetzmann &
+    Rouwenhorst 2006's distance measure)."""
+    return float(((norm_a - norm_b) ** 2).sum())
+
+
+def _engle_granger(short_px: pd.Series, long_px: pd.Series
+                   ) -> tuple[float, float, float, pd.Series]:
+    """OLS short_px = intercept + hedge_ratio * long_px + spread, then
+    an ADF test on the residual spread. short_px is deliberately the
+    dependent variable — it's the leg that actually gets shorted in the
+    trade, so hedge_ratio reads directly as "units of the long leg per
+    unit of the short leg." Returns (hedge_ratio, intercept, adf_p,
+    spread)."""
+    from statsmodels.tsa.stattools import adfuller
+
+    x = np.column_stack([np.ones(len(long_px)), long_px.to_numpy()])
+    y = short_px.to_numpy()
+    coeffs, *_ = np.linalg.lstsq(x, y, rcond=None)
+    intercept, hedge_ratio = float(coeffs[0]), float(coeffs[1])
+    spread = short_px - (intercept + hedge_ratio * long_px)
+    adf_p = float(adfuller(spread.to_numpy(), autolag="AIC")[1])
+    return hedge_ratio, intercept, adf_p, spread
+
+
+def _half_life(spread: pd.Series) -> float | None:
+    """OU mean-reversion half-life: regress d(spread) on lagged spread
+    level (Delta spread_t = lambda * spread_{t-1} + const + eps);
+    half-life = -ln(2)/lambda. None if the fit isn't mean-reverting
+    (lambda >= 0) — the [5, 40]-bar tradability band is applied by the
+    caller, not here, so a non-mean-reverting fit is reported as None
+    rather than silently coerced into the band."""
+    lagged = spread.shift(1).dropna()
+    delta = spread.diff().dropna()
+    lagged = lagged.loc[delta.index]
+    x = np.column_stack([np.ones(len(lagged)), lagged.to_numpy()])
+    y = delta.to_numpy()
+    coeffs, *_ = np.linalg.lstsq(x, y, rcond=None)
+    lam = float(coeffs[1])
+    if lam >= 0:
+        return None
+    return float(-np.log(2) / lam)
+
+
+def _convergence_diagnostic(z: pd.Series, entry: float = CONVERGENCE_ENTRY_Z,
+                            exit_: float = CONVERGENCE_EXIT_Z,
+                            lookahead: int = CONVERGENCE_LOOKAHEAD
+                            ) -> tuple[float | None, int]:
+    """Of every excursion where |z| first crosses >= entry (a maximal
+    run counted once at its start, not once per bar it stays extreme),
+    the fraction that reverts to |z| <= exit_ within `lookahead` bars.
+    Returns (rate, n_excursions) — rate is None if there were no
+    excursions to measure (not zero, which would falsely read as "it
+    never reverts")."""
+    extreme = (z.abs() >= entry).to_numpy()
+    starts = [i for i in range(len(extreme))
+             if extreme[i] and (i == 0 or not extreme[i - 1])]
+    if not starts:
+        return None, 0
+    zn = z.to_numpy()
+    reverted = 0
+    for i in starts:
+        window = zn[i + 1: i + 1 + lookahead]
+        if len(window) and (np.abs(window) <= exit_).any():
+            reverted += 1
+    return reverted / len(starts), len(starts)
+
+
+# ------------------------------------------------------------ formation
+def form_pairs(universe_id: str, panels: dict[str, pd.DataFrame],
+               universe_df: pd.DataFrame, min_turnover_cr: float,
+               fno_symbols: set[str],
+               formation_window: int = FORMATION_WINDOW,
+               require_fno: bool = True) -> pd.DataFrame:
+    """One row per surviving candidate pair — both ranking methods'
+    stats computed for every row (ranking/filtering by one or the
+    other is a presentation choice made downstream, not here). Empty
+    DataFrame (with the right columns) if nothing survives, never an
+    error for "zero pairs today" — same posture as `run_screen`
+    returning an empty result. `require_fno` (default True, matching
+    the locked spec's "constraint toggleable but ON by default"): when
+    False, pairs with neither leg F&O-eligible are kept rather than
+    excluded — see `_resolve_short_long`'s docstring."""
+    _require_sector_data(universe_id, universe_df)
+    cols = ["symbol_a", "symbol_b", "sector", "short_leg", "long_leg",
+           "both_fno", "hedge_ratio", "intercept", "adf_p", "ssd",
+           "half_life", "half_life_tradable", "convergence_rate",
+           "n_excursions", "spread_mean", "spread_std", "n_bars",
+           "formation_end"]
+    rows = []
+    for symbol_a, symbol_b, sector in _candidate_pairs(universe_df):
+        if symbol_a not in panels or symbol_b not in panels:
+            continue
+        panel_a, panel_b = panels[symbol_a], panels[symbol_b]
+        if not (_passes_liquidity(panel_a, min_turnover_cr)
+               and _passes_liquidity(panel_b, min_turnover_cr)):
+            continue
+        legs = _resolve_short_long(symbol_a, symbol_b, fno_symbols, panels,
+                                   require_fno=require_fno)
+        if legs is None:
+            continue
+        short_leg, long_leg = legs
+
+        common = panel_a.index.intersection(panel_b.index)
+        if len(common) < formation_window:
+            continue
+        window = common[-formation_window:]
+        close_short = panels[short_leg].loc[window, "close"]
+        close_long = panels[long_leg].loc[window, "close"]
+        if close_short.isna().any() or close_long.isna().any():
+            continue
+
+        norm_a = panel_a.loc[window, "close"] / panel_a.loc[window[0], "close"]
+        norm_b = panel_b.loc[window, "close"] / panel_b.loc[window[0], "close"]
+        ssd = _ssd(norm_a, norm_b)
+
+        hedge_ratio, intercept, adf_p, spread = _engle_granger(
+            close_short, close_long)
+        half_life = _half_life(spread)
+        tradable_hl = (half_life is not None
+                       and HALF_LIFE_BAND[0] <= half_life <= HALF_LIFE_BAND[1])
+        spread_mean, spread_std = float(spread.mean()), float(spread.std())
+        z = ((spread - spread_mean) / spread_std if spread_std
+            else pd.Series(np.nan, index=spread.index))
+        conv_rate, n_exc = _convergence_diagnostic(z)
+
+        rows.append({
+            "symbol_a": symbol_a, "symbol_b": symbol_b, "sector": sector,
+            "short_leg": short_leg, "long_leg": long_leg,
+            "both_fno": symbol_a in fno_symbols and symbol_b in fno_symbols,
+            "hedge_ratio": hedge_ratio, "intercept": intercept,
+            "adf_p": adf_p, "ssd": ssd, "half_life": half_life,
+            "half_life_tradable": tradable_hl,
+            "convergence_rate": conv_rate, "n_excursions": n_exc,
+            "spread_mean": spread_mean, "spread_std": spread_std,
+            "n_bars": len(window), "formation_end": str(window[-1].date()),
+        })
+    return pd.DataFrame(rows, columns=cols)
+
+
+def rank_pairs(formed: pd.DataFrame, method: str = "distance") -> pd.DataFrame:
+    """A sorted VIEW of `form_pairs()`'s output — both methods' stats
+    already exist on every row; this only orders them. "cointegration"
+    additionally filters to the ADF gate (p < 0.05), since ranking by
+    a p-value that failed the gate isn't a meaningful ordering;
+    "distance" does not filter on ADF at all — GGR's own method never
+    required cointegration to begin with."""
+    if method == "cointegration":
+        return (formed[formed["adf_p"] < ADF_P_GATE]
+                .sort_values("adf_p").reset_index(drop=True))
+    if method == "distance":
+        return formed.sort_values("ssd").reset_index(drop=True)
+    raise ValueError(f"method must be 'distance' or 'cointegration', "
+                     f"got {method!r}")
+
+
+# ------------------------------------------------------------ cache (v0.18 sidecar pattern)
+def _meta_path(universe_id: str):
+    return config.pairs_store(universe_id).with_suffix(".meta.json")
+
+
+def _panel_mtime(universe_id: str) -> float | None:
+    store = config.indicator_store(universe_id)
+    return store.stat().st_mtime if store.exists() else None
+
+
+def save(universe_id: str, formed: pd.DataFrame) -> None:
+    path = config.pairs_store(universe_id)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    formed.to_parquet(path, index=False)
+    _meta_path(universe_id).write_text(json.dumps({
+        "schema_version": SCHEMA_VERSION,
+        "panel_mtime": _panel_mtime(universe_id),
+    }))
+
+
+def _load_cached(universe_id: str) -> pd.DataFrame | None:
+    meta_path = _meta_path(universe_id)
+    path = config.pairs_store(universe_id)
+    if not meta_path.exists() or not path.exists():
+        return None
+    try:
+        meta = json.loads(meta_path.read_text())
+    except (json.JSONDecodeError, OSError):
+        return None
+    if meta.get("schema_version") != SCHEMA_VERSION:
+        return None
+    if meta.get("panel_mtime") != _panel_mtime(universe_id):
+        return None
+    return pd.read_parquet(path)
+
+
+def load_or_form(universe_id: str, panels: dict[str, pd.DataFrame],
+                 universe_df: pd.DataFrame, min_turnover_cr: float,
+                 fno_symbols: set[str],
+                 formation_window: int = FORMATION_WINDOW,
+                 require_fno: bool = True) -> pd.DataFrame:
+    """Cache HIT: returns the cached formation table, no recomputation
+    at all. Cache MISS: forms fresh and writes the cache — mirrors
+    `panel_store.load_or_build()` exactly, keyed on the INDICATOR
+    cache's own mtime (not the price store's) per ROADMAP Item 21's
+    own "same sidecar pattern as v0.18" instruction, since formation
+    is itself a downstream function of the indicator panels, not raw
+    prices. Like `min_turnover_cr`, `require_fno` is NOT part of the
+    cache key — the locked spec's cache-key instruction only names the
+    panel mtime — so toggling it on an existing cache hit has no effect
+    until the caller forces a rebuild (CLI `pairs form --refresh`)."""
+    cached = _load_cached(universe_id)
+    if cached is not None:
+        return cached
+    formed = form_pairs(universe_id, panels, universe_df, min_turnover_cr,
+                        fno_symbols, formation_window,
+                        require_fno=require_fno)
+    save(universe_id, formed)
+    return formed
+
+
+# ------------------------------------------------------------ live screening
+def screen_pairs(formed: pd.DataFrame, panels: dict[str, pd.DataFrame],
+                 entry_z: float = ENTRY_Z) -> pd.DataFrame:
+    """Current z-score for every formed pair, against the FROZEN
+    formation mean/std/hedge_ratio (never recomputed live — the same
+    "frozen at signal/formation time" discipline `cohorts.py` uses).
+    Only pairs with |z_now| >= entry_z are returned. Direction: z > 0
+    means the short leg (F&O-eligible by construction) is priced rich
+    relative to the model — short it, long the other leg, tradeable.
+    z < 0 means the mean-reversion trade would need to short the LONG
+    leg instead, which isn't F&O-eligible — shown but flagged
+    UNTRADEABLE-THIS-SIDE, never silently dropped (the whole point of
+    surfacing it is so a trader doesn't have to independently notice
+    the setup is unexecutable)."""
+    if formed.empty:
+        return formed.assign(z_now=[], direction=[], tradeable=[],
+                             days_in_signal=[])
+    out_rows = []
+    for _, row in formed.iterrows():
+        short_leg, long_leg = row["short_leg"], row["long_leg"]
+        if short_leg not in panels or long_leg not in panels:
+            continue
+        common = panels[short_leg].index.intersection(panels[long_leg].index)
+        if not len(common):
+            continue
+        close_short = panels[short_leg].loc[common, "close"]
+        close_long = panels[long_leg].loc[common, "close"]
+        spread = close_short - (row["intercept"] + row["hedge_ratio"] * close_long)
+        if not row["spread_std"]:
+            continue
+        z = (spread - row["spread_mean"]) / row["spread_std"]
+        z_now = float(z.iloc[-1])
+        if abs(z_now) < entry_z:
+            continue
+        tradeable = bool(z_now > 0)
+        direction = (f"short {short_leg} / long {long_leg}" if tradeable
+                    else f"UNTRADEABLE-THIS-SIDE (would need to short "
+                         f"{long_leg}, not F&O-eligible)")
+        extreme = (z.abs() >= entry_z).to_numpy()
+        days_in_signal = 0
+        for v in extreme[::-1]:
+            if not v:
+                break
+            days_in_signal += 1
+        r = row.to_dict()
+        r.update(z_now=round(z_now, 3), direction=direction,
+                 tradeable=tradeable, days_in_signal=days_in_signal,
+                 z_trajectory=[round(float(v), 3) for v in z.tail(60)])
+        out_rows.append(r)
+    return pd.DataFrame(out_rows)
+
+
+def pair_evidence(row: dict) -> dict:
+    """Evidence trail for one pair — NOT `explain.py`'s condition
+    pass/fail shape (pairs aren't a boolean DSL condition, they're
+    ranked discovery/screening output), a dedicated shape instead."""
+    return {
+        "pair": f"{row['short_leg']} / {row['long_leg']}",
+        "sector": row["sector"],
+        "short_leg": row["short_leg"], "long_leg": row["long_leg"],
+        "hedge_ratio": round(row["hedge_ratio"], 4),
+        "adf_p": round(row["adf_p"], 4),
+        "ssd": round(row["ssd"], 4),
+        "half_life": (round(row["half_life"], 1)
+                     if row["half_life"] is not None else None),
+        "half_life_tradable": row["half_life_tradable"],
+        "convergence_rate": (round(row["convergence_rate"], 3)
+                            if row.get("convergence_rate") is not None
+                            else None),
+        "n_excursions": row["n_excursions"],
+        "spread_mean": round(row["spread_mean"], 4),
+        "spread_std": round(row["spread_std"], 4),
+        "formation_end": row["formation_end"],
+        "z_now": row.get("z_now"), "direction": row.get("direction"),
+        "tradeable": row.get("tradeable"),
+        "days_in_signal": row.get("days_in_signal"),
+    }
+
+
+# ------------------------------------------------------------ export
+PAIRSTRADER_CSV_COLUMNS = [
+    "short_leg", "long_leg", "sector", "hedge_ratio", "intercept",
+    "spread_mean", "spread_std", "z_now", "direction", "tradeable",
+    "days_in_signal", "half_life", "convergence_rate", "adf_p", "ssd",
+    "formation_end",
+]
+
+
+def export_pairstrader_csv(screened: pd.DataFrame, path) -> None:
+    """CSV schema for the pairstrader integration (ROADMAP Item 21's
+    "division of labour": pairstrader owns strategy/execution/P&L, this
+    is the hand-off). This exact column set is THIS implementation's
+    proposal, not yet agreed with the pairstrader repo (that agreement
+    is explicitly out of this session's reach — a separate repo this
+    session has no access to) — treat as a draft contract until
+    confirmed there, same "flag it, don't silently assume" posture as
+    every other cross-repo/cross-team boundary in this project."""
+    cols = [c for c in PAIRSTRADER_CSV_COLUMNS if c in screened.columns]
+    screened.to_csv(path, columns=cols, index=False)

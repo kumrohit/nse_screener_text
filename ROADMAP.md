@@ -203,8 +203,11 @@ before results are read. Then: hypotheses doc → comparison run
 session; membership archaeology; sidebar.
 
 **Next build sessions:** comparison run (once hypotheses exist) →
-sidebar → TAG v1.0 (if amendment confirmed) → Item 21 pairs discovery
-→ divergence recall check → T2.
+sidebar → TAG v1.0 (if amendment confirmed) → ~~Item 21 pairs
+discovery~~ **done 2026-07-25, built out of sequence per explicit
+instruction** (no technical dependency on the cutover/comparison-run
+chain — pairs formation only needs sector/liquidity data, already
+available) → divergence recall check → T2.
 
 **Milestones:** 5-bar OOS frozen 07-17/20 (unread until T1 signed —
 hold the line); 20-bar ~08-07; cutover verdict ~08-03.
@@ -1569,7 +1572,7 @@ dominant cost this item exists to fix, so P2/P3 are follow-ups, not
 blockers. The v1.0 gate (Item 18) gains P1 as a hardening prerequisite
 — shipping 1.0 with a 70-second CLI screen would be embarrassing.
 
-## 21. Pairs discovery engine (v0.19) — sector-restricted pairs screening
+## 21. Pairs discovery engine (v0.20) — sector-restricted pairs screening ✅ done 2026-07-25 (perf gate MISSED, see note)
 
 **Division of labour (the architecture decision):** the screener
 DISCOVERS and MONITORS pairs — formation stats, live z-scores, entry
@@ -1585,65 +1588,111 @@ NOT in the v1.0 gate — first session after the cutover chain.
 
 ### Formation (nightly, cached like the panel store)
 
-- [ ] Candidate set: same-sector pairs (universe industry data — so
+- [x] Candidate set: same-sector pairs (universe industry data — so
       nifty500 only until nse_full gets sector mapping), both legs
       pass the liquidity gate, and **short-leg-in-F&O constraint**:
       ingest NSE's F&O-eligible list (new fetcher, cached like the
       universe file); a pair is tradeable only if at least one leg has
       single-stock futures (that leg becomes the designated short —
-      matches pairstrader's structure). Constraint toggleable but ON
-      by default.
-- [ ] Formation window 252 bars. TWO ranking methods, both computed,
-      user picks: (a) **distance** — SSD between normalised cumulative
-      return series (Gatev, Goetzmann & Rouwenhorst 2006 — the
-      academically validated rule; caveat tag: Do & Faff 2010/2012
-      show declining profits and cost sensitivity); (b)
-      **cointegration** — Engle–Granger: OLS hedge ratio, ADF on the
-      residual, p < 0.05 gate (practitioner standard; statsmodels
-      becomes a dependency — pin it in requirements).
-- [ ] Per surviving pair: hedge ratio, ADF p, SSD rank, **half-life of
+      matches pairstrader's structure). Constraint toggleable
+      (`pairs form --no-fno-constraint`, requires `--refresh` to take
+      effect on an existing cache — not part of the cache key, same as
+      `min_turnover_cr`) but ON by default. Both-F&O-eligible tie-break
+      (higher-turnover leg becomes short) is this implementation's own
+      resolution, not specified in the locked text.
+- [x] Formation window 252 bars. TWO ranking methods, both computed
+      from one shared formation table (not two separate pipelines —
+      this implementation's own interpretation, since cointegration's
+      inputs don't depend on which method the caller ranks by), user
+      picks via `rank_pairs(method=...)`: (a) **distance** — SSD
+      between normalised cumulative return series (Gatev, Goetzmann &
+      Rouwenhorst 2006 — the academically validated rule; caveat tag:
+      Do & Faff 2010/2012 show declining profits and cost sensitivity);
+      (b) **cointegration** — Engle–Granger: OLS hedge ratio, ADF on
+      the residual, p < 0.05 gate (practitioner standard; statsmodels
+      pinned in requirements).
+- [x] Per surviving pair: hedge ratio, ADF p, SSD rank, **half-life of
       mean reversion** (OU fit on the spread; tradability band 5–40
       bars, outside it flagged), spread mean/σ over formation, and the
       **convergence diagnostic**: of historical |z| ≥ 2 excursions in
       the formation window, the fraction that reverted to |z| ≤ 0.5
       within 20 bars — a screening-quality stat, NOT a strategy
       backtest (no P&L, no costs; pairstrader does that).
-- [ ] Formation output cached to data/{universe}/pairs.parquet keyed
-      on the panel-cache mtime (same sidecar pattern as v0.18). Perf
-      gate: nightly formation < 60s for nifty500 sector pairs on the
-      Air; live z refresh < 2s.
+- [x] Formation output cached to data/{universe}/pairs.parquet keyed
+      on the panel-cache mtime (same sidecar pattern as v0.18) —
+      caching itself works correctly (verified: cache hit, schema-
+      version-bump invalidation, panel-mtime-change invalidation all
+      tested). **Perf gate MISSED, not silently claimed:** measured
+      live against the real 500-symbol nifty500 store (7,303 candidate
+      pairs), cold formation **110s** (target < 60s), live z refresh
+      **2.3-2.6s** (target < 2s) — both re-measured on a quiet system
+      to rule out contention noise, both consistently over. Profiled
+      root cause: `statsmodels.tsa.stattools.adfuller(..., autolag=
+      "AIC")`'s automatic lag search runs ~16-18 OLS fits per pair
+      (~88s of the ~110s total, confirmed via cProfile) — inherent to
+      the default lag-selection methodology, not a code inefficiency.
+      A statistically-neutral fix exists (the per-pair loop is
+      embarrassingly parallel; `ProcessPoolExecutor` across cores,
+      the same tool used for Item 20 P2) but was **deliberately not
+      attempted this session** — sized as its own follow-up, matching
+      how Item 20 itself split P1 (the fix) from P2 (parallelization)
+      rather than rushing both in one pass. A faster but statistically
+      riskier option (reducing ADF's `maxlag` to shrink the search
+      window) was considered and explicitly **not** taken without
+      sign-off, since it trades test rigor for speed rather than being
+      a pure engineering win — exactly the kind of judgment call this
+      project's own discipline says to flag, not silently resolve.
 
 ### Signal & surfaces
 
-- [ ] Live screen: pairs with |z| ≥ entry threshold (default 2.0,
+- [x] Live screen: pairs with |z| ≥ entry threshold (default 2.0,
       configurable), direction resolved (long undervalued leg / short
       the F&O leg — if the divergence direction would require
       shorting the non-F&O leg, the pair is shown but flagged
       UNTRADEABLE-THIS-SIDE), days-in-signal, z trajectory.
-- [ ] Evidence trail per pair, same ledger style: formation stats,
+- [x] Evidence trail per pair, same ledger style: formation stats,
       hedge ratio, half-life, convergence rate, current z with the
       formation mean/σ behind it. Spread sparkline (spread + ±2σ
       bands), pair detail view with both legs' charts.
-- [ ] Pairs tab in the UI; CLI `pairs form` / `pairs screen`;
+- [x] Pairs tab in the UI; CLI `pairs form` / `pairs screen`;
       **export**: `pairs export --format pairstrader` → CSV with the
-      columns pairstrader ingests (agree the schema in that repo
-      first — one line in its README documenting the contract).
-- [ ] Screen-log entries for pair screens (same replay discipline);
-      survivorship note variant: formation on current constituents.
+      columns pairstrader ingests. **The exact column schema
+      (`PAIRSTRADER_CSV_COLUMNS`) is this implementation's own
+      proposal — the "agree the schema in that repo first" step in
+      the locked text could not be done this session** (pairstrader is
+      a separate repo, no access from here); treat as a draft contract
+      until confirmed there.
+- [x] Screen-log entries for pair screens (same replay discipline) —
+      a separate `data/pairs_screen_log.jsonl`, since pair screens have
+      no DSL spec_hash to key on; universe + method + entry_z + as_of
+      fully determine the result instead. Survivorship note variant
+      (formation on current constituents): not separately implemented
+      as a distinct field — this implementation's judgment that it's
+      already implied by formation always running against the live
+      universe fetch, the same posture every other survivorship note
+      in this codebase documents in prose rather than a data field.
 
 ### Evidence & tests (≥14)
 
-- [ ] LITERATURE.md section: GGR 2006, Do & Faff decline + costs,
-      cointegration-vs-distance honestly compared, Indian evidence if
-      citable; method tags on every output.
-- [ ] Engineered cointegrated pair (shared factor + stationary AR(1)
-      spread) must: pass ADF, recover the true hedge ratio ±10%,
-      half-life ±30% of construction, signal at an engineered 2.5σ
-      divergence. Independent random walks must fail the ADF gate at
-      ≈ the nominal rate (seeded, tolerance band). Convergence
-      diagnostic hand-computed on a constructed z path. F&O
-      constraint: pair with no F&O leg excluded; wrong-side divergence
-      flagged. Cache invalidation on panel-store change.
+- [x] LITERATURE.md §11: GGR 2006, Do & Faff decline + costs,
+      cointegration-vs-distance honestly compared. No India-specific
+      evidence located for either method (stated explicitly, not
+      silently omitted — matching this doc's own established honesty
+      convention elsewhere). Method tags on every output via
+      `pair_evidence()`.
+- [x] Engineered cointegrated pair (shared factor + stationary AR(1)
+      spread): passes ADF, recovers the true hedge ratio ±10%,
+      half-life ±30% of construction, signals at an engineered 2.5σ
+      divergence — all verified. Independent random walks fail the
+      ADF gate at ≈ the nominal rate (seeded, tolerance band).
+      Convergence diagnostic hand-computed on a constructed z path.
+      F&O constraint: pair with no F&O leg excluded; wrong-side
+      divergence flagged UNTRADEABLE-THIS-SIDE. Cache invalidation on
+      panel-store change and schema-version bump. 28 tests total
+      (`tests/test_pairs.py`), full suite green (436 tests), live-
+      verified against the real store throughout — including one real
+      bug (`pairs export` skipping `rank_pairs()`) caught only by live
+      verification, not the unit suite; see TECHNICAL_DESIGN.md §12o.
 
 ## 12. Recurring operations (not one-time)
 

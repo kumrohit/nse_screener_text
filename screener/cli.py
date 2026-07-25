@@ -548,6 +548,107 @@ def cmd_scorecard(args) -> None:
     print(sc["survivorship_free_note"])
 
 
+def _pairs_inputs(universe_id: str):
+    """Shared setup for every `pairs` subcommand: universe metadata,
+    cached indicator panels, and the F&O-eligible list — refuses
+    cleanly (not a stack trace) if the universe has no sector data,
+    the one thing pairs formation structurally needs that not every
+    universe has (ROADMAP Item 21)."""
+    from . import pairs as pairs_mod, universe as universe_mod
+    uni = universe_mod.fetch_universe(universe_id=universe_id)
+    if universe_id not in pairs_mod.SUPPORTED_UNIVERSES:
+        sys.exit(f"pairs discovery needs sector/industry data, only "
+                 f"present on {pairs_mod.SUPPORTED_UNIVERSES!r} today "
+                 f"— got {universe_id!r}")
+    panels = _panels(universe_id)
+    fno = universe_mod.fetch_fno_eligible()
+    return uni, panels, fno
+
+
+def cmd_pairs_form(args) -> None:
+    """Form/refresh candidate pairs for a universe (ROADMAP Item 21) —
+    cached like the indicator panel store (`--refresh` forces a
+    rebuild even on a cache hit)."""
+    from . import pairs as pairs_mod
+    universe_id = getattr(args, "universe", universes.DEFAULT_UNIVERSE)
+    uni, panels, fno = _pairs_inputs(universe_id)
+    min_turnover_cr = config.liquidity_gate_cr(universe_id)
+    require_fno = not getattr(args, "no_fno_constraint", False)
+    if getattr(args, "refresh", False):
+        formed = pairs_mod.form_pairs(universe_id, panels, uni,
+                                      min_turnover_cr, fno,
+                                      require_fno=require_fno)
+        pairs_mod.save(universe_id, formed)
+    else:
+        formed = pairs_mod.load_or_form(universe_id, panels, uni,
+                                        min_turnover_cr, fno,
+                                        require_fno=require_fno)
+    n_sectors = formed["sector"].nunique() if len(formed) else 0
+    print(f"Formed {len(formed)} candidate pair(s) across {n_sectors} "
+         f"sector(s) (universe={universe_id}).")
+    if len(formed):
+        coint_n = int((formed["adf_p"] < pairs_mod.ADF_P_GATE).sum())
+        hl_n = int(formed["half_life_tradable"].sum())
+        print(f"  {coint_n} pass the cointegration ADF gate "
+             f"(p<{pairs_mod.ADF_P_GATE}); {hl_n} have a tradable "
+             f"half-life ({pairs_mod.HALF_LIFE_BAND[0]}-"
+             f"{pairs_mod.HALF_LIFE_BAND[1]} bars).")
+
+
+def cmd_pairs_screen(args) -> None:
+    """Live pairs signal screen: formed pairs currently at or beyond
+    the entry z-score threshold, direction resolved against the
+    short-leg-in-F&O constraint."""
+    from . import pairs as pairs_mod
+    from .webapp import _log_pairs_run
+    universe_id = getattr(args, "universe", universes.DEFAULT_UNIVERSE)
+    uni, panels, fno = _pairs_inputs(universe_id)
+    formed = pairs_mod.load_or_form(
+        universe_id, panels, uni, config.liquidity_gate_cr(universe_id), fno)
+    ranked = pairs_mod.rank_pairs(formed, method=args.method)
+    screened = pairs_mod.screen_pairs(ranked, panels, entry_z=args.entry_z)
+    # as_of for the log entry only — deliberately not `assert_fresh_panels`
+    # (which raises on staleness): `pairs screen`, like `pairs form` and
+    # `pairs export`, has never gated on freshness, and the log entry
+    # should record whatever date the screen actually ran against.
+    as_of = str(max(p.index[-1] for p in panels.values()).date())
+    _log_pairs_run(universe_id, args.method, args.entry_z, as_of, screened)
+    if screened.empty:
+        print(f"No pairs currently at |z| >= {args.entry_z} "
+             f"(universe={universe_id}, method={args.method}, "
+             f"{len(formed)} formed pairs checked).")
+        return
+    print(f"{len(screened)} pair(s) at |z| >= {args.entry_z} "
+         f"(universe={universe_id}, method={args.method}):\n")
+    for _, row in screened.iterrows():
+        ev = pairs_mod.pair_evidence(row.to_dict())
+        flag = "" if ev["tradeable"] else "  [UNTRADEABLE-THIS-SIDE]"
+        print(f"{ev['pair']:<24} z={ev['z_now']:+.2f}  "
+             f"{ev['days_in_signal']}d in signal  half-life="
+             f"{ev['half_life']}  convergence={ev['convergence_rate']}"
+             f"{flag}")
+        print(f"  {ev['direction']}")
+
+
+def cmd_pairs_export(args) -> None:
+    """Export the current pairs signal screen as a CSV for the
+    pairstrader repo to ingest (ROADMAP Item 21's division-of-labour
+    hand-off — see pairs.export_pairstrader_csv's own docstring: this
+    column schema is a proposal, not yet agreed with that repo)."""
+    from . import pairs as pairs_mod
+    if args.format != "pairstrader":
+        sys.exit(f"unknown export format {args.format!r}; only "
+                 "'pairstrader' is supported today")
+    universe_id = getattr(args, "universe", universes.DEFAULT_UNIVERSE)
+    uni, panels, fno = _pairs_inputs(universe_id)
+    formed = pairs_mod.load_or_form(
+        universe_id, panels, uni, config.liquidity_gate_cr(universe_id), fno)
+    ranked = pairs_mod.rank_pairs(formed, method=args.method)
+    screened = pairs_mod.screen_pairs(ranked, panels, entry_z=args.entry_z)
+    pairs_mod.export_pairstrader_csv(screened, args.out)
+    print(f"Exported {len(screened)} pair signal(s) to {args.out}")
+
+
 def _add_universe_arg(p) -> None:
     """`--universe` (ROADMAP Item 15 Phase A) — only `nifty500` is
     registered today, but every command that reads/writes a price store
@@ -707,6 +808,46 @@ def main() -> None:
                           "automatically)")
     _add_universe_arg(scc)
     scc.set_defaults(func=cmd_scorecard)
+
+    pr = sub.add_parser("pairs", help="sector-restricted pairs "
+                        "discovery/monitoring engine (ROADMAP Item 21)")
+    pr_sub = pr.add_subparsers(dest="pairs_cmd", required=True)
+
+    prf = pr_sub.add_parser("form", help="form/refresh candidate pairs "
+                            "for a universe, cached like the panel store")
+    prf.add_argument("--refresh", action="store_true",
+                     help="force a rebuild even on a cache hit")
+    prf.add_argument("--no-fno-constraint", action="store_true",
+                     help="drop the short-leg-in-F&O requirement (on by "
+                          "default) — surfaces the full statistically-"
+                          "ranked universe regardless of current "
+                          "tradability; requires --refresh to take "
+                          "effect on an existing cache")
+    _add_universe_arg(prf)
+    prf.set_defaults(func=cmd_pairs_form)
+
+    prs = pr_sub.add_parser("screen", help="live pairs signal screen: "
+                            "formed pairs at or beyond the entry z-score")
+    prs.add_argument("--method", choices=("distance", "cointegration"),
+                     default="distance",
+                     help="ranking method (default distance)")
+    prs.add_argument("--entry-z", dest="entry_z", type=float, default=2.0,
+                     help="|z| threshold to signal (default 2.0)")
+    _add_universe_arg(prs)
+    prs.set_defaults(func=cmd_pairs_screen)
+
+    pre = pr_sub.add_parser("export", help="export the current pairs "
+                            "signal screen as a CSV for pairstrader")
+    pre.add_argument("--format", default="pairstrader",
+                     help="export format (only 'pairstrader' today)")
+    pre.add_argument("--out", required=True, help="output CSV path")
+    pre.add_argument("--method", choices=("distance", "cointegration"),
+                     default="distance",
+                     help="ranking method (default distance)")
+    pre.add_argument("--entry-z", dest="entry_z", type=float, default=2.0,
+                     help="|z| threshold to include (default 2.0)")
+    _add_universe_arg(pre)
+    pre.set_defaults(func=cmd_pairs_export)
 
     args = ap.parse_args()
     args.func(args)

@@ -280,6 +280,16 @@ python -m screener.cli screen --universe nse_full "oversold stocks near their 52
 # evidence backup: snapshot cohorts/logs/watchlist/presets, rotated to 30
 python -m screener.cli backup
 python -m screener.cli verify --universe nifty500       # includes an evidence-backup check
+
+# pairs discovery: sector-restricted statistical arbitrage screening —
+# a separate engine from the DSL above (see TECHNICAL_DESIGN.md §12o,
+# LITERATURE.md §11). Discovers/monitors only; execution and P&L are
+# out of scope by design (the pairstrader repo owns that).
+python -m screener.cli pairs form --universe nifty500          # formation (cached like the indicator panel)
+python -m screener.cli pairs form --refresh --no-fno-constraint  # drop the short-leg-in-F&O requirement
+python -m screener.cli pairs screen --method cointegration --entry-z 2.0  # live divergence signals
+python -m screener.cli pairs screen --method distance           # GGR (2006) SSD ranking instead
+python -m screener.cli pairs export --method cointegration --out pairs_signals.csv --format pairstrader
 ```
 
 ## What it understands
@@ -323,6 +333,8 @@ Nifty 500 constituents from NSE's official index CSV; daily OHLCV from Yahoo Fin
 
 An NSE bhavcopy-based data layer (official OHLCV + delivery %, our own corporate-action adjustment) is being built and validated **side by side** with the store above via `python -m screener.cli bhavcopy-update` — it isn't used by any screen yet. See [TECHNICAL_DESIGN.md §4a](TECHNICAL_DESIGN.md).
 
+Pairs discovery has its own per-universe cache (`data/{universe_id}/pairs.parquet`) and a single exchange-wide F&O-eligible-underlyings list (`data/fno_eligible.csv`, refetched from NSE like the universe file). See [TECHNICAL_DESIGN.md §12o](TECHNICAL_DESIGN.md).
+
 ## Configuration
 
 Every tunable (liquidity gate, staleness window, support/resistance pivot and clustering parameters, spark-chart bar count, match-display cap) lives in `screener/config.py` and can be overridden without code edits by dropping a `data/config_local.toml`:
@@ -337,7 +349,7 @@ Unknown keys are flagged and ignored rather than silently doing nothing. The eff
 ## Tests
 
 ```bash
-python -m pytest tests/                    # 408 tests: synthetic series with known answers,
+python -m pytest tests/                    # 436 tests: synthetic series with known answers,
                                            # evidence-layer agreement, web API contract,
                                            # allocation-engine invariants, backtester
                                            # methodology (event dedup, entry convention,
@@ -355,7 +367,11 @@ python -m pytest tests/                    # 408 tests: synthetic series with kn
                                            # hand-check, threshold-cross/persistence edge
                                            # cases, divergence pivot detection), indicator-
                                            # panel cache (equivalence, invalidation), evidence
-                                           # protocol retirement rule (see EVIDENCE_PROTOCOL.md)
+                                           # protocol retirement rule (see EVIDENCE_PROTOCOL.md),
+                                           # pairs discovery engine (Engle-Granger cointegration
+                                           # hand-check, ADF false-positive rate, F&O short-leg
+                                           # constraint, half-life, convergence diagnostic,
+                                           # screen-log replay trail — see LITERATURE.md §11)
 pytest -m perf tests/perf_bench.py         # performance-regression harness (excluded from
                                            # the default run above) — run before version tags
 cd web/visual && npm test                  # visual regression: 6 baseline screenshots

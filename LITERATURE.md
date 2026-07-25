@@ -484,6 +484,99 @@ daily `support_at_ma` ema_50 + `range` rsi 35-55 + `range` adx min 30),
 
 ---
 
+## 11. Pairs trading (statistical arbitrage) — ROADMAP Item 21
+
+**Basis:** academic origin (distance method), practitioner-standard
+extension (cointegration) — a rare case in this document where the
+*academic* result is the older, simpler one and the practitioner
+community's later refinement (cointegration testing) is the more
+statistically rigorous of the two, not the other way around as in every
+other family above.
+
+**What it is.** Pairs trading: find two stocks whose prices move
+together (a genuine or apparent long-run economic relationship — same
+sector, similar business), trade the *spread* between them when it
+diverges from its historical relationship, on the wager that it
+reverts. Gatev, Goetzmann & Rouwenhorst (2006, "Pairs Trading:
+Performance of a Relative-Value Arbitrage Rule") is the canonical
+academic study: form pairs over a 12-month window by minimising the sum
+of squared deviations (SSD) between normalised price series, then trade
+divergences in the following period. They document statistically
+significant excess returns net of estimated transaction costs on 1962-
+2002 US equity data — one of the few purely price-based anomalies with
+a full-sample, long-horizon academic replication behind it, which is
+why it earns a "basis: academic" tag at all despite being deployed here
+without any of this codebase's usual DSL/backtester machinery.
+
+**The practitioner refinement this codebase actually implements
+alongside GGR's own method.** SSD-distance pairing has a known
+weakness: it says two series moved together *historically*, not that
+there's a statistically testable reason to expect they'll keep doing
+so. Engle & Granger's (1987) cointegration methodology — regress one
+price on the other (the hedge ratio), test the residual for
+stationarity via an Augmented Dickey-Fuller test — became the
+practitioner-standard refinement precisely to address this: a
+statistically significant ADF test (this implementation's gate: p <
+0.05) is *evidence* the spread mean-reverts, not just an observation
+that it happened to track closely over one window. `screener/pairs.py`
+computes **both** for every candidate pair — SSD and the full
+Engle-Granger regression (hedge ratio, ADF p-value, and an OU
+half-life fit on the resulting spread) — and tags every output with
+both, rather than forcing a single method choice at formation time.
+Ranking/filtering by one or the other is a presentation choice
+(`pairs.rank_pairs(method=...)`), not a structural fork.
+
+**The honest decline.** Do & Faff (2010, "Does Naive Pairs Trading
+Still Make Money?"; 2012, "The Profitability of Pairs Trading Strategies:
+Distance, Cointegration, and Parametric Methods") extend GGR's original
+1962-2002 sample forward and find profitability has declined
+substantially over time and is highly sensitive to transaction-cost
+assumptions — consistent with the general pattern that a published,
+widely-implemented anomaly attracts capital and arbitrages itself
+smaller (the same dynamic already noted for time-series momentum in
+family #3 and moving-average rules in family #4). Do & Faff's later
+work also directly compares distance against cointegration and
+parametric approaches; the honest summary is that no single method
+dominates cleanly out of sample, which is the same reasoning behind
+computing both here rather than picking a "winner" without evidence.
+
+**No India-specific evidence located** for this review — GGR and
+Do & Faff are both US-equity studies; this implementation's own
+`convergence_diagnostic()` (the fraction of historical |z| ≥ 2
+excursions that reverted to |z| ≤ 0.5 within 20 bars) is a
+screening-quality sanity check on Indian data, not a claim of
+replicated academic evidence for the Indian market specifically.
+
+**Caveat — the load-bearing one.** Nothing in `screener/pairs.py`
+backtests P&L. `convergence_diagnostic()` answers "historically, did
+divergences of this pair tend to revert" — no fills, no transaction
+costs, no compounding, no position sizing, the identical non-goal
+`backtest.py` and `cohorts.py` already hold for single-symbol filters,
+applied here to pairs. Do & Faff's own central finding — profitability
+is highly cost-sensitive — means a pair that "converges" by this
+diagnostic's definition is not thereby a profitable trade; that
+determination is explicitly out of scope here and left to pairstrader
+(the separate repo that owns execution/sizing/costs/P&L — see
+TECHNICAL_DESIGN.md §12o's division-of-labour note). GGR's and Do &
+Faff's own reported returns are *after* their own cost/execution
+assumptions, which this screener does not reproduce or validate.
+
+**Implementation mapping.** `screener/pairs.py`: same-sector candidate
+generation (needs `industry` data — nifty500 only, family shared with
+§1's cross-sectional conditions), liquidity-gated both legs, the
+short-leg-in-F&O constraint (Indian markets have no uncovered equity
+short selling — the short leg of any pair must have single-stock
+futures/options, `screener.universe.fetch_fno_eligible()`), SSD +
+Engle-Granger computed for every surviving pair, OU half-life with a
+[5, 40]-bar tradability band, and the convergence diagnostic described
+above. `pairs.screen_pairs()` computes live z-scores against the
+*frozen* formation-window mean/std/hedge-ratio (never recomputed live —
+the same discipline `cohorts.py` already established for single-symbol
+milestones) and flags a mathematically-implied-but-unexecutable
+direction as UNTRADEABLE-THIS-SIDE rather than silently dropping it.
+
+---
+
 ## Annotation policy for the 11 remaining existing presets
 
 Not every existing preset maps to one of the eight families above by

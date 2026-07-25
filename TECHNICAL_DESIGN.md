@@ -723,13 +723,182 @@ tests) green. Live-verified against the real 500-symbol nifty500 store:
 `scorecard()`'s `retirement` block computed correctly for every active
 preset with real forward cohorts.
 
+## 12o. Pairs discovery engine (v0.20, ROADMAP Item 21) — sector-restricted statistical arbitrage screening
+
+**Division of labour (the architecture decision, restated from ROADMAP):**
+this screener DISCOVERS and MONITORS pairs — formation stats, live
+z-scores, entry signals, an evidence trail. **pairstrader** (a separate
+repo, no access from this session) owns strategy: execution, sizing,
+stops, P&L. Integration is a CSV export (`pairs export --format
+pairstrader`) pairstrader is meant to ingest — the exact column set
+(`pairs.PAIRSTRADER_CSV_COLUMNS`) is **this implementation's own
+proposal**, not yet agreed with that repo, flagged as a draft contract
+in both the function docstring and here. `screener/pairs.py` is a
+deliberately separate module (own formation/screen/cache functions, own
+CLI subcommand group, own webapp endpoints) rather than a contortion of
+the single-symbol DSL — pair conditions (two legs, a hedge ratio, a
+spread) don't fit per-symbol evaluation and forcing them in would have
+damaged both engines.
+
+**Formation.** Candidate pairs: same-sector only (needs `industry` data
+— nifty500 only until a second universe gets sector mapping;
+`SUPPORTED_UNIVERSES` gates this, both the CLI and webapp refuse
+cleanly rather than 500ing), both legs pass the existing liquidity gate,
+and the **short-leg-in-F&O constraint**: `universe.fetch_fno_eligible()`
+(new fetcher, cached like the universe file — NSE's F&O-eligible-
+underlyings list, `nsearchives.nseindia.com/content/fo/fo_mktlots.csv`,
+216 rows live-verified) determines which leg, if either, can be shorted
+(Indian equity markets have no uncovered short selling). A pair with
+neither leg F&O-eligible is excluded outright; with exactly one
+eligible leg, that leg is the designated short; **when both legs are
+F&O-eligible, this implementation's own tie-break** (not specified in
+the locked ROADMAP text) makes the higher-turnover leg the short —
+documented in `_resolve_short_long()`'s docstring as a judgment call,
+not silently assumed.
+
+Formation window: 252 bars, matching the locked spec. **Both** ranking
+methods are computed for every surviving pair, not chosen at formation
+time — `form_pairs()` returns one shared stats table (SSD, hedge ratio,
+ADF p, half-life, convergence diagnostic all present on every row);
+`rank_pairs(method=...)` is a sort/filter VIEW over that table, not a
+second formation run. This is this implementation's own interpretation
+of the spec's "TWO ranking methods, both computed, user picks" line —
+computing one shared table rather than two independent pipelines avoids
+recomputing the (expensive) OLS+ADF step twice per pair for no benefit,
+since cointegration's inputs don't depend on which method the caller
+ultimately ranks by.
+
+- **Distance** (Gatev, Goetzmann & Rouwenhorst 2006): SSD between
+  normalised cumulative-return series over the formation window. No ADF
+  filter — GGR's own method never required cointegration.
+- **Cointegration** (Engle-Granger, practitioner standard): OLS hedge
+  ratio regression, `statsmodels.tsa.stattools.adfuller` on the
+  residual, p < 0.05 gate. `rank_pairs(method="cointegration")` filters
+  to the ADF-passing subset and sorts by p-value — ranking by a p-value
+  that failed the gate isn't a meaningful ordering.
+
+Per surviving pair: hedge ratio, intercept, ADF p, SSD, an OU half-life
+of mean reversion (AR(1) regression of Δspread on lagged spread level;
+5-40 bar tradability band, outside it flagged `half_life_tradable=False`
+but not dropped), spread mean/σ over the formation window, and the
+**convergence diagnostic** — of historical |z| ≥ 2 excursions in the
+formation window, the fraction that reverted to |z| ≤ 0.5 within 20
+bars. Explicitly a screening-quality statistic, not a strategy backtest
+— no fills, no costs, no P&L (see LITERATURE.md §11's caveat for why
+that boundary matters given Do & Faff's cost-sensitivity finding).
+Formation output cached to `data/{universe}/pairs.parquet`, keyed on
+the indicator-panel cache's own mtime — the identical sidecar pattern
+v0.18 established (`_meta_path`/`_panel_mtime`/`save`/`_load_cached`/
+`load_or_form`), reused rather than reinvented.
+
+**Live screen.** `screen_pairs()` computes today's z-score for every
+formed pair against the **frozen** formation mean/std/hedge_ratio —
+never recomputed live, the same "frozen at signal/formation time"
+discipline `cohorts.py` established for single-symbol milestones. Only
+pairs at `|z| ≥ entry_z` (default 2.0) are returned. Direction: `z_now
+> 0` means the F&O-eligible short leg is priced rich relative to the
+model (short it, long the other leg — tradeable); `z_now < 0` means the
+mean-reversion trade would require shorting the non-F&O leg instead —
+shown but flagged **UNTRADEABLE-THIS-SIDE**, never silently dropped, so
+a trader doesn't have to independently notice the setup is
+unexecutable. Both the CLI (`pairs form` / `pairs screen --method
+{distance,cointegration} --entry-z` / `pairs export --format
+pairstrader --out`) and the webapp (`GET /api/pairs`, `GET
+/api/pairs/screen`, `GET /api/pairs/spread` for a spread+±2σ-band
+sparkline reusing the existing generic `spark()` renderer — no new
+chart code) expose the same three operations.
+
+**Screen-log entries** (the locked spec's own checklist line, "same
+replay discipline" as `screen_log.jsonl`): a separate
+`data/pairs_screen_log.jsonl` rather than interleaved into
+`screen_log.jsonl`, because pair screens have no DSL spec/spec_hash to
+key on — universe + method + entry_z + as_of fully determine the result
+instead, since formation and `screen_pairs()` are both deterministic
+given those inputs and the cached panel data. `_log_pairs_run()` mirrors
+`_log_run()`'s append-only, logging-must-never-break-a-screen contract
+(`try`/`except OSError: pass`); called from both `cmd_pairs_screen` and
+`GET /api/pairs/screen`. `data/*.jsonl` is already gitignored, so this
+needed no new ignore rule. No CLI reader command was added — consistent
+with `allocation_log.jsonl`'s own precedent of having no dedicated CLI
+reader, only a webapp read endpoint (`GET /api/pairs/log`).
+
+**Perf gate MISSED — measured, not silently claimed.** The locked
+spec's own numeric targets: nightly formation < 60s for nifty500 sector
+pairs, live z refresh < 2s. Measured live against the real 500-symbol
+store (7,303 candidate pairs): cold formation **110s**, live z refresh
+(cointegration method) **2.3-2.6s** — both re-measured on a quiet
+system (after an initial 129s/2.6s reading under heavier load) to rule
+out contention noise, both consistently over target. `cProfile` pins
+the cause: `statsmodels.tsa.stattools.adfuller(..., autolag="AIC")`'s
+automatic lag-length search runs ~16-18 OLS fits per pair (~88s of the
+~110s total) — inherent to that lag-selection methodology on a 252-bar
+window, not an accidental inefficiency (no redundant recomputation
+found in the profile; every hot function is doing real, necessary
+work). Two possible fixes were identified and neither was taken this
+session: reducing ADF's `maxlag` would cut the cost but weakens the
+test's statistical power in a way that needs sign-off, not a silent
+trade against a perf number; parallelizing the (embarrassingly
+parallel) per-pair loop via `ProcessPoolExecutor` — the same tool
+Item 20's own still-unstarted P2 already earmarked — is statistically
+neutral but sized as its own follow-up rather than rushed into this
+pass. Formation is a nightly/on-demand operation with a human in the
+loop, not a request-path SLA, so this ships uncapped rather than
+blocking the feature on a performance pass that Item 20's own P1/P2
+split already established as separately scoped work.
+
+**Verification.** 28 new tests (`tests/test_pairs.py`): candidate
+generation (same-sector only, sector-data-gap refusal), the F&O
+constraint (no-eligible-leg exclusion, single-eligible-leg resolution,
+both-eligible tie-break, and the `require_fno=False` toggle), the
+liquidity filter, Engle-Granger on a hand-engineered cointegrated pair
+(hedge ratio recovered ±10%, half-life ±30% of construction, ADF
+passes), independent random walks failing the ADF gate at ≈ the
+nominal rate (seeded, tolerance band), the convergence diagnostic
+hand-computed on a constructed z path, half-life on a deterministic
+pure-trend series (guaranteed λ=0, not a statistical claim about a
+single random draw — the first-draft version of this test used a
+random walk and was flaky by construction, caught and fixed before it
+could produce an intermittent CI failure), cache hit/invalidation on
+panel-store mtime change and schema-version bump, engineered-divergence
+signalling at a target z, the untradeable-this-side flag, both
+`rank_pairs()` methods, CSV export columns, evidence shape, and the new
+screen-log write path. Full suite green (433 tests before this
+section's log/toggle additions; 436 total for this item). Live-verified
+against the real 500-symbol nifty500 store: 7,303 same-sector candidate
+pairs, 1,354 passing the cointegration ADF gate, 5,932 with a tradable
+half-life; a live `pairs screen --method cointegration` run found 74
+pairs at `|z| ≥ 2.0`, correctly flagging the non-F&O-leg cases
+UNTRADEABLE-THIS-SIDE; `pairs export` and the new screen-log entry both
+verified to write real, well-formed output against
+that same live run.
+
+**One real bug caught by live verification, not the unit suite.**
+`cmd_pairs_export` originally called `screen_pairs()` directly on the
+raw, unranked `formed` table — skipping `rank_pairs()` entirely. Since
+`tests/test_pairs.py`'s `TestExport` only exercises
+`export_pairstrader_csv()` at the pairs.py level (matching this
+codebase's existing convention that CLI `cmd_*` wiring has no dedicated
+unit tests, verified live instead), this was invisible to the test
+suite: it exported signals for pairs that never passed either ranking
+method's selection criteria, undermining the entire point of the engine
+for anyone consuming the export. Caught by comparing `pairs export`'s
+output count (1,100 rows) against `pairs screen --method cointegration`
+run moments earlier (20 pairs, later 74 after real market data moved
+between checks) on the same data — the discrepancy was too large to be
+explained by data drift alone. Fixed by adding a `--method` argument to
+the `export` subcommand (mirroring `screen`'s) and calling `rank_pairs()`
+before `screen_pairs()`, exactly as `cmd_pairs_screen` already did.
+Re-verified live afterward: both commands now agree exactly on the same
+inputs.
+
 ## 13. Roadmap
 
-Completed from the Phase 3 plan: pattern/consolidation conditions with the preset library (item 1), the workflow layer — as-of replay, evidence sparklines, screen log (item 4) — **sector and relative-strength extensions (item 2)**: industry as a filter (`sector`), per-stock RS percentile vs the universe (`rs_percentile`), and equal-weight sector momentum ranking (`sector_rank`, top or bottom N), all built on the cross-sectional pre-pass (§6a) — the full **v0.7 track**: **robustness hardening (item 6, §12a)** and **UI depth (item 5, §12b)** — **evidence-based strategy presets (item 9, §12c)**: `LITERATURE.md`, the `evidence` schema on all 26 presets, and 7 new literature-grounded presets built on new indicators (`mom_12_1`, `roc_126`/`roc_252`, `sma_150`+slopes, `atr_pct_percentile`) — and **portfolio allocation (item 10, §12d)**: fixed-fractional risk sizing, inverse-volatility weights, and an always-shown 1/N baseline (`allocate.py`, `/api/allocate`, an "Allocate" UI panel), turning a result set into integer-share position sizes with documented, explicitly non-optimising methodology; an aggregate-capital-cap bug was caught via live testing before shipping — and **UI professional redesign (item 11, §12e), shipped in part**: monolith split, a documented design-token system, an accessibility floor, toasts, print/report mode, and a committed Playwright visual-regression baseline. **Deferred by explicit decision**: the persistent-sidebar layout restructure (§12e) — judged the highest-risk remaining piece with unclear payoff relative to what already shipped this cycle; revisit as its own scoped effort. **Screen backtester (item 14, §12f) shipped**: `screener/backtest.py`, `POST /api/backtest`, a "🧪 backtest" UI panel, and a `backtest` CLI command turn any DSL spec into an event study (cooldown-deduped events, entry at open[t+1], same-date universe baseline, gross/net costs, date-level block bootstrap, a <30-event suppression floor, an auto-detected sensitivity grid, a survivorship caveat everywhere) — vectorized for cheap conditions, a measured-and-adjusted `stride=20` date grid for the expensive ones. **Deferred, not struck**: the preset evidence loop-closure (item 14's own follow-on — adding each of the 26 presets' own backtest summary to its evidence object). **Universe registry (item 15 Phase A, §12g) complete**: `screener/universes.py` now holds `nifty500`, `nse_full` (2,047 symbols, real yfinance backfill run, ₹2cr liquidity gate), and `nse_etf` (36 curated broad equity-index ETFs, ₹0.1cr gate); per-universe storage, `--universe` on the CLI, a webapp header selector (`GET /api/universes`, `POST /api/universe`), a measured and passing hard memory gate (782 MB, no on-demand/LRU rearchitecture needed), a sector-data-gap warning (a sector-based screen on a universe with no industry data now warns loudly instead of silently returning zero matches), and preset `universes` tags computed from spec content with live-verified dropdown filtering. **Unparked, calendar-gated: (3) NSE bhavcopy migration** (§4a) — the ingestion, delivery %, and corporate-action adjustment pipeline are built and validated against live data; a `verify` cross-source consistency check is live and side-by-side data collection has started (2026-07-05). What's left is calendar-gated, not code-gated: ~2 weeks of side-by-side evidence before cutover can even be considered, then the `delivery` DSL condition/vocabulary/preset (deliberately deferred until after cutover), the config-flag cutover itself, and adding `bhavcopy-update` to the nightly cron. **Deferred indefinitely**: nested boolean logic (until a real query demands it), monthly timeframe (weekly machinery generalises trivially), intraday (out of scope by design). **Cohort tracker (item 16, §12h) complete**: `screener/cohorts.py` — the out-of-sample complement to the item-14 backtester, freezing matches (or a sized allocation) at signal time and tracking them forward at the identical horizons/baseline/entry convention, survivorship-free by construction (stale/delisted symbols carried forward, never dropped); a per-spec scorecard joins OOS cohorts against IS backtests on spec_hash *and* universe; three surfaces (UI, API, CLI); two real logging bugs caught and fixed along the way. Cohorts seeded from all four named presets on both `nifty500` and `nse_full` per the sequencing plan. **Cohort replay & performance engine (item 17, §12i) complete**: `screener/cohort_perf.py` — a cohort can now be created as of any historical date (`as_of`) instead of only "starting now," and every cohort (replay or forward) gets a full performance panel over an arbitrary window (cumulative return, excess vs. baseline/Nifty, vol, max drawdown with dates, hit rates, weighted contributors, an equity curve indexed to 100 at entry) rather than just the fixed 5/20/60-bar milestones; the integrity wall keeps replay cohorts (in-sample by construction) out of the OOS scorecard entirely. A real race condition was caught via live Playwright testing (a slower, now-stale in-flight fetch could silently overwrite a newer one) and fixed. **Market breadth regime fields (item, §12j, ROADMAP §C) complete**: `pct_above_200dma`/`pct_at_20d_high` computed from the universe itself, a new `breadth` condition wired through screening, evidence, and an exact (not stride-approximated) vectorized backtester path — shipped standalone, decoupled from the nse_full-vs-nifty500 preset comparison it was paired with, since that comparison stays blocked on pre-registered hypotheses. **Cohort deletion, two-tier (v0.15.2)**: revises the original plain hard-delete once it was clear that erasing a forward cohort past its entry bar would let a losing OOS record be quietly curated away — replay/pending cohorts still hard-delete, forward cohorts at/past entry are now tombstoned (kept, hidden, counted on the scorecard with a required reason). **v1.0 hardening (Item 18, §12k) — two of three complete**: evidence backup (`backup.py`, rotated local snapshots, a `verify` check, a documented off-machine copy step) and schema versioning (`SCHEMA_VERSION`/`migrate_record()` for cohorts and both logs, migrate-and-persist rather than migrate-on-every-read) both shipped in v0.16.1. The third, docs completeness, turned out narrower than the item's own spec assumed — cohorts/replay/deletion/breadth already had substantial §12h–§12j prose, not "changelog-only" as originally written; what remained was this section, the README/§11 refreshes above, and the LITERATURE.md evidence numbers, which stay correctly deferred until the nifty500-vs-nse_full comparison run actually lands. **Link (2003) practitioner screens (item 19, §12l) complete**: full-book review translated into `stoch_k`/`stoch_d`/`adx_slope` engine fields, three new condition types (`threshold_cross`, `persistence`, `divergence` — the last reusing `sr.find_pivots` and joining the backtester's expensive/stride-grid set), and five practitioner-tagged presets, each explicitly gated on this codebase's own backtest/cohort evidence gauntlet before earning anything more than a "practitioner" label. Divergence — the item's own named risk — shipped intact, not weakened, with zero vectorizer-consistency mismatches against the real 500-symbol store. **Evidence protocol (T1, §12n) drafted, not signed off**: `EVIDENCE_PROTOCOL.md` locks the retirement rule and gives it real code support (`cohorts.scorecard()`'s `retirement` block, `presets.py`'s archived-status machinery) — the promotion rule and review ritual are written as proposals awaiting Rohit's sign-off, deliberately not coded until they are.
+Completed from the Phase 3 plan: pattern/consolidation conditions with the preset library (item 1), the workflow layer — as-of replay, evidence sparklines, screen log (item 4) — **sector and relative-strength extensions (item 2)**: industry as a filter (`sector`), per-stock RS percentile vs the universe (`rs_percentile`), and equal-weight sector momentum ranking (`sector_rank`, top or bottom N), all built on the cross-sectional pre-pass (§6a) — the full **v0.7 track**: **robustness hardening (item 6, §12a)** and **UI depth (item 5, §12b)** — **evidence-based strategy presets (item 9, §12c)**: `LITERATURE.md`, the `evidence` schema on all 26 presets, and 7 new literature-grounded presets built on new indicators (`mom_12_1`, `roc_126`/`roc_252`, `sma_150`+slopes, `atr_pct_percentile`) — and **portfolio allocation (item 10, §12d)**: fixed-fractional risk sizing, inverse-volatility weights, and an always-shown 1/N baseline (`allocate.py`, `/api/allocate`, an "Allocate" UI panel), turning a result set into integer-share position sizes with documented, explicitly non-optimising methodology; an aggregate-capital-cap bug was caught via live testing before shipping — and **UI professional redesign (item 11, §12e), shipped in part**: monolith split, a documented design-token system, an accessibility floor, toasts, print/report mode, and a committed Playwright visual-regression baseline. **Deferred by explicit decision**: the persistent-sidebar layout restructure (§12e) — judged the highest-risk remaining piece with unclear payoff relative to what already shipped this cycle; revisit as its own scoped effort. **Screen backtester (item 14, §12f) shipped**: `screener/backtest.py`, `POST /api/backtest`, a "🧪 backtest" UI panel, and a `backtest` CLI command turn any DSL spec into an event study (cooldown-deduped events, entry at open[t+1], same-date universe baseline, gross/net costs, date-level block bootstrap, a <30-event suppression floor, an auto-detected sensitivity grid, a survivorship caveat everywhere) — vectorized for cheap conditions, a measured-and-adjusted `stride=20` date grid for the expensive ones. **Deferred, not struck**: the preset evidence loop-closure (item 14's own follow-on — adding each of the 26 presets' own backtest summary to its evidence object). **Universe registry (item 15 Phase A, §12g) complete**: `screener/universes.py` now holds `nifty500`, `nse_full` (2,047 symbols, real yfinance backfill run, ₹2cr liquidity gate), and `nse_etf` (36 curated broad equity-index ETFs, ₹0.1cr gate); per-universe storage, `--universe` on the CLI, a webapp header selector (`GET /api/universes`, `POST /api/universe`), a measured and passing hard memory gate (782 MB, no on-demand/LRU rearchitecture needed), a sector-data-gap warning (a sector-based screen on a universe with no industry data now warns loudly instead of silently returning zero matches), and preset `universes` tags computed from spec content with live-verified dropdown filtering. **Unparked, calendar-gated: (3) NSE bhavcopy migration** (§4a) — the ingestion, delivery %, and corporate-action adjustment pipeline are built and validated against live data; a `verify` cross-source consistency check is live and side-by-side data collection has started (2026-07-05). What's left is calendar-gated, not code-gated: ~2 weeks of side-by-side evidence before cutover can even be considered, then the `delivery` DSL condition/vocabulary/preset (deliberately deferred until after cutover), the config-flag cutover itself, and adding `bhavcopy-update` to the nightly cron. **Deferred indefinitely**: nested boolean logic (until a real query demands it), monthly timeframe (weekly machinery generalises trivially), intraday (out of scope by design). **Cohort tracker (item 16, §12h) complete**: `screener/cohorts.py` — the out-of-sample complement to the item-14 backtester, freezing matches (or a sized allocation) at signal time and tracking them forward at the identical horizons/baseline/entry convention, survivorship-free by construction (stale/delisted symbols carried forward, never dropped); a per-spec scorecard joins OOS cohorts against IS backtests on spec_hash *and* universe; three surfaces (UI, API, CLI); two real logging bugs caught and fixed along the way. Cohorts seeded from all four named presets on both `nifty500` and `nse_full` per the sequencing plan. **Cohort replay & performance engine (item 17, §12i) complete**: `screener/cohort_perf.py` — a cohort can now be created as of any historical date (`as_of`) instead of only "starting now," and every cohort (replay or forward) gets a full performance panel over an arbitrary window (cumulative return, excess vs. baseline/Nifty, vol, max drawdown with dates, hit rates, weighted contributors, an equity curve indexed to 100 at entry) rather than just the fixed 5/20/60-bar milestones; the integrity wall keeps replay cohorts (in-sample by construction) out of the OOS scorecard entirely. A real race condition was caught via live Playwright testing (a slower, now-stale in-flight fetch could silently overwrite a newer one) and fixed. **Market breadth regime fields (item, §12j, ROADMAP §C) complete**: `pct_above_200dma`/`pct_at_20d_high` computed from the universe itself, a new `breadth` condition wired through screening, evidence, and an exact (not stride-approximated) vectorized backtester path — shipped standalone, decoupled from the nse_full-vs-nifty500 preset comparison it was paired with, since that comparison stays blocked on pre-registered hypotheses. **Cohort deletion, two-tier (v0.15.2)**: revises the original plain hard-delete once it was clear that erasing a forward cohort past its entry bar would let a losing OOS record be quietly curated away — replay/pending cohorts still hard-delete, forward cohorts at/past entry are now tombstoned (kept, hidden, counted on the scorecard with a required reason). **v1.0 hardening (Item 18, §12k) — two of three complete**: evidence backup (`backup.py`, rotated local snapshots, a `verify` check, a documented off-machine copy step) and schema versioning (`SCHEMA_VERSION`/`migrate_record()` for cohorts and both logs, migrate-and-persist rather than migrate-on-every-read) both shipped in v0.16.1. The third, docs completeness, turned out narrower than the item's own spec assumed — cohorts/replay/deletion/breadth already had substantial §12h–§12j prose, not "changelog-only" as originally written; what remained was this section, the README/§11 refreshes above, and the LITERATURE.md evidence numbers, which stay correctly deferred until the nifty500-vs-nse_full comparison run actually lands. **Link (2003) practitioner screens (item 19, §12l) complete**: full-book review translated into `stoch_k`/`stoch_d`/`adx_slope` engine fields, three new condition types (`threshold_cross`, `persistence`, `divergence` — the last reusing `sr.find_pivots` and joining the backtester's expensive/stride-grid set), and five practitioner-tagged presets, each explicitly gated on this codebase's own backtest/cohort evidence gauntlet before earning anything more than a "practitioner" label. Divergence — the item's own named risk — shipped intact, not weakened, with zero vectorizer-consistency mismatches against the real 500-symbol store. **Evidence protocol (T1, §12n) drafted, not signed off**: `EVIDENCE_PROTOCOL.md` locks the retirement rule and gives it real code support (`cohorts.scorecard()`'s `retirement` block, `presets.py`'s archived-status machinery) — the promotion rule and review ritual are written as proposals awaiting Rohit's sign-off, deliberately not coded until they are. **Pairs discovery engine (item 21, §12o) complete**: `screener/pairs.py`, a deliberately separate sector-restricted statistical-arbitrage screening engine (not a DSL contortion) — same-sector, liquidity-gated, F&O-short-leg-constrained candidate pairs; both distance (GGR 2006) and cointegration (Engle-Granger) ranking computed from one shared formation table; half-life, convergence diagnostic, and a frozen-at-formation live z-score screen that flags unexecutable divergence directions (UNTRADEABLE-THIS-SIDE) rather than dropping them. CLI, webapp, and a pairstrader CSV hand-off (proposed schema, not yet cross-repo-agreed) all shipped; a pairs-specific screen log gives the same replay discipline as the single-symbol log. One real bug — `pairs export` skipping the ranking/filter step entirely — was caught only by live verification against the real store, not the unit suite, and fixed before shipping. **Perf gate missed, not silently claimed**: the locked spec's <60s formation / <2s live-refresh targets measured 110s / 2.3-2.6s against the real store; root cause profiled to `adfuller`'s inherent automatic lag-search cost, not an implementation inefficiency, and a statistically-neutral parallelization fix deferred as its own follow-up rather than rushed or worked around with a statistically riskier shortcut.
 
 ## 14. Changelog
 
 0.1 — Data layer (Nifty 500, yfinance 5y, Parquet), daily indicator engine, 8-condition DSL with validation and English echo, LLM parser with canonical vocabulary, CLI, 16 synthetic tests.
+0.20.0 — Pairs discovery engine (ROADMAP Item 21, §12o, LITERATURE.md §11): `screener/pairs.py` — a separate sector-restricted statistical-arbitrage screening engine (formation, live z-score screening, evidence, cache), deliberately not folded into the single-symbol DSL. Same-sector candidate pairs, liquidity-gated both legs, a short-leg-in-F&O constraint (new `universe.fetch_fno_eligible()` fetcher against NSE's F&O-eligible-underlyings list); both distance (GGR 2006, SSD) and cointegration (Engle-Granger, ADF p<0.05) ranking computed per pair from one shared formation table, not two separate pipelines; per-pair hedge ratio, OU half-life (5-40 bar tradability band), and a convergence diagnostic (screening-quality only — no P&L, no costs, that's pairstrader's job per the explicit division-of-labour architecture). Live screen flags a mathematically-implied-but-unexecutable direction as UNTRADEABLE-THIS-SIDE rather than dropping it. CLI (`pairs form`/`screen`/`export`), webapp (`/api/pairs`, `/api/pairs/screen`, `/api/pairs/spread`, a pairs UI panel reusing the existing sparkline renderer), and a CSV export for the pairstrader repo (`PAIRSTRADER_CSV_COLUMNS` — this implementation's own proposed schema, not yet agreed cross-repo). A separate `data/pairs_screen_log.jsonl` gives pair screens the same append-only replay discipline as `screen_log.jsonl`. A `require_fno` toggle (`pairs form --no-fno-constraint`) matches the locked spec's "constraint toggleable but ON by default" line. One real bug caught by live verification, not the unit suite: `pairs export` originally skipped `rank_pairs()` and exported signals for every unranked candidate pair (1,100 rows) instead of the vetted subset `pairs screen` uses (20-74 depending on when checked) — fixed by adding a `--method` argument and calling `rank_pairs()` before `screen_pairs()`, matching `screen`'s own path. **Perf gate missed, measured and documented rather than silently claimed**: cold formation 110s vs a <60s target, live refresh 2.3-2.6s vs <2s, both profiled to `adfuller`'s automatic lag search (inherent cost, not an inefficiency) — a statistically-neutral parallelization fix is identified but deliberately deferred as its own follow-up, the same P1/P2 split Item 20 already established. 28 new tests. 436 tests. Live-verified against the real 500-symbol nifty500 store: 7,303 candidate pairs, 1,354 passing the cointegration gate, 74 live signals at the default entry threshold.
 0.19.0 — Evidence protocol, T1 (ROADMAP post-1.0 track, §12n) — DRAFT, needs sign-off: `EVIDENCE_PROTOCOL.md` (new) codifies a filter's lifecycle — pre-registration (points at the existing `--hypothesis` flag), a retirement rule **[LOCKED]** decided before results exist (≥6 forward cohorts AND ≥90 days → retire if 20-bar OOS mean excess < 0 OR hit rate < 45%; the 20-bar horizon is this session's own judgment call, flagged for sign-off), a promotion rule **[PROPOSAL, deliberately not coded]**, and a weekly review ritual **[PROPOSAL]**. Code support scoped to the retirement rule only: `cohorts.scorecard()` gained a `retirement` block computed automatically on every call (diagnostic only — nothing archives a preset automatically; a human hand-edits the dict literal per the doc); `presets.py` gained `STATUS_ACTIVE`/`STATUS_ARCHIVED`, `active_presets()` (excludes archived from discovery, `get()` still resolves any id), and import-time validation of a `retirement_record` on any archived preset (same fail-fast posture as `dsl.validate()`). Surfaced in the CLI `scorecard` command and the webapp cohorts→scorecard view. Caught and documented a terminology collision before it caused confusion: "archived" already informally meant a completed (`STATUS_COMPLETED`) cohort elsewhere in the docs — `presets.STATUS_ARCHIVED` is a different, formal status, called out explicitly in the new doc. 13 new tests. 408 tests. Live-verified against the real 500-symbol store.
 0.18.0 — Indicator-panel cache, P1 (ROADMAP Item 20, §12m): `screener/panel_store.py` — the `INDICATOR_STORE` cache declared since v0.1 and never implemented, finally built. `indicators.build_panels()` (17.7s measured on 500 symbols) used to be recomputed on every one of 7 CLI call sites and every webapp cold start; now a per-universe long-format parquet snapshot plus a JSON sidecar (schema version + the price store's own mtime, the invalidation key) makes a cache-validity check one `os.stat()` call, and a hit never reads `prices.parquet` at all. Write-through on `backfill`/`update`; every CLI call site and `webapp._load_state()` route through one `load_or_build()`/`_panels()` path; `data_ingest.assert_fresh_panels()` lets the cache-hit path skip the raw-prices staleness check too. Two real bugs caught before shipping, both in tests, not the implementation: a first-draft cache fixture that would have written synthetic data into the real local price store (the exact `PRICE_STORE`-bound-at-import-time gotcha `_force_demo_mode` already exists for), and a pre-existing `TestStaleServerFix` test that — only after P1 gave `_load_state()` a real disk-write side effect for the first time — would have overwritten the real indicator cache with an empty one. 12 new tests (`tests/test_panel_store.py`) plus a P5 performance-regression harness (`tests/perf_bench.py`, `pytest -m perf`, excluded from the default run). 395 tests. Live-verified against the real 500-symbol store: cache hit 10-24× faster than a cold rebuild, zero mismatches across all 500 symbols' cached-vs-freshly-built panels.
 0.17.0 — Link (2003) practitioner screens (ROADMAP Item 19, §12l, LITERATURE.md §10): full-book review of Marcel Link's *High Probability Trading* translated into `stoch_k`/`stoch_d` (fixed slow 14-3-3 stochastic) and `adx_slope` engine fields; three new condition types — `threshold_cross` (field crosses a constant level within a window, catching the turn), `persistence` (every bar in a window satisfies a comparison — an oscillator pinned at an extreme reads as trend confirmation, not reversal), `divergence` (two confirmed fractal pivots via the existing `sr.find_pivots`, strict price/oscillator inequalities on both legs, reusing no new pivot machinery) — vectorized cheap for the first two, expensive-set stride-grid for divergence (the same cost profile as `near_support`); five practitioner-tagged presets (`link_high_probability_pullback`, `link_oscillator_timed_entry`, `link_trend_breakout`, `link_persistent_strength`, `link_bullish_divergence`); an explicit skip list (diagonal trendlines, Fibonacci levels, price targets, multi-timeframe — already shipped) recorded with reasons rather than silently dropped; parser vocabulary with a hard refusal rule on bare "divergence" (never guess bullish vs. bearish); 5 new golden fixtures (29 total). 29 new tests. 383 tests. Live-verified against the real 500-symbol store: all five presets ran cleanly, vectorizer-consistency held with zero mismatches on all three new condition types (100/100, 100/100, 60/60), and a real-data backtest of `link_persistent_strength` found 2,902 historical events.

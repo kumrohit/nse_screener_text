@@ -161,6 +161,53 @@ _FETCHERS = {
     "nse_etf": _fetch_nse_etf,
 }
 
+# ROADMAP Item 21 (pairs discovery) — the short-leg-in-F&O constraint.
+# NSE's F&O market-lot file: one row per F&O-eligible underlying (both
+# index futures — NIFTY, BANKNIFTY, FINNIFTY, MIDCPNIFTY, NIFTYNXT50 as
+# of 2026-07-22 — and individual stocks), a lot size per expiry month.
+# Confirmed by fetching a live file (2026-07-22): 216 rows, columns
+# UNDERLYING/SYMBOL/<expiry months>. The old `archives.nseindia.com`
+# host now 301-redirects this exact path to an unrelated circular PDF —
+# NSE's archive migrated to `nsearchives.nseindia.com` (the same host
+# `bhavcopy.py` already uses) at some point; this is exactly the "NSE
+# format/URL changes without notice" hazard already documented as a
+# risk in TECHNICAL_DESIGN.md §4a, now confirmed a second time on a
+# different NSE archive path.
+NSE_FNO_URL = "https://nsearchives.nseindia.com/content/fo/fo_mktlots.csv"
+
+
+def fetch_fno_eligible(force_refresh: bool = False) -> set[str]:
+    """The raw set of F&O-eligible underlying SYMBOLs — includes index
+    futures (NIFTY, BANKNIFTY, ...) as well as individual stocks, left
+    unfiltered rather than hand-maintaining an index blocklist that
+    could go stale: pairs formation only ever tests membership against
+    symbols already known to be real nifty500 stocks (from the sector
+    candidate-pair step), so an index name in this set is simply never
+    looked up and therefore harmless to leave in."""
+    ufile = config.fno_list_file()
+    if ufile.exists() and not force_refresh:
+        raw = pd.read_csv(ufile)
+    else:
+        try:
+            raw = _fetch_csv(NSE_FNO_URL, ufile)
+        except Exception as exc:  # noqa: BLE001
+            if ufile.exists():
+                print(f"[universe] F&O list refresh failed ({exc}); "
+                     "using cached list", file=sys.stderr)
+                raw = pd.read_csv(ufile)
+            else:
+                raise RuntimeError(
+                    "Could not fetch the NSE F&O-eligible list and no "
+                    f"cached copy exists. Download fo_mktlots.csv "
+                    f"manually from NSE and place it at {ufile}."
+                ) from exc
+        else:
+            raw.columns = [c.strip() for c in raw.columns]
+            ufile.parent.mkdir(parents=True, exist_ok=True)
+            raw.to_csv(ufile, index=False)
+    raw.columns = [c.strip() for c in raw.columns]
+    return set(raw["SYMBOL"].astype(str).str.strip())
+
 
 def fetch_universe(force_refresh: bool = False,
                    universe_id: str = DEFAULT_UNIVERSE) -> pd.DataFrame:

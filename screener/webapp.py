@@ -703,6 +703,94 @@ def scorecard_endpoint(spec_hash: str):
         backtest_log_entries=log_entries)
 
 
+def _pairs_setup():
+    """Shared setup for every /api/pairs* endpoint — 422s cleanly (not
+    a 500 stack trace) on a universe with no sector data, the one thing
+    pairs formation structurally needs (ROADMAP Item 21)."""
+    from . import pairs as pairs_mod, universe as universe_mod
+    if _ACTIVE_UNIVERSE not in pairs_mod.SUPPORTED_UNIVERSES:
+        return None, None, None, JSONResponse(
+            {"error": f"pairs discovery needs sector/industry data, only "
+                     f"present on {pairs_mod.SUPPORTED_UNIVERSES!r} today "
+                     f"— active universe is {_ACTIVE_UNIVERSE!r}"},
+            status_code=422)
+    st = _load_state(_ACTIVE_UNIVERSE)
+    uni = universe_mod.fetch_universe(universe_id=_ACTIVE_UNIVERSE)
+    fno = universe_mod.fetch_fno_eligible()
+    return st, uni, fno, None
+
+
+@app.get("/api/pairs")
+def pairs_list():
+    from . import pairs as pairs_mod
+    st, uni, fno, err = _pairs_setup()
+    if err:
+        return err
+    formed = pairs_mod.load_or_form(
+        _ACTIVE_UNIVERSE, st["panels"], uni,
+        config.liquidity_gate_cr(_ACTIVE_UNIVERSE), fno)
+    return {"n_pairs": len(formed),
+           "pairs": [pairs_mod.pair_evidence(r) for r in
+                     formed.to_dict("records")]}
+
+
+@app.get("/api/pairs/screen")
+def pairs_screen(method: str = "distance", entry_z: float = 2.0):
+    from . import pairs as pairs_mod
+    st, uni, fno, err = _pairs_setup()
+    if err:
+        return err
+    formed = pairs_mod.load_or_form(
+        _ACTIVE_UNIVERSE, st["panels"], uni,
+        config.liquidity_gate_cr(_ACTIVE_UNIVERSE), fno)
+    ranked = pairs_mod.rank_pairs(formed, method=method)
+    screened = pairs_mod.screen_pairs(ranked, st["panels"], entry_z=entry_z)
+    _log_pairs_run(_ACTIVE_UNIVERSE, method, entry_z, st["as_of"], screened)
+    return {"n_signals": len(screened),
+           "pairs": [pairs_mod.pair_evidence(r) for r in
+                     screened.to_dict("records")]}
+
+
+@app.get("/api/pairs/spread")
+def pairs_spread(short: str, long: str):
+    """Spread series (+ frozen formation mean/±2σ bands) for one pair's
+    sparkline — the SAME generic {dates, close, low, high, levels}
+    shape the existing evidence sparkline/chart renderer already
+    consumes (web/app.js's spark()), so no new client-side chart code
+    is needed."""
+    from . import pairs as pairs_mod
+    st, uni, fno, err = _pairs_setup()
+    if err:
+        return err
+    formed = pairs_mod.load_or_form(
+        _ACTIVE_UNIVERSE, st["panels"], uni,
+        config.liquidity_gate_cr(_ACTIVE_UNIVERSE), fno)
+    row = formed[(formed["short_leg"] == short) & (formed["long_leg"] == long)]
+    if row.empty:
+        return JSONResponse({"error": "no such formed pair"}, status_code=404)
+    r = row.iloc[0]
+    panels = st["panels"]
+    if short not in panels or long not in panels:
+        return JSONResponse({"error": "symbol not in active panels"},
+                            status_code=404)
+    common = panels[short].index.intersection(panels[long].index)
+    tail = common[-min(len(common), config.SPARK_BARS * 2):]
+    spread = (panels[short].loc[tail, "close"]
+             - (r["intercept"] + r["hedge_ratio"] * panels[long].loc[tail, "close"]))
+    mean, std = r["spread_mean"], r["spread_std"]
+    return {
+        "dates": [str(d.date()) for d in tail],
+        "close": [round(float(v), 4) for v in spread],
+        "low": [round(float(v), 4) for v in spread],
+        "high": [round(float(v), 4) for v in spread],
+        "series": {}, "levels": {
+            "mean": round(float(mean), 4),
+            "+2σ": round(float(mean + 2 * std), 4),
+            "-2σ": round(float(mean - 2 * std), 4),
+        },
+    }
+
+
 @app.get("/api/cohorts/{cohort_id}/performance")
 def cohort_performance_endpoint(cohort_id: str, end: str | None = None):
     """The ROADMAP Item 17 performance panel — cumulative return, excess
@@ -1010,6 +1098,46 @@ def screen_log(limit: int = 20):
         return []
     lines = LOG_FILE.read_text().strip().splitlines()[-limit:]
     return [migrate_screen_log_entry(_json.loads(l)) for l in reversed(lines)]
+
+
+# ------------------------------------------------------------ pairs screen log
+# Same replay-guarantee spirit as screen_log.jsonl (ROADMAP Item 21's own
+# checklist item) — a separate file rather than interleaved into
+# screen_log.jsonl because pairs screens have no DSL spec/spec_hash to key
+# on; universe + method + entry_z + as_of fully determine the result
+# instead (pairs formation and screen_pairs are both deterministic given
+# those four inputs and the cached panel data).
+PAIRS_LOG_FILE = config.DATA_DIR / "pairs_screen_log.jsonl"
+
+
+def _log_pairs_run(universe_id: str, method: str, entry_z: float,
+                   as_of: str, screened: "pd.DataFrame") -> None:
+    """Append-only pairs-screen replay trail. Logging must never break a
+    screen — same try/except-swallow contract as `_log_run` above."""
+    import json as _json
+    import datetime as _dt
+    from . import pairs as pairs_mod
+    try:
+        config.DATA_DIR.mkdir(parents=True, exist_ok=True)
+        with open(PAIRS_LOG_FILE, "a") as fh:
+            fh.write(_json.dumps({
+                "ts": _dt.datetime.now().isoformat(timespec="seconds"),
+                "as_of": as_of, "universe": universe_id, "method": method,
+                "entry_z": entry_z,
+                "signals": [pairs_mod.pair_evidence(r) for r in
+                           screened.to_dict("records")],
+            }) + "\n")
+    except OSError:
+        pass  # logging must never break a screen
+
+
+@app.get("/api/pairs/log")
+def pairs_screen_log(limit: int = 20):
+    import json as _json
+    if not PAIRS_LOG_FILE.exists():
+        return []
+    lines = PAIRS_LOG_FILE.read_text().strip().splitlines()[-limit:]
+    return [_json.loads(l) for l in reversed(lines)]
 
 
 # ---------------------------------------------------------------- watchlist

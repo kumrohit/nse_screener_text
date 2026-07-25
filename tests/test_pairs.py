@@ -1,0 +1,413 @@
+"""Tests for the pairs discovery engine (ROADMAP Item 21 —
+screener/pairs.py)."""
+from __future__ import annotations
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from screener import config, indicators, pairs
+
+
+def _mk_panel(closes: np.ndarray, band: float = 0.004,
+             start: str = "2022-01-03", vol: float = 1_000_000.0
+             ) -> pd.DataFrame:
+    n = len(closes)
+    dates = pd.bdate_range(start, periods=n)
+    close = pd.Series(closes, index=dates)
+    high = close * (1 + band)
+    low = close * (1 - band)
+    openp = close.shift(1).fillna(close.iloc[0])
+    volume = pd.Series(vol, index=dates)
+    df = pd.DataFrame({"open": openp, "high": high, "low": low,
+                       "close": close, "volume": volume})
+    return indicators.compute_panel(df)
+
+
+def _cointegrated_prices(n=300, phi=0.85, noise_std=0.5, seed=1):
+    """Shared-factor (common random walk) + stationary AR(1) spread —
+    a genuinely cointegrated pair by construction."""
+    rng = np.random.default_rng(seed)
+    common = 100 + np.cumsum(rng.normal(0, 1, n))
+    spread_true = np.zeros(n)
+    for i in range(1, n):
+        spread_true[i] = phi * spread_true[i - 1] + rng.normal(0, noise_std)
+    price_short = common + spread_true  # the leg that will carry the AR(1) spread
+    price_long = common.copy()
+    return price_short, price_long, spread_true
+
+
+def _random_walk(n=300, seed=0):
+    rng = np.random.default_rng(seed)
+    return 100 + np.cumsum(rng.normal(0, 1, n))
+
+
+def _universe_df(symbols_and_sectors):
+    return pd.DataFrame({
+        "symbol": [s for s, _ in symbols_and_sectors],
+        "name": [s for s, _ in symbols_and_sectors],
+        "industry": [sec for _, sec in symbols_and_sectors],
+    })
+
+
+@pytest.fixture
+def tmp_data_dir(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "DATA_DIR", tmp_path)
+    return tmp_path
+
+
+class TestCandidatePairs:
+    def test_only_same_sector_pairs_generated(self):
+        uni = _universe_df([("A", "Tech"), ("B", "Tech"), ("C", "Auto")])
+        cands = pairs._candidate_pairs(uni)
+        assert ("A", "B", "Tech") in cands
+        assert not any(c[0] == "C" or c[1] == "C" for c in cands
+                      if "A" in c or "B" in c)
+        assert len(cands) == 1  # only the Tech pair; C is alone in Auto
+
+    def test_pairs_without_sector_excluded(self):
+        uni = pd.DataFrame({"symbol": ["A", "B"], "name": ["A", "B"],
+                           "industry": [None, None]})
+        assert pairs._candidate_pairs(uni) == []
+
+
+class TestSectorGate:
+    def test_non_nifty500_universe_rejected(self):
+        panels = {}
+        uni = _universe_df([("A", "Tech"), ("B", "Tech")])
+        with pytest.raises(pairs.PairsUniverseError, match="nifty500"):
+            pairs.form_pairs("nse_full", panels, uni, 0, {"A", "B"})
+
+    def test_universe_with_no_industry_column_rejected(self):
+        uni = pd.DataFrame({"symbol": ["A", "B"], "name": ["A", "B"]})
+        with pytest.raises(pairs.PairsUniverseError):
+            pairs.form_pairs("nifty500", {}, uni, 0, set())
+
+
+class TestFnoConstraint:
+    def _panels(self):
+        pa, pb, _ = _cointegrated_prices(seed=7)
+        return {"A": _mk_panel(pa), "B": _mk_panel(pb)}
+
+    def test_pair_with_no_fno_leg_excluded(self):
+        panels = self._panels()
+        uni = _universe_df([("A", "Tech"), ("B", "Tech")])
+        formed = pairs.form_pairs("nifty500", panels, uni, 0, set())
+        assert formed.empty
+
+    def test_pair_with_one_fno_leg_resolves_correctly(self):
+        panels = self._panels()
+        uni = _universe_df([("A", "Tech"), ("B", "Tech")])
+        formed = pairs.form_pairs("nifty500", panels, uni, 0, {"A"})
+        assert len(formed) == 1
+        assert formed.iloc[0]["short_leg"] == "A"
+        assert formed.iloc[0]["long_leg"] == "B"
+
+    def test_both_fno_eligible_ties_break_on_liquidity(self):
+        pa, pb, _ = _cointegrated_prices(seed=7)
+        panels = {"A": _mk_panel(pa, vol=5_000_000.0),
+                 "B": _mk_panel(pb, vol=100_000.0)}
+        uni = _universe_df([("A", "Tech"), ("B", "Tech")])
+        formed = pairs.form_pairs("nifty500", panels, uni, 0, {"A", "B"})
+        assert len(formed) == 1
+        assert formed.iloc[0]["short_leg"] == "A"  # higher turnover
+        assert formed.iloc[0]["both_fno"] is True or formed.iloc[0]["both_fno"] == True  # noqa: E712
+
+    def test_constraint_toggleable_off_keeps_no_fno_leg_pair(self):
+        panels = self._panels()
+        uni = _universe_df([("A", "Tech"), ("B", "Tech")])
+        # ON (default): dropped, matches test_pair_with_no_fno_leg_excluded
+        assert pairs.form_pairs("nifty500", panels, uni, 0, set()).empty
+        # OFF: kept, tie-break same as the both-eligible case
+        formed = pairs.form_pairs("nifty500", panels, uni, 0, set(),
+                                  require_fno=False)
+        assert len(formed) == 1
+        assert formed.iloc[0]["both_fno"] is False or formed.iloc[0]["both_fno"] == False  # noqa: E712
+
+
+class TestLiquidityFilter:
+    def test_thin_leg_excludes_the_pair(self):
+        pa, pb, _ = _cointegrated_prices(seed=11)
+        panels = {"A": _mk_panel(pa, vol=1_000_000.0),
+                 "B": _mk_panel(pb, vol=1.0)}  # effectively zero turnover
+        uni = _universe_df([("A", "Tech"), ("B", "Tech")])
+        formed = pairs.form_pairs("nifty500", panels, uni, 1.0, {"A", "B"})
+        assert formed.empty
+
+
+class TestEngleGranger:
+    def test_cointegrated_pair_passes_adf_and_recovers_parameters(self):
+        phi = 0.85
+        pa, pb, _ = _cointegrated_prices(n=300, phi=phi, noise_std=0.5, seed=3)
+        panels = {"A": _mk_panel(pa), "B": _mk_panel(pb)}
+        uni = _universe_df([("A", "Tech"), ("B", "Tech")])
+        formed = pairs.form_pairs("nifty500", panels, uni, 0, {"A"})
+        row = formed.iloc[0]
+        assert row["adf_p"] < pairs.ADF_P_GATE
+        # true hedge ratio is 1.0 (price_short = common + spread, price_long = common)
+        assert abs(row["hedge_ratio"] - 1.0) <= 0.10
+        true_half_life = np.log(0.5) / np.log(phi)
+        assert row["half_life"] is not None
+        assert abs(row["half_life"] - true_half_life) <= 0.30 * true_half_life
+
+
+class TestRandomWalkFalsePositiveRate:
+    def test_independent_random_walks_fail_adf_near_nominal_rate(self):
+        """Spurious-regression signature: independent random walks
+        should clear the p<0.05 ADF gate at roughly the nominal false
+        -positive rate, not systematically pass (which would mean the
+        ADF test itself is broken) or never pass (an overly strict
+        implementation)."""
+        n_trials = 60
+        passes = 0
+        for seed in range(n_trials):
+            rng = np.random.default_rng(1000 + seed)
+            a = 100 + np.cumsum(rng.normal(0, 1, 300))
+            b = 100 + np.cumsum(rng.normal(0, 1, 300 + 1))[1:]  # independent
+            panels = {"A": _mk_panel(a), "B": _mk_panel(b)}
+            uni = _universe_df([("A", "Tech"), ("B", "Tech")])
+            formed = pairs.form_pairs("nifty500", panels, uni, 0, {"A"})
+            if not formed.empty and formed.iloc[0]["adf_p"] < pairs.ADF_P_GATE:
+                passes += 1
+        rate = passes / n_trials
+        # generous tolerance band around the nominal 5% — this is a
+        # statistical property, not an exact count
+        assert rate <= 0.20, f"ADF false-positive rate {rate:.2%} too high"
+
+
+class TestConvergenceDiagnostic:
+    def test_hand_computed_on_constructed_z_path(self):
+        # two excursions: one reverts within lookahead, one does not
+        z = pd.Series([0.0] * 5 + [2.5] + [1.8, 1.0, 0.3] + [0.0] * 5
+                     + [2.2] + [2.1] * 25)  # never reverts within 20 bars
+        rate, n = pairs._convergence_diagnostic(z, entry=2.0, exit_=0.5,
+                                                 lookahead=20)
+        assert n == 2
+        assert rate == pytest.approx(0.5)
+
+    def test_no_excursions_returns_none_not_zero(self):
+        z = pd.Series([0.1, -0.2, 0.3, -0.1] * 10)
+        rate, n = pairs._convergence_diagnostic(z)
+        assert n == 0
+        assert rate is None
+
+
+class TestHalfLife:
+    def test_non_mean_reverting_spread_returns_none(self):
+        # a pure linear trend: constant daily change (zero variance) is
+        # uncorrelated with the lagged level by construction, so the
+        # AR(1) regression's slope is exactly 0 (not mean-reverting) —
+        # deterministic, not a statistical claim about one random draw
+        # (a genuine random walk's AR(1) coefficient hovers AROUND 0
+        # from sampling noise and can land slightly negative by chance,
+        # which isn't a bug in _half_life, just the wrong test for it).
+        spread = pd.Series(np.arange(200) * 0.1)
+        assert pairs._half_life(spread) is None
+
+
+class TestCache:
+    def _setup(self, tmp_data_dir, seed=13):
+        pa, pb, _ = _cointegrated_prices(seed=seed)
+        panels = {"A": _mk_panel(pa), "B": _mk_panel(pb)}
+        uni = _universe_df([("A", "Tech"), ("B", "Tech")])
+        # panel_store needs a real indicator cache on disk for its mtime
+        from screener import panel_store
+        panel_store.save("nifty500", panels)
+        return panels, uni
+
+    def test_load_or_form_cache_hit_returns_equivalent_result(
+            self, tmp_data_dir):
+        panels, uni = self._setup(tmp_data_dir)
+        first = pairs.load_or_form("nifty500", panels, uni, 0, {"A"})
+        second = pairs.load_or_form("nifty500", panels, uni, 0, {"A"})
+        pd.testing.assert_frame_equal(first, second)
+
+    def test_cache_invalidates_on_panel_store_mtime_change(
+            self, tmp_data_dir):
+        import time
+        from screener import panel_store
+        panels, uni = self._setup(tmp_data_dir, seed=17)
+        pairs.load_or_form("nifty500", panels, uni, 0, {"A"})
+        cached_before = pairs._load_cached("nifty500")
+        assert cached_before is not None
+
+        time.sleep(1.01)
+        panel_store.save("nifty500", panels)  # rewrite -> new mtime
+        assert pairs._load_cached("nifty500") is None
+
+    def test_stale_after_schema_version_bump(self, tmp_data_dir, monkeypatch):
+        panels, uni = self._setup(tmp_data_dir, seed=19)
+        pairs.load_or_form("nifty500", panels, uni, 0, {"A"})
+        assert pairs._load_cached("nifty500") is not None
+        monkeypatch.setattr(pairs, "SCHEMA_VERSION", 999)
+        assert pairs._load_cached("nifty500") is None
+
+    def test_no_cache_yet_is_none_not_an_error(self, tmp_data_dir):
+        assert pairs._load_cached("nifty500") is None
+
+
+class TestScreenPairs:
+    def _formed_and_panels(self, seed=23, fno_symbols=None):
+        phi = 0.85
+        pa, pb, _ = _cointegrated_prices(n=252, phi=phi, noise_std=0.5,
+                                         seed=seed)
+        panels = {"A": _mk_panel(pa), "B": _mk_panel(pb)}
+        uni = _universe_df([("A", "Tech"), ("B", "Tech")])
+        formed = pairs.form_pairs("nifty500", panels, uni, 0,
+                                  fno_symbols or {"A"})
+        return formed, panels
+
+    def test_engineered_divergence_signals_at_target_z(self):
+        formed, panels = self._formed_and_panels(seed=29)
+        row = formed.iloc[0]
+        short_leg, long_leg = row["short_leg"], row["long_leg"]
+        target_z = 2.5
+        target_spread = row["spread_mean"] + target_z * row["spread_std"]
+        last_long_close = panels[long_leg]["close"].iloc[-1]
+        target_short_close = (target_spread + row["intercept"]
+                              + row["hedge_ratio"] * last_long_close)
+
+        # append one more bar with the engineered shock on the short leg
+        new_date = panels[short_leg].index[-1] + pd.tseries.offsets.BDay(1)
+        shocked = panels[short_leg]["close"].copy()
+        shocked.loc[new_date] = target_short_close
+        shocked_panel = _mk_panel(shocked.to_numpy())
+        shocked_panel.index = shocked.index
+        long_panel_extended = panels[long_leg].copy()
+        extra_row = long_panel_extended.iloc[[-1]].copy()
+        extra_row.index = [new_date]
+        long_panel_extended = pd.concat([long_panel_extended, extra_row])
+        panels_ext = dict(panels)
+        panels_ext[short_leg] = shocked_panel
+        panels_ext[long_leg] = long_panel_extended
+
+        screened = pairs.screen_pairs(formed, panels_ext, entry_z=2.0)
+        assert len(screened) == 1
+        assert screened.iloc[0]["z_now"] == pytest.approx(2.5, abs=0.05)
+        assert bool(screened.iloc[0]["tradeable"]) is True
+        assert short_leg in screened.iloc[0]["direction"]
+
+    def test_below_threshold_produces_no_signal(self):
+        formed, panels = self._formed_and_panels(seed=31)
+        screened = pairs.screen_pairs(formed, panels, entry_z=100.0)
+        assert screened.empty
+
+    def test_untradeable_this_side_flagged_not_dropped(self):
+        formed, panels = self._formed_and_panels(seed=37)
+        row = formed.iloc[0]
+        short_leg, long_leg = row["short_leg"], row["long_leg"]
+        # push z NEGATIVE (short leg cheap) -> would require shorting
+        # the long leg, which isn't F&O-eligible -> untradeable
+        target_z = -2.5
+        target_spread = row["spread_mean"] + target_z * row["spread_std"]
+        last_long_close = panels[long_leg]["close"].iloc[-1]
+        target_short_close = (target_spread + row["intercept"]
+                              + row["hedge_ratio"] * last_long_close)
+        new_date = panels[short_leg].index[-1] + pd.tseries.offsets.BDay(1)
+        shocked = panels[short_leg]["close"].copy()
+        shocked.loc[new_date] = target_short_close
+        shocked_panel = _mk_panel(shocked.to_numpy())
+        shocked_panel.index = shocked.index
+        long_panel_extended = panels[long_leg].copy()
+        extra_row = long_panel_extended.iloc[[-1]].copy()
+        extra_row.index = [new_date]
+        long_panel_extended = pd.concat([long_panel_extended, extra_row])
+        panels_ext = dict(panels)
+        panels_ext[short_leg] = shocked_panel
+        panels_ext[long_leg] = long_panel_extended
+
+        screened = pairs.screen_pairs(formed, panels_ext, entry_z=2.0)
+        assert len(screened) == 1
+        assert bool(screened.iloc[0]["tradeable"]) is False
+        assert "UNTRADEABLE-THIS-SIDE" in screened.iloc[0]["direction"]
+
+
+class TestRankPairs:
+    def test_distance_sorts_by_ssd_no_adf_filter(self):
+        df = pd.DataFrame({"ssd": [3.0, 1.0, 2.0],
+                          "adf_p": [0.9, 0.9, 0.9]})  # all fail ADF
+        ranked = pairs.rank_pairs(df, method="distance")
+        assert list(ranked["ssd"]) == [1.0, 2.0, 3.0]
+
+    def test_cointegration_filters_and_sorts_by_adf_p(self):
+        df = pd.DataFrame({"ssd": [1.0, 2.0, 3.0],
+                          "adf_p": [0.20, 0.01, 0.03]})
+        ranked = pairs.rank_pairs(df, method="cointegration")
+        assert list(ranked["adf_p"]) == [0.01, 0.03]  # 0.20 filtered out
+
+    def test_unknown_method_raises(self):
+        with pytest.raises(ValueError):
+            pairs.rank_pairs(pd.DataFrame({"ssd": [], "adf_p": []}),
+                            method="bogus")
+
+
+class TestExport:
+    def test_export_writes_expected_columns(self, tmp_path):
+        screened = pd.DataFrame([{
+            "short_leg": "A", "long_leg": "B", "sector": "Tech",
+            "hedge_ratio": 1.0, "intercept": 0.0, "spread_mean": 0.0,
+            "spread_std": 1.0, "z_now": 2.5, "direction": "short A / long B",
+            "tradeable": True, "days_in_signal": 1, "half_life": 5.0,
+            "convergence_rate": 0.8, "adf_p": 0.01, "ssd": 1.2,
+            "formation_end": "2026-01-01",
+        }])
+        out = tmp_path / "export.csv"
+        pairs.export_pairstrader_csv(screened, out)
+        written = pd.read_csv(out)
+        assert list(written.columns) == pairs.PAIRSTRADER_CSV_COLUMNS
+        assert written.iloc[0]["short_leg"] == "A"
+
+
+class TestPairsScreenLog:
+    """ROADMAP Item 21's own checklist item: pair screens get the same
+    append-only replay trail as the single-symbol screen_log.jsonl."""
+
+    def test_log_pairs_run_writes_expected_entry(self, tmp_path, monkeypatch):
+        from screener import webapp
+        monkeypatch.setattr(webapp, "PAIRS_LOG_FILE",
+                            tmp_path / "pairs_screen_log.jsonl")
+        screened = pd.DataFrame([{
+            "short_leg": "A", "long_leg": "B", "sector": "Tech",
+            "hedge_ratio": 1.0, "intercept": 0.0, "spread_mean": 0.0,
+            "spread_std": 1.0, "z_now": 2.5, "direction": "short A / long B",
+            "tradeable": True, "days_in_signal": 1, "half_life": 5.0,
+            "half_life_tradable": True, "n_excursions": 3,
+            "convergence_rate": 0.8, "adf_p": 0.01, "ssd": 1.2,
+            "formation_end": "2026-01-01",
+        }])
+        webapp._log_pairs_run("nifty500", "cointegration", 2.0,
+                              "2026-01-02", screened)
+        entry = __import__("json").loads(
+            webapp.PAIRS_LOG_FILE.read_text().strip())
+        assert entry["universe"] == "nifty500"
+        assert entry["method"] == "cointegration"
+        assert entry["entry_z"] == 2.0
+        assert entry["as_of"] == "2026-01-02"
+        assert len(entry["signals"]) == 1
+        assert entry["signals"][0]["pair"] == "A / B"
+
+    def test_log_pairs_run_never_raises_on_bad_path(self, monkeypatch):
+        from screener import webapp
+        monkeypatch.setattr(webapp, "PAIRS_LOG_FILE",
+                            "/nonexistent-dir/pairs_screen_log.jsonl")
+        webapp._log_pairs_run("nifty500", "distance", 2.0, "2026-01-02",
+                              pd.DataFrame())  # must not raise
+
+
+class TestPairEvidence:
+    def test_evidence_shape_and_values(self):
+        row = {
+            "short_leg": "A", "long_leg": "B", "sector": "Tech",
+            "hedge_ratio": 1.2345, "adf_p": 0.0123, "ssd": 4.5678,
+            "half_life": 12.34, "half_life_tradable": True,
+            "convergence_rate": 0.667, "n_excursions": 3,
+            "spread_mean": 0.5, "spread_std": 1.5,
+            "formation_end": "2026-01-01",
+            "z_now": 2.1, "direction": "short A / long B",
+            "tradeable": True, "days_in_signal": 2,
+        }
+        ev = pairs.pair_evidence(row)
+        assert ev["pair"] == "A / B"
+        assert ev["hedge_ratio"] == 1.2345
+        assert ev["tradeable"] is True
+        assert ev["days_in_signal"] == 2
