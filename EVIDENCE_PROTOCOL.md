@@ -1,11 +1,26 @@
 # Evidence protocol — the lifecycle of a filter
 
-**Status: DRAFT — needs Rohit's sign-off before it governs anything.**
-Sections marked **[PROPOSAL]** are this document's own suggestion, not a
-locked decision; sections marked **[LOCKED]** restate a rule already
-decided in ROADMAP.md's T1 entry, decided *before* any preset's numbers
-existed, on purpose — a retirement bar chosen after looking at results is
-not a retirement bar, it's a rationalization.
+**Status: SIGNED 2026-07-25.** All four sections below carry Rohit's
+explicit sign-off (see §Sign-off). Sections marked **[LOCKED]** restate
+a rule already decided in ROADMAP.md's T1 entry, decided *before* any
+preset's numbers existed, on purpose — a retirement bar chosen after
+looking at results is not a retirement bar, it's a rationalization.
+Sections marked **[PROPOSAL, SIGNED]** were this document's own
+suggestion, now confirmed rather than improvised under the pressure of
+a number that just came in. Signing happened *before* the first
+scorecard read of this protocol's lifetime (ROADMAP SEQUENCING,
+2026-07-25 — "reading before signing converts every [LOCKED] label to
+fiction") — see REVIEW_LOG.md for that first read.
+
+**Scope.** This protocol governs single-symbol DSL presets tracked via
+`cohorts.scorecard()` (ROADMAP Items 16/17). ROADMAP Item 21's pairs
+discovery engine (`screener/pairs.py`) has its own separate evidence
+surface — formation stats, a convergence diagnostic, a live z-score
+screen — and is **not** wired into `cohorts.py`'s forward-cohort
+tracking at all, so nothing in this document currently applies to it.
+A pairs-specific evidence lifecycle, if one turns out to be needed, is
+future scope for whenever pairs has enough live signal history to make
+the question real.
 
 ## Why this exists
 
@@ -39,11 +54,35 @@ point a backtest is about to become a live-tracked commitment — not
 enforced on exploratory/throwaway backtests, which would just encourage
 inventing a hypothesis to satisfy the gate rather than to mean it.
 
-## 2. Retirement rule [LOCKED]
+## 2. Retirement rule [LOCKED, skew amendment SIGNED 2026-07-25]
 
 A preset with **≥6 forward cohorts AND ≥90 days** since the earliest
-one's `entry_date` retires if, at the **20-bar horizon**: OOS mean
-excess net < 0, **OR** hit rate < 45%.
+one's `entry_date` gets a verdict at the **20-bar horizon**, asymmetric
+rather than a single OR condition:
+
+- **OOS mean excess net < 0 → retire.** A negative mean is the real
+  failure signal — the preset is actually losing money relative to
+  baseline — and retires outright regardless of hit rate.
+- **Mean excess net ≥ 0 but hit rate < 45% → watch, not retire.** A
+  lone low hit rate with non-negative mean excess describes a few big
+  winners carrying many small losers — a shape mismatch with whatever
+  mental model produced the preset, not a demonstrated performance
+  failure. Worth a closer look during the weekly review (§4), not an
+  automatic tombstone.
+- Otherwise → **retain**.
+
+**Why the amendment, not the original symmetric OR rule:** the original
+text ("mean < 0 OR hit rate < 45% → retire") would tombstone a preset
+that's net profitable purely because its winners are few and large —
+exactly the payoff shape a trend-following or breakout-style filter is
+*supposed* to have. Retiring on hit rate alone, with money still being
+made, would selection-bias this system's surviving preset library
+toward high-hit-rate/small-edge filters and away from legitimate
+low-hit-rate/big-edge ones, for reasons that have nothing to do with
+whether either kind actually works. "Watch" preserves the review
+discipline (a low hit rate is still flagged, still looked at every
+week) without forcing an archival decision the underlying evidence
+doesn't support.
 
 **The 20-bar horizon is this implementation's own judgment call, not
 specified in the locked ROADMAP text — flagged here for sign-off, not
@@ -64,19 +103,26 @@ return dict carries a `retirement` block computed automatically on
 every call — never a separate step to remember:
 ```
 {"eligible": bool,           # >=6 cohorts and >=90 days met?
- "verdict": "retain" | "retire" | "insufficient_evidence",
+ "verdict": "retain" | "watch" | "retire" | "insufficient_evidence",
  "n_cohorts": int, "days_elapsed": int | None,
  "min_cohorts": 6, "min_days": 90, "horizon": 20,
  "mean_excess_net": float | None, "hit_rate": float | None,
  "hit_rate_floor": 0.45}
 ```
 Surfaced in the CLI (`scorecard` command, a `T1 retirement check` line)
-and the web UI (cohorts → scorecard view, same line). **This is a
-diagnostic only — nothing in this codebase archives a preset
-automatically.** `screener/presets.py` is a Python source list, not a
-runtime store; there is no code path that could silently retire
-something while nobody's looking. A "retire" verdict is read by a
-human during the weekly review (§4) and acted on by hand:
+and the web UI (cohorts → scorecard view, same line) — both already
+print `verdict.upper()`/`verdict.toUpperCase()` generically, so "watch"
+needed no display code change, only the verdict logic itself
+(`cohorts._retirement_verdict`). **This is a diagnostic only — nothing
+in this codebase archives a preset automatically.**
+`screener/presets.py` is a Python source list, not a runtime store;
+there is no code path that could silently retire something while
+nobody's looking. A "watch" verdict requires no action beyond noting it
+in the weekly review (§4) — it is not archived, has no
+`retirement_record`, and a preset can move between "watch" and
+"retain" freely from one week's numbers to the next as the OOS sample
+grows. A "retire" verdict is read by a human during the weekly review
+and acted on by hand:
 
 1. Edit the preset's dict literal in `presets.py`: set
    `"status": presets.STATUS_ARCHIVED` and attach a `retirement_record`
@@ -98,7 +144,7 @@ human during the weekly review (§4) and acted on by hand:
    the moment it stops looking good would be the precise bias this
    whole tracking system was built to escape.
 
-## 3. Promotion rule [PROPOSAL — no locked text exists for this yet]
+## 3. Promotion rule [PROPOSAL, SIGNED 2026-07-25 — as proposed, unchanged]
 
 The ROADMAP's own T1 entry names this open: "what OOS evidence
 qualifies a filter as an entry trigger for the full momentum system."
@@ -123,6 +169,23 @@ looser one just because promotion feels like the more exciting decision:
   already) — a filter whose backtest and forward record disagree in
   direction has a diagnosis problem, not a promotion case.
 
+**Open-limitations addition (signed alongside the bar above):** whenever
+`promotion_verdict()` is eventually built, a "promote" result must carry
+an explicit list of open limitations alongside the verdict — not a bare
+`promote: true` with nothing attached. At minimum: any data-quality
+flags (jump/thin-history/stale, `evaluator.py`'s existing per-match
+flags) present on the filter's own matched symbols, the sample size
+relative to the eligibility floor (barely-6-cohorts reads differently
+than 40), and whether the OOS window covered more than one market
+regime (a filter that's only ever been tested in a rising tape has a
+real, nameable limitation, not a clean bill of health). This mirrors
+the "flag it, don't silently assume" posture already used everywhere
+else in this codebase (near-miss reporting, sector-data-gap warnings,
+the survivorship caveat on every backtest) — a promotion verdict is a
+real trading decision input, and an unconditional green light with no
+attached caveats would be a worse failure mode than no promotion rule
+at all.
+
 None of this is enforced or even computed anywhere yet — no
 `cohorts.promotion_verdict()` exists (unlike retirement, which is
 wired into every `scorecard()` call). Deliberately not built until this
@@ -133,7 +196,7 @@ risks over-trusting a filter for a few extra weeks before the rule
 catches it; promotion risks acting on a filter that shouldn't be acted
 on yet.
 
-## 4. Weekly scorecard review ritual [PROPOSAL]
+## 4. Weekly scorecard review ritual [PROPOSAL, SIGNED 2026-07-25 — weekly, as proposed]
 
 No review cadence existed anywhere in this codebase's docs before this
 one — first review already informally targeted for **~2026-07-25**
@@ -146,17 +209,23 @@ ROADMAP's own T1 scope was archival plumbing, not a scheduler):
    webapp's cohorts → scorecard view). Read the `T1 retirement check`
    line.
 2. `verdict: retire` → apply §2's archival steps by hand. `verdict:
-   retain` → no action, evidence is holding. `verdict:
-   insufficient_evidence` → no action, not enough data yet to judge
-   either way — this is the expected state for most presets for most
-   of the first ~3 months, not a problem to fix.
-3. Once §3 is signed off: for every preset meeting the promotion bar,
-   flag it for your own separate review of whether to act on it — this
-   codebase stops at the flag, deliberately (§3's own "no execution
-   layer" point).
+   watch` → no archival action, but note it (step 4) — a low hit rate
+   worth keeping an eye on. `verdict: retain` → no action, evidence is
+   holding. `verdict: insufficient_evidence` → no action, not enough
+   data yet to judge either way — this is the expected state for most
+   presets for most of the first ~3 months, not a problem to fix.
+3. §3 is signed off (as proposed, no code yet): for every preset
+   meeting the promotion bar by eye (`promotion_verdict()` doesn't
+   exist yet, so this is a manual read of the same scorecard numbers
+   against §3's criteria), flag it for your own separate review of
+   whether to act on it — this codebase stops at the flag, deliberately
+   (§3's own "no execution layer" point).
 4. Note anything surprising (a verdict flipping since last week, a
-   preset suddenly eligible) — informally for now; a dedicated running
-   log is future scope, not blocking this ritual from starting.
+   preset newly on watch, a preset suddenly eligible) in
+   `REVIEW_LOG.md` — one dated entry per review, append-only, same
+   spirit as the append-only logs elsewhere in this codebase
+   (`screen_log.jsonl` etc.) but a plain human-readable file since this
+   is a human ritual, not a machine-replayed one.
 
 ## Terminology note
 
@@ -172,11 +241,20 @@ status (`presets.STATUS_ARCHIVED`) meaning excluded from discovery. Say
 
 ## Sign-off
 
-- [ ] §1 pre-registration discipline — acknowledged, or the
-      backtest-requires-hypothesis-before-cohort-create gate should be
-      built instead of left as a personal check
-- [ ] §2 retirement rule — the 90-day/6-cohort/45%-hit-rate numbers and
-      the 20-bar horizon choice, both as specified above or amended
-- [ ] §3 promotion rule — as proposed above, amended, or deferred
-      further pending more OOS data to calibrate against
-- [ ] §4 review ritual — as proposed, or on a different cadence
+Decided 2026-07-25, before the first scorecard read of this protocol's
+lifetime (see REVIEW_LOG.md for that read).
+
+- [x] §1 pre-registration discipline — **acknowledged as a personal
+      check**; `--hypothesis` stays optional, no enforced gate at
+      `cohort create` time
+- [x] §2 retirement rule — the 90-day/6-cohort/45%-hit-rate numbers and
+      the 20-bar horizon **as specified, with the asymmetric skew
+      amendment**: mean excess < 0 retires outright; hit rate < 45%
+      alone (mean ≥ 0) moves to "watch," not retirement
+- [x] §3 promotion rule — **signed as proposed, unchanged**: ≥6
+      cohorts/≥90 days AND 20-bar mean excess > 0 AND hit rate ≥ 55%
+      AND IS/OOS sign agreement, plus the open-limitations addition
+      above. Still uncoded by design — sign-off locks the criteria, not
+      an implementation date
+- [x] §4 review ritual — **weekly, as proposed**, logged to the new
+      `REVIEW_LOG.md`

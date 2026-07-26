@@ -582,7 +582,16 @@ def _retirement_verdict(forward_cohorts: list[dict], per_horizon: dict,
     so this never retires anything itself: a human reads a "retire"
     verdict during the weekly review and edits the preset's dict
     literal to `status=STATUS_ARCHIVED` with this record attached,
-    per EVIDENCE_PROTOCOL.md's own "process, not code" framing."""
+    per EVIDENCE_PROTOCOL.md's own "process, not code" framing.
+
+    Asymmetric verdict (EVIDENCE_PROTOCOL.md §2, signed 2026-07-25):
+    negative mean excess is the real failure signal — a preset actually
+    losing money — and retires outright. A lone low hit rate with
+    non-negative mean excess (a few big winners carrying many small
+    losers) is a shape mismatch, not a performance failure, so it moves
+    to "watch" instead of retiring. Only "retire" is acted on by hand
+    per §2's archival steps; "watch" is a closer-look flag with no
+    required action."""
     n_cohorts = len(forward_cohorts)
     entry_dates = [c["entry_date"] for c in forward_cohorts
                   if c.get("entry_date")]
@@ -606,10 +615,13 @@ def _retirement_verdict(forward_cohorts: list[dict], per_horizon: dict,
         return {**base, "eligible": eligible,
                "verdict": "insufficient_evidence"}
 
-    fails = (h["mean_excess_net"] < 0
-            or h["hit_rate"] < RETIREMENT_HIT_RATE_FLOOR)
-    return {**base, "eligible": True,
-           "verdict": "retire" if fails else "retain",
+    if h["mean_excess_net"] < 0:
+        verdict = "retire"
+    elif h["hit_rate"] < RETIREMENT_HIT_RATE_FLOOR:
+        verdict = "watch"
+    else:
+        verdict = "retain"
+    return {**base, "eligible": True, "verdict": verdict,
            "mean_excess_net": h["mean_excess_net"],
            "hit_rate": h["hit_rate"]}
 

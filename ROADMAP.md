@@ -179,38 +179,33 @@ closes.
 
 ---
 
-## SEQUENCING — updated 2026-07-21 (post cutover-deferral)
+## SEQUENCING — updated 2026-07-25 (post-v0.20)
 
-**The cutover clock restarted 2026-07-20** after the evidence-collection
-gap was caught (bhavcopy store had 6 real trading days while the doc
-counted calendar weeks). Verdict now eligible **~2026-08-03**, from a
-continuous window with collection in the nightly cron so it cannot
-lapse silently again. **Standing rule from this incident: any future
-"clock" in this doc must name its evidence counter (N trading days of
-X collected), never a calendar date alone.**
+**Landed:** v0.20.0 pairs discovery engine — all Item 21 walls
+implemented, three live-verification catches, perf gate missed
+honestly (110s vs 60s formation; parallelization filed as its own
+follow-up, risky ADF-maxlag shortcut explicitly declined). 436 tests.
 
-**PROPOSED GATE AMENDMENT (Rohit to confirm):** move the cutover chain
-OUT of the v1.0 gate. Rationale: the engine is feature-complete; the
-cutover is a data-source migration gated on calendar evidence, not
-engineering — holding the tag ~2 weeks for it conflates the two. v1.0
-would then require: comparison run + 15-B membership + sidebar (P1
-already landed). Delivery condition + accumulation preset land with
-the cutover whenever its window matures, as v1.0.x.
+**TODAY, in this order — the protocol integrity moment:**
+1. **Sign EVIDENCE_PROTOCOL.md** (still DRAFT): decide the §2
+   skew amendment (mean<0 retires; hit<45% alone → watch), the §3
+   no-open-limitation-flags addition, the pairs scope sentence, tick
+   the boxes, commit "signed".
+2. **Only then** open the scorecard view — the first read of the OOS
+   record, governed by rules chosen blind. Append the first
+   REVIEW_LOG.md line.
+Reading before signing converts every [LOCKED] label to fiction; the
+order is the whole point.
 
-**This week (acute):** T1 evidence protocol — first scorecard review
-~07-25, **4 days**; the retirement/promotion rules must be signed
-before results are read. Then: hypotheses doc → comparison run
-session; membership archaeology; sidebar.
+**Open to v1.0** (gate amendment pending Rohit's explicit confirm):
+comparison run (hypotheses doc), 15-B membership (archaeology),
+sidebar. **Follow-ups, non-gating:** pairs formation parallelization;
+pairstrader export-schema confirmation in that repo; divergence recall
+check (via its backtest event counts); Item 20 P2/P3.
 
-**Next build sessions:** comparison run (once hypotheses exist) →
-sidebar → TAG v1.0 (if amendment confirmed) → ~~Item 21 pairs
-discovery~~ **done 2026-07-25, built out of sequence per explicit
-instruction** (no technical dependency on the cutover/comparison-run
-chain — pairs formation only needs sector/liquidity data, already
-available) → divergence recall check → T2.
-
-**Milestones:** 5-bar OOS frozen 07-17/20 (unread until T1 signed —
-hold the line); 20-bar ~08-07; cutover verdict ~08-03.
+**Clocks (with their evidence counters):** cutover verdict at 10
+continuous trading days of side-by-side from 07-20 restart (~08-03);
+20-bar cohort milestones at 20 bars from 07-13 entries (~08-07).
 
 ---
 

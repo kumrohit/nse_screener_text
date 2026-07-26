@@ -444,8 +444,10 @@ def _mixed_universe(n_bars=300, seed=0):
 class TestRetirementVerdict:
     """T1 evidence protocol (EVIDENCE_PROTOCOL.md) — the retirement rule
     folded into cohorts.scorecard()'s "retirement" key, locked at >=6
-    forward cohorts AND >=90 days: OOS mean excess < 0 OR hit rate < 45%
-    -> retire."""
+    forward cohorts AND >=90 days. Asymmetric verdict (§2 skew
+    amendment, signed 2026-07-25): mean excess < 0 -> retire outright;
+    mean excess >= 0 but hit rate < 45% -> watch, not retire; both
+    thresholds clear -> retain."""
 
     def _backdated_cohorts(self, panels, symbol_groups, bars_back,
                            min_turnover_cr=0):
@@ -497,6 +499,41 @@ class TestRetirementVerdict:
         assert ret["days_elapsed"] >= cohorts.MIN_RETIREMENT_DAYS
         assert ret["mean_excess_net"] < 0
         assert ret["verdict"] == "retire"
+
+    def test_watch_verdict_on_positive_mean_low_hit_rate(
+            self, tmp_data_dir):
+        """Skewed payoff, engineered not coincidental: a 12-symbol
+        universe of 10 near-flat names (BASE*) and 2 strong risers
+        (BIG*) — the baseline (equal-weight average of all 12) sits
+        only slightly above flat because BIG is a small minority of
+        the universe. 2 cohorts track BIG (huge positive excess each,
+        since BIG's own return vastly exceeds even the BIG-pulled-up
+        baseline); 4 track BASE (small negative excess each, since
+        baseline is nudged just above BASE's own ~flat return). Hit
+        rate 2/6 = 33% < 45%, but the 2 big winners' magnitude
+        dominates the arithmetic mean (positive) — a few big winners
+        carrying many small losers, not a real performance failure ->
+        watch, not retire."""
+        rng = np.random.default_rng(67)
+        n_bars = 300
+        panels = {}
+        for i in range(10):
+            closes = 100 * np.cumprod(
+                1 + rng.normal(0, 0.0015, n_bars))
+            panels[f"BASE{i}"] = _mk_panel(closes)
+        for i in range(2):
+            closes = 100 * np.cumprod(
+                1 + np.full(n_bars, 0.01) + rng.normal(0, 0.002, n_bars))
+            panels[f"BIG{i}"] = _mk_panel(closes)
+        groups = ([["BIG0", "BIG1"]] * 2
+                 + [["BASE0", "BASE1", "BASE2", "BASE3"]] * 4)
+        made = self._backdated_cohorts(panels, groups, 70)
+        sc = cohorts.scorecard("u", made[0]["spec_hash"], panels, 0)
+        ret = sc["retirement"]
+        assert ret["eligible"] is True
+        assert ret["mean_excess_net"] >= 0
+        assert ret["hit_rate"] < cohorts.RETIREMENT_HIT_RATE_FLOOR
+        assert ret["verdict"] == "watch"
 
     def test_retain_verdict_on_systematic_outperformance(
             self, tmp_data_dir):
