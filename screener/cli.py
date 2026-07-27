@@ -574,15 +574,18 @@ def cmd_pairs_form(args) -> None:
     uni, panels, fno = _pairs_inputs(universe_id)
     min_turnover_cr = config.liquidity_gate_cr(universe_id)
     require_fno = not getattr(args, "no_fno_constraint", False)
+    max_workers = getattr(args, "workers", None)
     if getattr(args, "refresh", False):
         formed = pairs_mod.form_pairs(universe_id, panels, uni,
                                       min_turnover_cr, fno,
-                                      require_fno=require_fno)
+                                      require_fno=require_fno,
+                                      max_workers=max_workers)
         pairs_mod.save(universe_id, formed)
     else:
         formed = pairs_mod.load_or_form(universe_id, panels, uni,
                                         min_turnover_cr, fno,
-                                        require_fno=require_fno)
+                                        require_fno=require_fno,
+                                        max_workers=max_workers)
     n_sectors = formed["sector"].nunique() if len(formed) else 0
     print(f"Formed {len(formed)} candidate pair(s) across {n_sectors} "
          f"sector(s) (universe={universe_id}).")
@@ -823,6 +826,11 @@ def main() -> None:
                           "ranked universe regardless of current "
                           "tradability; requires --refresh to take "
                           "effect on an existing cache")
+    prf.add_argument("--workers", type=int, default=None,
+                     help="worker processes for formation above "
+                          "~200 candidate pairs (default: cpu count, "
+                          "capped at 8); no effect on small formations, "
+                          "which always run serially")
     _add_universe_arg(prf)
     prf.set_defaults(func=cmd_pairs_form)
 

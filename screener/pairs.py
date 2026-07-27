@@ -59,6 +59,8 @@ from __future__ import annotations
 
 import itertools
 import json
+import os
+from concurrent.futures import ProcessPoolExecutor
 
 import numpy as np
 import pandas as pd
@@ -73,6 +75,16 @@ CONVERGENCE_LOOKAHEAD = 20
 HALF_LIFE_BAND = (5, 40)
 ADF_P_GATE = 0.05
 SCHEMA_VERSION = 1
+
+# ROADMAP Item 21 follow-up (v0.20.0's own "perf gate missed" note,
+# TECHNICAL_DESIGN.md §12o): formation's dominant cost is per-pair
+# Engle-Granger/ADF (statsmodels), not shared state, so the candidate
+# loop is embarrassingly parallel across a ProcessPoolExecutor — the
+# same tool ROADMAP Item 20's own still-unstarted P2 named for
+# `build_panels`. Below this many candidates, pool startup overhead
+# (spawning worker processes) isn't worth it; measured on the real
+# nifty500 store (7,303 candidates) at v0.20.0, comfortably above.
+PARALLEL_MIN_CANDIDATES = 200
 
 # Pairs formation needs real sector/industry classification — only
 # nifty500 carries it today (see evaluator.SECTOR_DEPENDENT_TYPES /
@@ -227,11 +239,97 @@ def _convergence_diagnostic(z: pd.Series, entry: float = CONVERGENCE_ENTRY_Z,
 
 
 # ------------------------------------------------------------ formation
+_FORM_COLUMNS = ["symbol_a", "symbol_b", "sector", "short_leg", "long_leg",
+                "both_fno", "hedge_ratio", "intercept", "adf_p", "ssd",
+                "half_life", "half_life_tradable", "convergence_rate",
+                "n_excursions", "spread_mean", "spread_std", "n_bars",
+                "formation_end"]
+
+
+def _form_one_pair(symbol_a: str, symbol_b: str, sector: str,
+                   panels: dict[str, pd.DataFrame], fno_symbols: set[str],
+                   require_fno: bool, formation_window: int) -> dict | None:
+    """One candidate pair's full formation row, or None if it doesn't
+    survive — the single source of truth for "how to form one pair,"
+    called either in a plain loop (small candidate sets) or from a
+    `ProcessPoolExecutor` worker (large ones, see `form_pairs`). Pure
+    function: only reads its own arguments, no shared mutable state, so
+    results are bit-identical regardless of which path calls it. Caller
+    is expected to have already liquidity-filtered `panels` down to the
+    symbols worth considering — this does not re-check liquidity."""
+    panel_a, panel_b = panels[symbol_a], panels[symbol_b]
+    legs = _resolve_short_long(symbol_a, symbol_b, fno_symbols, panels,
+                               require_fno=require_fno)
+    if legs is None:
+        return None
+    short_leg, long_leg = legs
+
+    common = panel_a.index.intersection(panel_b.index)
+    if len(common) < formation_window:
+        return None
+    window = common[-formation_window:]
+    close_short = panels[short_leg].loc[window, "close"]
+    close_long = panels[long_leg].loc[window, "close"]
+    if close_short.isna().any() or close_long.isna().any():
+        return None
+
+    norm_a = panel_a.loc[window, "close"] / panel_a.loc[window[0], "close"]
+    norm_b = panel_b.loc[window, "close"] / panel_b.loc[window[0], "close"]
+    ssd = _ssd(norm_a, norm_b)
+
+    hedge_ratio, intercept, adf_p, spread = _engle_granger(
+        close_short, close_long)
+    half_life = _half_life(spread)
+    tradable_hl = (half_life is not None
+                   and HALF_LIFE_BAND[0] <= half_life <= HALF_LIFE_BAND[1])
+    spread_mean, spread_std = float(spread.mean()), float(spread.std())
+    z = ((spread - spread_mean) / spread_std if spread_std
+        else pd.Series(np.nan, index=spread.index))
+    conv_rate, n_exc = _convergence_diagnostic(z)
+
+    return {
+        "symbol_a": symbol_a, "symbol_b": symbol_b, "sector": sector,
+        "short_leg": short_leg, "long_leg": long_leg,
+        "both_fno": symbol_a in fno_symbols and symbol_b in fno_symbols,
+        "hedge_ratio": hedge_ratio, "intercept": intercept,
+        "adf_p": adf_p, "ssd": ssd, "half_life": half_life,
+        "half_life_tradable": tradable_hl,
+        "convergence_rate": conv_rate, "n_excursions": n_exc,
+        "spread_mean": spread_mean, "spread_std": spread_std,
+        "n_bars": len(window), "formation_end": str(window[-1].date()),
+    }
+
+
+# Process-pool state (v0.20.2 parallelization). Set once per worker
+# process by `_pool_init` — a `ProcessPoolExecutor` initializer, not a
+# per-task argument, so each worker pickles the (slim, liquidity-
+# filtered) panels dict exactly once at pool startup rather than once
+# per pair. `spawn` (macOS/Windows default) re-imports this module
+# fresh in every worker, so this global starts unset there — never
+# read except via `_pool_worker`, which only runs inside a worker
+# process after `_pool_init` has populated it.
+_POOL_STATE: tuple | None = None
+
+
+def _pool_init(panels: dict[str, pd.DataFrame], fno_symbols: set[str],
+               require_fno: bool, formation_window: int) -> None:
+    global _POOL_STATE
+    _POOL_STATE = (panels, fno_symbols, require_fno, formation_window)
+
+
+def _pool_worker(task: tuple[str, str, str]) -> dict | None:
+    symbol_a, symbol_b, sector = task
+    panels, fno_symbols, require_fno, formation_window = _POOL_STATE
+    return _form_one_pair(symbol_a, symbol_b, sector, panels, fno_symbols,
+                          require_fno, formation_window)
+
+
 def form_pairs(universe_id: str, panels: dict[str, pd.DataFrame],
                universe_df: pd.DataFrame, min_turnover_cr: float,
                fno_symbols: set[str],
                formation_window: int = FORMATION_WINDOW,
-               require_fno: bool = True) -> pd.DataFrame:
+               require_fno: bool = True,
+               max_workers: int | None = None) -> pd.DataFrame:
     """One row per surviving candidate pair — both ranking methods'
     stats computed for every row (ranking/filtering by one or the
     other is a presentation choice made downstream, not here). Empty
@@ -240,62 +338,44 @@ def form_pairs(universe_id: str, panels: dict[str, pd.DataFrame],
     returning an empty result. `require_fno` (default True, matching
     the locked spec's "constraint toggleable but ON by default"): when
     False, pairs with neither leg F&O-eligible are kept rather than
-    excluded — see `_resolve_short_long`'s docstring."""
+    excluded — see `_resolve_short_long`'s docstring.
+
+    Parallelized (v0.20.2) above `PARALLEL_MIN_CANDIDATES` candidates:
+    liquidity is checked once per symbol (not once per pair — the
+    original loop re-checked a symbol's liquidity for every sector-mate
+    it was paired against, a redundant O(pairs) instead of O(symbols)
+    cost, fixed here regardless of which path runs), then the
+    Engle-Granger/ADF-dominated per-pair work (~80% of formation's
+    measured wall time, profiled at v0.20.0) is distributed across
+    `max_workers` processes (default `os.cpu_count()`). `executor.map`
+    preserves input order, so parallel and serial output are row-for-
+    row identical — verified by `tests/test_pairs.py`'s
+    `TestParallelFormation`."""
     _require_sector_data(universe_id, universe_df)
-    cols = ["symbol_a", "symbol_b", "sector", "short_leg", "long_leg",
-           "both_fno", "hedge_ratio", "intercept", "adf_p", "ssd",
-           "half_life", "half_life_tradable", "convergence_rate",
-           "n_excursions", "spread_mean", "spread_std", "n_bars",
-           "formation_end"]
-    rows = []
-    for symbol_a, symbol_b, sector in _candidate_pairs(universe_df):
-        if symbol_a not in panels or symbol_b not in panels:
-            continue
-        panel_a, panel_b = panels[symbol_a], panels[symbol_b]
-        if not (_passes_liquidity(panel_a, min_turnover_cr)
-               and _passes_liquidity(panel_b, min_turnover_cr)):
-            continue
-        legs = _resolve_short_long(symbol_a, symbol_b, fno_symbols, panels,
-                                   require_fno=require_fno)
-        if legs is None:
-            continue
-        short_leg, long_leg = legs
+    candidates = _candidate_pairs(universe_df)
+    liquid = {s for s, p in panels.items()
+             if _passes_liquidity(p, min_turnover_cr)}
+    candidates = [(a, b, sector) for a, b, sector in candidates
+                 if a in liquid and b in liquid]
+    if not candidates:
+        return pd.DataFrame(columns=_FORM_COLUMNS)
 
-        common = panel_a.index.intersection(panel_b.index)
-        if len(common) < formation_window:
-            continue
-        window = common[-formation_window:]
-        close_short = panels[short_leg].loc[window, "close"]
-        close_long = panels[long_leg].loc[window, "close"]
-        if close_short.isna().any() or close_long.isna().any():
-            continue
-
-        norm_a = panel_a.loc[window, "close"] / panel_a.loc[window[0], "close"]
-        norm_b = panel_b.loc[window, "close"] / panel_b.loc[window[0], "close"]
-        ssd = _ssd(norm_a, norm_b)
-
-        hedge_ratio, intercept, adf_p, spread = _engle_granger(
-            close_short, close_long)
-        half_life = _half_life(spread)
-        tradable_hl = (half_life is not None
-                       and HALF_LIFE_BAND[0] <= half_life <= HALF_LIFE_BAND[1])
-        spread_mean, spread_std = float(spread.mean()), float(spread.std())
-        z = ((spread - spread_mean) / spread_std if spread_std
-            else pd.Series(np.nan, index=spread.index))
-        conv_rate, n_exc = _convergence_diagnostic(z)
-
-        rows.append({
-            "symbol_a": symbol_a, "symbol_b": symbol_b, "sector": sector,
-            "short_leg": short_leg, "long_leg": long_leg,
-            "both_fno": symbol_a in fno_symbols and symbol_b in fno_symbols,
-            "hedge_ratio": hedge_ratio, "intercept": intercept,
-            "adf_p": adf_p, "ssd": ssd, "half_life": half_life,
-            "half_life_tradable": tradable_hl,
-            "convergence_rate": conv_rate, "n_excursions": n_exc,
-            "spread_mean": spread_mean, "spread_std": spread_std,
-            "n_bars": len(window), "formation_end": str(window[-1].date()),
-        })
-    return pd.DataFrame(rows, columns=cols)
+    if len(candidates) >= PARALLEL_MIN_CANDIDATES:
+        slim = {s: panels[s][["close", "turnover_cr"]] for s in liquid}
+        workers = max_workers or min(os.cpu_count() or 4, 8)
+        with ProcessPoolExecutor(
+                max_workers=workers, initializer=_pool_init,
+                initargs=(slim, fno_symbols, require_fno, formation_window)
+                ) as ex:
+            chunksize = max(1, len(candidates) // (workers * 8))
+            results = list(ex.map(_pool_worker, candidates,
+                                  chunksize=chunksize))
+    else:
+        results = [_form_one_pair(a, b, sector, panels, fno_symbols,
+                                  require_fno, formation_window)
+                  for a, b, sector in candidates]
+    rows = [r for r in results if r is not None]
+    return pd.DataFrame(rows, columns=_FORM_COLUMNS)
 
 
 def rank_pairs(formed: pd.DataFrame, method: str = "distance") -> pd.DataFrame:
@@ -354,7 +434,8 @@ def load_or_form(universe_id: str, panels: dict[str, pd.DataFrame],
                  universe_df: pd.DataFrame, min_turnover_cr: float,
                  fno_symbols: set[str],
                  formation_window: int = FORMATION_WINDOW,
-                 require_fno: bool = True) -> pd.DataFrame:
+                 require_fno: bool = True,
+                 max_workers: int | None = None) -> pd.DataFrame:
     """Cache HIT: returns the cached formation table, no recomputation
     at all. Cache MISS: forms fresh and writes the cache — mirrors
     `panel_store.load_or_build()` exactly, keyed on the INDICATOR
@@ -370,7 +451,7 @@ def load_or_form(universe_id: str, panels: dict[str, pd.DataFrame],
         return cached
     formed = form_pairs(universe_id, panels, universe_df, min_turnover_cr,
                         fno_symbols, formation_window,
-                        require_fno=require_fno)
+                        require_fno=require_fno, max_workers=max_workers)
     save(universe_id, formed)
     return formed
 

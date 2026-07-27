@@ -199,9 +199,12 @@ order is the whole point.
 
 **Open to v1.0** (gate amendment pending Rohit's explicit confirm):
 comparison run (hypotheses doc), 15-B membership (archaeology),
-sidebar. **Follow-ups, non-gating:** pairs formation parallelization;
-pairstrader export-schema confirmation in that repo; divergence recall
-check (via its backtest event counts); Item 20 P2/P3.
+sidebar. **Follow-ups, non-gating:** ~~pairs formation
+parallelization~~ **done 2026-07-26** (v0.20.2 — ProcessPoolExecutor,
+~1.5× measured under contention on this machine, target still not
+conclusively hit, see TECHNICAL_DESIGN.md §12o); pairstrader
+export-schema confirmation in that repo; divergence recall check (via
+its backtest event counts); Item 20 P2/P3.
 
 **Clocks (with their evidence counters):** cutover verdict at 10
 continuous trading days of side-by-side from 07-20 restart (~08-03);
@@ -1626,17 +1629,23 @@ NOT in the v1.0 gate — first session after the cutover chain.
       "AIC")`'s automatic lag search runs ~16-18 OLS fits per pair
       (~88s of the ~110s total, confirmed via cProfile) — inherent to
       the default lag-selection methodology, not a code inefficiency.
-      A statistically-neutral fix exists (the per-pair loop is
-      embarrassingly parallel; `ProcessPoolExecutor` across cores,
-      the same tool used for Item 20 P2) but was **deliberately not
-      attempted this session** — sized as its own follow-up, matching
-      how Item 20 itself split P1 (the fix) from P2 (parallelization)
-      rather than rushing both in one pass. A faster but statistically
-      riskier option (reducing ADF's `maxlag` to shrink the search
-      window) was considered and explicitly **not** taken without
-      sign-off, since it trades test rigor for speed rather than being
-      a pure engineering win — exactly the kind of judgment call this
-      project's own discipline says to flag, not silently resolve.
+      A faster but statistically riskier option (reducing ADF's
+      `maxlag` to shrink the search window) was considered and
+      explicitly **not** taken without sign-off, since it trades test
+      rigor for speed rather than being a pure engineering win —
+      exactly the kind of judgment call this project's own discipline
+      says to flag, not silently resolve. **Parallelization follow-up
+      done 2026-07-26 (v0.20.2):** `ProcessPoolExecutor` across the
+      embarrassingly-parallel per-pair loop, correctness-verified by a
+      parallel/serial row-for-row equivalence test. Measured back-to-
+      back on the real store: 176.87s serial → 116.28s parallel
+      (~1.5×) — real and consistent, but this session's own machine
+      showed load averages of 14-24 on 4 cores from another concurrent
+      process while measuring, so **60s was still not conclusively hit
+      under those conditions**; not re-run indefinitely chasing a clean
+      number against contention outside this session's control. See
+      TECHNICAL_DESIGN.md §12o for the full profiling/measurement
+      trail.
 
 ### Signal & surfaces
 

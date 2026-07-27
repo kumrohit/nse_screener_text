@@ -287,6 +287,7 @@ python -m screener.cli verify --universe nifty500       # includes an evidence-b
 # out of scope by design (the pairstrader repo owns that).
 python -m screener.cli pairs form --universe nifty500          # formation (cached like the indicator panel)
 python -m screener.cli pairs form --refresh --no-fno-constraint  # drop the short-leg-in-F&O requirement
+python -m screener.cli pairs form --refresh --workers 8         # parallel formation above ~200 candidate pairs
 python -m screener.cli pairs screen --method cointegration --entry-z 2.0  # live divergence signals
 python -m screener.cli pairs screen --method distance           # GGR (2006) SSD ranking instead
 python -m screener.cli pairs export --method cointegration --out pairs_signals.csv --format pairstrader
@@ -374,6 +375,8 @@ python -m pytest tests/                    # 437 tests: synthetic series with kn
                                            # screen-log replay trail — see LITERATURE.md §11)
 pytest -m perf tests/perf_bench.py         # performance-regression harness (excluded from
                                            # the default run above) — run before version tags
+pytest -m perf tests/test_pairs.py         # + pairs formation parallel/serial equivalence
+                                           # (excluded: pool startup is slow, not a benchmark)
 cd web/visual && npm test                  # visual regression: 6 baseline screenshots
                                            # against a live demo-mode server (see below)
 python -m tests.golden_harness             # live parser scoring vs 29 hand-verified queries

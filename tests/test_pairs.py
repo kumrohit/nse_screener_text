@@ -135,6 +135,60 @@ class TestLiquidityFilter:
         assert formed.empty
 
 
+@pytest.mark.perf
+class TestParallelFormation:
+    """v0.20.2 follow-up: form_pairs() dispatches to a ProcessPoolExecutor
+    above PARALLEL_MIN_CANDIDATES candidates. `_form_one_pair` is a pure
+    function called identically by both paths, so parallel and serial
+    results must be row-for-row identical — this is what actually
+    matters, not a timing assertion (timing belongs in perf_bench.py,
+    not the default suite). Marked `perf` and excluded from the default
+    run despite being a correctness test, not a benchmark: spawning
+    worker processes that each re-import numpy/pandas/statsmodels is
+    measured at several seconds per worker on a healthy run and far
+    worse under this machine's own documented iCloud-file-eviction
+    slowdowns — not a cost the default suite should pay on every run."""
+
+    def _universe(self, n=10):
+        panels = {}
+        symbols = [f"S{i}" for i in range(n)]
+        for i, s in enumerate(symbols):
+            px, _, _ = _cointegrated_prices(seed=100 + i)
+            panels[s] = _mk_panel(px)
+        uni = _universe_df([(s, "Tech") for s in symbols])
+        fno = set(symbols[: n // 2])  # half the symbols F&O-eligible
+        return panels, uni, fno
+
+    def test_parallel_path_matches_serial_row_for_row(self, monkeypatch):
+        panels, uni, fno = self._universe()
+
+        monkeypatch.setattr(pairs, "PARALLEL_MIN_CANDIDATES", 10_000)
+        serial = pairs.form_pairs("nifty500", panels, uni, 0, fno)
+
+        monkeypatch.setattr(pairs, "PARALLEL_MIN_CANDIDATES", 1)
+        parallel = pairs.form_pairs("nifty500", panels, uni, 0, fno,
+                                    max_workers=2)
+
+        assert not serial.empty  # the comparison is only meaningful if
+                                 # there's something to compare
+        pd.testing.assert_frame_equal(
+            serial.reset_index(drop=True), parallel.reset_index(drop=True))
+
+    def test_small_candidate_set_never_triggers_pool(self, monkeypatch):
+        """Below the threshold, form_pairs must not even attempt to
+        start a process pool — patch _pool_init to a poison pill and
+        confirm it's never called."""
+        panels, uni, fno = self._universe(n=4)  # C(4,2)=6, well under any
+                                                # realistic threshold
+
+        def _poison(*a, **k):
+            raise AssertionError("pool should not be used below threshold")
+        monkeypatch.setattr(pairs, "_pool_init", _poison)
+
+        formed = pairs.form_pairs("nifty500", panels, uni, 0, fno)
+        assert not formed.empty
+
+
 class TestEngleGranger:
     def test_cointegrated_pair_passes_adf_and_recovers_parameters(self):
         phi = 0.85
