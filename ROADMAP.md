@@ -179,28 +179,33 @@ closes.
 
 ---
 
-## SEQUENCING — updated 2026-08-28 (Item 22, §A/§B done)
+## SEQUENCING — updated 2026-08-28 (Item 22, §A/§B/§C done)
 
 **Landed this session:** Item 22 §A (state audit — found and fixed a
-real data-integrity bug along the way, v0.20.3, not just staleness)
-and §B (bhavcopy cutover verdict: N=18, condition met, execution
-deliberately deferred). Both recorded above and in Item 2's closeout
-note. §A's cohort-refresh sub-item is only partial (nifty500 spot
-check only) — left open.
+real data-integrity bug along the way, v0.20.3, not just staleness;
+cohort-refresh sub-item completed on a follow-up pass), §B (bhavcopy
+cutover verdict: N=18, condition met, execution deliberately
+deferred), and §C (catch-up scorecard review — all 9 tracked
+(preset, universe) combinations still read `insufficient_evidence`;
+REVIEW_LOG.md entry drafted, pending Rohit's confirmation). All three
+recorded above, in Item 2's closeout note, and in REVIEW_LOG.md.
 
-**Still open from Item 22:** §C (catch-up scorecard review — full
-tabulation across both universes, drafted for Rohit's confirmation,
-REVIEW_LOG.md entry naming the cadence lapse) and §D (v0.11 sidebar,
-skippable). §B's deferred execution (config flip, `delivery`
-condition/vocabulary/preset, risk-log entry) is now its own scoped
-follow-up, not part of Item 22 itself.
+**Still open from Item 22:** only §D (v0.11 sidebar — scoped as a
+minimal nav strip mapping the existing 7 toggle buttons, not a full
+responsive redesign; see the approved implementation plan). §B's
+deferred execution (config flip, `delivery` condition/vocabulary/
+preset, risk-log entry) is its own scoped follow-up, split into: (i)
+the `delivery` condition, decoupled and independent (only needs
+bhavcopy's `delivery_pct`, no source flip required), and (ii) the
+primary-source cutover itself, design-only this pass, build gated on
+a separate explicit go-ahead given how consequential it is.
 
 **Still waiting on Rohit (unchanged since July):** comparison-run
 hypotheses doc; 15-B membership archaeology; v1.0 gate-amendment
-confirm (one line).
+confirm (one line); REVIEW_LOG.md's 08-28 entry itself (draft, per §4).
 
 **Clocks:** 60-bar milestones for 07-13 cohorts at 60 trading bars
-(~2026-10-06); weekly review cadence resumes at the §C catch-up entry.
+(~2026-10-06); weekly review cadence resumes with the 08-28 entry.
 
 ---
 
@@ -1795,25 +1800,32 @@ protocol, this session DRAFTS and he confirms; nothing auto-archives.
 - [x] Verdict + evidence counter recorded in the Item 2 closeout note
       above.
 
-### C. Catch-up scorecard review (drafted for Rohit's confirmation)
+### C. Catch-up scorecard review — done 2026-08-28, drafted for confirmation
 
-- [ ] ONE honest catch-up entry in REVIEW_LOG.md, dated today, opening
-      line stating plainly: first review since 07-25, four weekly
-      cadences missed — a cadence lapse to record, not backdate.
-      (If §A found local entries, this becomes a normal weekly entry
-      instead.)
-- [ ] Full scorecard read: every active preset × both universes;
-      verdicts tabulated. Expected at ~45 days: still under the ≥90-day
-      floor, so insufficient_evidence dominates — but 20-bar milestone
-      numbers now EXIST and get summarised (per-preset mean/median
-      excess net, hit, n) as "observed, not yet actionable".
-- [ ] Any `watch` verdicts that fire: listed with their numbers, no
-      action taken. Any preset whose cohorts show a stale/deleted
-      anomaly: investigated to the raw store (the 07-25 entry is the
-      template).
-- [ ] Entry ends with "DRAFT — pending Rohit confirmation"; Rohit
-      replaces with his sign line when he's read it. The protocol's
-      human-in-the-loop line holds even for the ritual's bookkeeping.
+- [x] One honest catch-up entry in REVIEW_LOG.md, dated 2026-08-28,
+      opening line stating plainly: no session touched this repo
+      2026-07-27→08-28, cadence lapse named, not backdated as four
+      separate weeklies. §A found no local uncommitted entries, so
+      this stayed a single catch-up entry rather than becoming a
+      normal weekly one.
+- [x] Full scorecard read: all 31 active presets (up from 12 on
+      07-25) against every forward cohort, both universes. Same 9
+      (preset, universe) combinations have a forward cohort as on
+      07-25 — no new ones were created during the gap, consistent
+      with nothing having run. All 9 tabulated with 20-bar mean
+      excess/hit-rate/n in REVIEW_LOG.md, reported as observed, not
+      actionable (46/90 days, still well under the floor).
+- [x] No `watch` or `retire` verdicts fired anywhere — all 9 read
+      `insufficient_evidence`. No stale/deleted cohort anomalies
+      beyond the already-documented stale-symbol flags from §A. One
+      thing worth naming (not a bug, see REVIEW_LOG.md): 8 of 9
+      combos show the same-signed 20-bar excess, but since every
+      forward cohort shares the 2026-07-13 entry date, that's one
+      market snapshot scored 9 ways, not 9 independent trials — a
+      regime-effect caveat, not a false pattern of edges.
+- [x] Entry ends with "DRAFT — pending Rohit confirmation" — awaiting
+      your sign line, same as every prior protocol decision in this
+      doc.
 
 ### D. The one code item: v0.11 sidebar (last open UI box)
 
