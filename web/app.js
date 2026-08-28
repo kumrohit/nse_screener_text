@@ -26,7 +26,7 @@ let RECENT_LOADED=false, RECENT_LOG=[];
 async function toggleRecent(){
   const p=$("recentPanel"), opening = p.style.display==="none";
   p.style.display = opening?"block":"none";
-  $("btnRecent").textContent = opening?"hide recent":"recent screens";
+  $("btnRecent").classList.toggle("active", opening);
   if(!opening || RECENT_LOADED) return;
   p.innerHTML=`<div class="pdesc" style="display:block">loading…</div>`;
   try{
@@ -75,7 +75,7 @@ async function addToWatchlist(symbol,btnEl){
 async function toggleWatchlist(){
   const p=$("watchlistPanel"), opening=p.style.display==="none";
   p.style.display=opening?"block":"none";
-  $("btnWatchlist").textContent=opening?"hide watchlist":"☆ watchlist";
+  $("btnWatchlist").classList.toggle("active", opening);
   if(!opening) return;
   await loadWatchlist();
 }
@@ -138,13 +138,11 @@ function resetAll(){
   $("btnTrackCohort").disabled=false;
   // results & footer
   $("results").innerHTML=""; $("foot").innerHTML="";
-  // collapsible panels + their toggle labels
-  [["recentPanel","btnRecent","recent screens"],
-   ["myScreensPanel","btnMyScreens","manage my screens"],
-   ["dashboardPanel","btnDashboard","📊 dashboard"],
-   ["watchlistPanel","btnWatchlist","☆ watchlist"],
-   ["cohortsPanel","btnCohorts","📈 cohorts"]].forEach(([p,b,label])=>{
-    $(p).style.display="none"; $(p).innerHTML=""; $(b).textContent=label;
+  // collapsible panels + their sidebar nav items' active state
+  [["recentPanel","btnRecent"],["myScreensPanel","btnMyScreens"],
+   ["dashboardPanel","btnDashboard"],["watchlistPanel","btnWatchlist"],
+   ["cohortsPanel","btnCohorts"]].forEach(([p,b])=>{
+    $(p).style.display="none"; $(p).innerHTML=""; $(b).classList.remove("active");
   });
   // chart modal, if open
   if(typeof closeChartModal==="function") closeChartModal();
@@ -234,7 +232,7 @@ async function saveCurrentAsPreset(){
 async function toggleMyScreens(){
   const p=$("myScreensPanel"), opening=p.style.display==="none";
   p.style.display=opening?"block":"none";
-  $("btnMyScreens").textContent=opening?"hide my screens":"manage my screens";
+  $("btnMyScreens").classList.toggle("active", opening);
   if(!opening) return;
   await loadUserPresets();
   renderMyScreensPanel();
@@ -278,7 +276,7 @@ let DASHBOARD_SELECTED=new Set();
 function toggleDashboard(){
   const p=$("dashboardPanel"), opening=p.style.display==="none";
   p.style.display=opening?"block":"none";
-  $("btnDashboard").textContent=opening?"hide dashboard":"📊 dashboard";
+  $("btnDashboard").classList.toggle("active", opening);
   if(opening) renderDashboardPicker();
 }
 function renderDashboardPicker(){
@@ -699,7 +697,7 @@ async function switchUniverse(){
     LAST_MATCHES=[]; LAST_SPEC=null; spec=null;
     $("btnRun").disabled = tab==="en" ? !spec : false;
     $("cohortsPanel").style.display="none"; $("cohortsPanel").innerHTML="";
-    $("btnCohorts").textContent="📈 cohorts";
+    $("btnCohorts").classList.remove("active");
     COHORTS_CACHE=[]; COHORTS_VIEW="list";
   }catch(e){
     err("Could not switch universe: "+e.message);
@@ -758,7 +756,7 @@ async function trackAllocationAsCohort(btnEl){
 function toggleCohorts(){
   const p=$("cohortsPanel"), opening=p.style.display==="none";
   p.style.display=opening?"block":"none";
-  $("btnCohorts").textContent=opening?"hide cohorts":"📈 cohorts";
+  $("btnCohorts").classList.toggle("active", opening);
   if(opening){ COHORTS_VIEW="list"; loadCohortsList(); }
 }
 async function loadCohortsList(){
@@ -1122,7 +1120,7 @@ let PAIRS_LIST=[], PAIRS_SIGNALS=[], PAIRS_VIEW="list", PAIRS_METHOD="distance",
 function togglePairs(){
   const p=$("pairsPanel"), opening=p.style.display==="none";
   p.style.display=opening?"block":"none";
-  $("btnPairs").textContent=opening?"hide pairs":"🔗 pairs";
+  $("btnPairs").classList.toggle("active", opening);
   if(opening){ PAIRS_VIEW="list"; loadPairsList(); }
 }
 

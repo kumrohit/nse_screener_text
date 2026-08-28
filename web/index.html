@@ -7,7 +7,18 @@
 <link rel="stylesheet" href="/app.css">
 </head>
 <body>
-<div class="wrap">
+<div class="appshell">
+  <nav class="sidebar" id="sidebar" aria-label="Screener sections">
+    <div class="sidebar-brand"><span class="tick">▮</span> <span class="sidebar-brand-text">NSE SCREENER</span></div>
+    <button class="navitem" id="btnRecent" onclick="toggleRecent()" type="button" title="recent screens"><span class="navicon">🕘</span><span class="navlabel">recent screens</span></button>
+    <button class="navitem" id="btnWatchlist" onclick="toggleWatchlist()" type="button" title="watchlist"><span class="navicon">☆</span><span class="navlabel">watchlist</span></button>
+    <button class="navitem" onclick="saveCurrentAsPreset()" type="button" title="save as my screen"><span class="navicon">💾</span><span class="navlabel">save as my screen</span></button>
+    <button class="navitem" id="btnMyScreens" onclick="toggleMyScreens()" type="button" title="manage my screens"><span class="navicon">🗂</span><span class="navlabel">manage my screens</span></button>
+    <button class="navitem" id="btnDashboard" onclick="toggleDashboard()" type="button" title="dashboard"><span class="navicon">📊</span><span class="navlabel">dashboard</span></button>
+    <button class="navitem" id="btnCohorts" onclick="toggleCohorts()" type="button" title="cohorts"><span class="navicon">📈</span><span class="navlabel">cohorts</span></button>
+    <button class="navitem" id="btnPairs" onclick="togglePairs()" type="button" title="pairs"><span class="navicon">🔗</span><span class="navlabel">pairs</span></button>
+  </nav>
+  <div class="wrap">
   <header>
     <h1><span class="tick">▮</span> NSE TEXT SCREENER</h1>
     <select id="universeSel" style="display:none;min-width:0" onchange="switchUniverse()" title="active screening universe" aria-label="active screening universe"></select>
@@ -35,13 +46,6 @@
       <select id="presetSel" onchange="pickPreset()">
         <option value="">— choose a pre-configured screen —</option>
       </select>
-      <button class="btnsm" id="btnRecent" onclick="toggleRecent()" type="button">recent screens</button>
-      <button class="btnsm" id="btnWatchlist" onclick="toggleWatchlist()" type="button">☆ watchlist</button>
-      <button class="btnsm" onclick="saveCurrentAsPreset()" type="button">💾 save as my screen</button>
-      <button class="btnsm" id="btnMyScreens" onclick="toggleMyScreens()" type="button">manage my screens</button>
-      <button class="btnsm" id="btnDashboard" onclick="toggleDashboard()" type="button">📊 dashboard</button>
-      <button class="btnsm" id="btnCohorts" onclick="toggleCohorts()" type="button">📈 cohorts</button>
-      <button class="btnsm" id="btnPairs" onclick="togglePairs()" type="button">🔗 pairs</button>
     </div>
     <div class="pdesc" id="pdesc"></div>
     <div id="recentPanel" style="display:none;margin-top:12px"></div>
@@ -78,6 +82,7 @@
 
   <div class="results" id="results"></div>
   <div class="foot" id="foot"></div>
+  </div>
 </div>
 
 <div class="modalOverlay" id="chartModal" onclick="if(event.target===this) closeChartModal()">

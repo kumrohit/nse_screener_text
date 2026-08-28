@@ -50,10 +50,39 @@
     --hover-brightness: 1.12;
     --disabled-opacity: .4;
     --focus-ring: var(--pass);
+
+    /* --- layout (ROADMAP Item 11/22 sidebar) --- */
+    --sidebar-w: 200px;
   }
   *{box-sizing:border-box;margin:0}
   body{background:var(--bg);color:var(--text);font-family:var(--mono);font-size:var(--fs-mono-md);line-height:1.55}
-  .wrap{max-width:1060px;margin:0 auto;padding:var(--sp-7) var(--sp-5) 80px}
+
+  /* app shell: persistent sidebar + main canvas (ROADMAP Item 11/22).
+     Deliberately minimal — maps the 7 buttons that used to sit inline
+     in the query row into a fixed-width nav strip driving the exact
+     same show/hide panels; no new responsive/breakpoint system, no
+     router. */
+  .appshell{display:flex;align-items:flex-start;min-height:100vh}
+  .wrap{max-width:1060px;flex:1;min-width:0;margin:0 auto;padding:var(--sp-7) var(--sp-5) 80px}
+
+  /* sidebar nav */
+  .sidebar{width:var(--sidebar-w);flex:0 0 var(--sidebar-w);position:sticky;top:0;
+    height:100vh;overflow-y:auto;display:flex;flex-direction:column;gap:2px;
+    padding:var(--sp-5) var(--sp-2-5);border-right:1px solid var(--line);
+    background:var(--panel2)}
+  .sidebar-brand{font-family:var(--sans);font-size:var(--fs-sans-sm2);
+    letter-spacing:.08em;color:var(--muted);padding:0 var(--sp-2) var(--sp-4)}
+  .sidebar-brand .tick{color:var(--amber)}
+  .navitem{display:flex;align-items:center;gap:var(--sp-2-5);width:100%;
+    font-family:var(--sans);font-size:var(--fs-sans-md2);font-weight:500;
+    letter-spacing:.01em;text-align:left;padding:var(--sp-2) var(--sp-2-5);
+    border:1px solid transparent;border-radius:var(--radius-md);
+    background:transparent;color:var(--muted);cursor:pointer}
+  .navitem:hover{color:var(--text);background:var(--panel)}
+  .navitem:focus-visible{outline:2px solid var(--focus-ring);outline-offset:1px}
+  .navitem.active{color:var(--amber);background:var(--panel);border-color:var(--amber-dim)}
+  .navicon{flex:0 0 auto;font-size:var(--fs-mono-md)}
+  .navlabel{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 
   /* header */
   header{display:flex;justify-content:space-between;align-items:baseline;border-bottom:1px solid var(--line);padding-bottom:var(--sp-3-5);margin-bottom:var(--sp-6-5);flex-wrap:wrap;gap:var(--sp-2)}
@@ -196,8 +225,9 @@
     button, .tabs, .row, select, #presetSel, .btnsm, .chip, .sortsel,
     .toggle, .toast, header .status, #err, #spin,
     #recentPanel, #myScreensPanel, #dashboardPanel, #watchlistPanel,
-    #cohortsPanel,
+    #cohortsPanel, .sidebar,
     .modalOverlay{ display:none !important }
+    .wrap{ max-width:none !important; margin:0 !important }
     /* #allocatePanel/#backtestPanel are deliberately NOT in the list
        above: if either is open with computed results, the report
        should include them (the whole point of "the PDF is the audit

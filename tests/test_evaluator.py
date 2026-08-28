@@ -2505,15 +2505,21 @@ class TestResetButton:
     def test_reset_button_and_function_served(self):
         html = self.client.get("/").text
         assert 'id="btnReset"' in html and "resetAll()" in html
+        # sidebar nav (ROADMAP Item 22) — the panel-toggle labels live as
+        # static HTML text now, not JS-set textContent
+        for label in ("recent screens", "manage my screens",
+                      "watchlist", "dashboard"):
+            assert f'class="navlabel">{label}<' in html
         js = self.client.get("/app.js").text
         assert "function resetAll()" in js
-        # the reset must restore every toggle label it clears
-        for label in ("recent screens", "manage my screens",
-                      "📊 dashboard", "☆ watchlist"):
-            assert label in js
+        reset_body = js.split("function resetAll()")[1].split(
+            "function toast")[0]
+        # the reset must clear every toggle button's active (open) state
+        for btn_id in ("btnRecent", "btnMyScreens", "btnDashboard",
+                      "btnWatchlist", "btnCohorts"):
+            assert btn_id in reset_body and "active" in reset_body
         # and must not touch persisted stores
-        assert "watchlist.jsonl" not in js.split("function resetAll()")[1] \
-            .split("function toast")[0]
+        assert "watchlist.jsonl" not in reset_body
 
 
 # ============================================================ ROADMAP Item 19

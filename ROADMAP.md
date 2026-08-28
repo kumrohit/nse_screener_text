@@ -712,12 +712,10 @@ a refinement, not a reskin. Elevate craft, don't chase trends.
       disguised as a refactor. Mono scale gained one size (12.5/14/
       16/17px) for the match symbol. Rendered output confirmed
       pixel-identical to pre-tokens via screenshot comparison.
-- [ ] **Layout architecture** (persistent sidebar + main canvas) —
-      **explicitly deferred by decision** (not struck — still planned),
-      after weighing it as the highest-risk, highest-effort remaining
-      piece (touches every panel: results, stats, watchlist, dashboard,
-      allocate, recent screens) against everything else already shipped
-      this cycle. Revisit as its own scoped effort.
+- [x] **Layout architecture** (persistent sidebar + main canvas) — done
+      2026-08-28 (Item 22 §D), scoped down from the full risk originally
+      weighed here: a minimal nav strip mapping existing buttons, not a
+      touches-every-panel redesign. Full detail in §D above.
 - [x] **Component polish** (partial, by the same reasoning as above —
       toasts were the highest-value, lowest-risk piece; skeleton
       loaders/iconography/card-hierarchy passes deferred alongside the
@@ -1845,11 +1843,30 @@ protocol, this session DRAFTS and he confirms; nothing auto-archives.
       your sign line, same as every prior protocol decision in this
       doc.
 
-### D. The one code item: v0.11 sidebar (last open UI box)
+### D. The one code item: v0.11 sidebar — done 2026-08-28
 
-- [ ] Per the original Item 11 spec: navigation sidebar, Playwright-
-      verified, no behaviour change elsewhere. Small; do last; skip
-      without guilt if the session runs long — A-C are the session.
+- [x] **Minimal nav strip**, scoped down from the original Item 11 spec
+      by explicit choice: the 7 buttons that used to sit inline in the
+      query row (recent screens, watchlist, save as my screen, manage
+      my screens, dashboard, cohorts, pairs) now live in a persistent
+      `<nav class="sidebar">`, driving the exact same show/hide panels
+      — no new responsive/breakpoint system, no URL routing (the app
+      had zero responsive breakpoints before this and still has none;
+      that's a separate, larger effort if ever wanted). `web/
+      index.html`/`app.css`/`app.js`. Active-state highlighting added
+      (amber text/border on the open panel's nav item) — required a
+      small correctness fix along the way: five `toggle*()` functions
+      previously set `.textContent` directly on the button, which
+      would have destroyed the new icon+label `<span>` structure;
+      replaced with `classList.toggle("active", ...)`, and `resetAll()`
+      updated to match. Native `<button>` elements throughout, so
+      keyboard Tab/Enter activation needed no `onCardKey` wiring —
+      confirmed via a live Playwright check (focus → Enter → panel
+      opens → active class set), not assumed. All 6 Playwright
+      baselines regenerated and passing; live-verified in a real
+      browser via demo mode, including the widest view (a 6-match
+      results table with near-misses) to rule out overflow at the
+      narrower main-canvas width.
 
 ### E. Sequencing refresh (in this session's commit)
 
