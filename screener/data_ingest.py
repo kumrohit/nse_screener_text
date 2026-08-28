@@ -82,12 +82,20 @@ def full_backfill(universe: pd.DataFrame,
 
 def incremental_update(universe: pd.DataFrame,
                        universe_id: str = DEFAULT_UNIVERSE) -> pd.DataFrame:
-    """Re-fetch last 10 calendar days and merge (handles late corrections)."""
+    """Re-fetch from the store's last date, or the last 10 calendar days —
+    whichever is earlier — and merge. The last-10-days floor handles late
+    corrections on every normal (frequent) run; taking the earlier of the
+    two is what prevents a silent gap when `update` hasn't run in a while
+    (a lapse longer than 10 days used to leave everything in between
+    unfetched forever, since the old fixed 10-day window never looked at
+    what was actually already in the store)."""
     store = config.price_store(universe_id)
     if not store.exists():
         return full_backfill(universe, universe_id)
     prices = pd.read_parquet(store)
-    start = (pd.Timestamp.today() - pd.Timedelta(days=10)).date().isoformat()
+    last_stored = prices["date"].max().date()
+    recent_window = (pd.Timestamp.today() - pd.Timedelta(days=10)).date()
+    start = min(last_stored, recent_window).isoformat()
     tickers = universe["yf_ticker"].tolist()
     parts = [_download_chunk(tickers[i:i + CHUNK], start)
              for i in range(0, len(tickers), CHUNK)]
