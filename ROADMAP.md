@@ -179,19 +179,28 @@ closes.
 
 ---
 
-## SEQUENCING — updated 2026-08-27 (resumption)
+## SEQUENCING — updated 2026-08-28 (Item 22, §A/§B done)
 
-**A month of clock maturity is unread.** Next Claude Code session =
-Item 22 (resumption & harvest): state audit → cutover verdict from the
-real evidence counter → catch-up scorecard review (drafted, Rohit
-confirms) → sidebar if time. Nothing else until that session lands.
+**Landed this session:** Item 22 §A (state audit — found and fixed a
+real data-integrity bug along the way, v0.20.3, not just staleness)
+and §B (bhavcopy cutover verdict: N=18, condition met, execution
+deliberately deferred). Both recorded above and in Item 2's closeout
+note. §A's cohort-refresh sub-item is only partial (nifty500 spot
+check only) — left open.
+
+**Still open from Item 22:** §C (catch-up scorecard review — full
+tabulation across both universes, drafted for Rohit's confirmation,
+REVIEW_LOG.md entry naming the cadence lapse) and §D (v0.11 sidebar,
+skippable). §B's deferred execution (config flip, `delivery`
+condition/vocabulary/preset, risk-log entry) is now its own scoped
+follow-up, not part of Item 22 itself.
 
 **Still waiting on Rohit (unchanged since July):** comparison-run
 hypotheses doc; 15-B membership archaeology; v1.0 gate-amendment
 confirm (one line).
 
 **Clocks:** 60-bar milestones for 07-13 cohorts at 60 trading bars
-(~2026-10-06); weekly review cadence resumes at the catch-up entry.
+(~2026-10-06); weekly review cadence resumes at the §C catch-up entry.
 
 ---
 
@@ -348,6 +357,29 @@ trust a calendar-time claim about this evidence window without checking
       restart (the reassuring dividend-decay finding above informs the
       eventual verdict but doesn't substitute for it) — **verdict is
       Rohit's call**, not to be made unilaterally on this analysis.
+      **Evidence counter computed 2026-08-28 (see ROADMAP Item 22):
+      N = 18 continuous trading days (2026-08-03 → 2026-08-26, full
+      500/500 overlap each day, bad-bar count decaying smoothly
+      42 → 3, no anomalous jumps) — clears the proposed ≥10-day
+      threshold.** This count deliberately excludes 07-20→07-30 and
+      the 07-31 outlier (43 bad bars against a smoothly-decaying
+      11 the day before — traced to that session's own gap-remediation
+      re-fetch overwriting 07-31's yfinance close via
+      `drop_duplicates(keep="last")`, not a real cross-source break;
+      yfinance's `auto_adjust` closes can shift slightly on re-query
+      as later-declared dividends fold back into the adjustment
+      factor, the same known mechanism as §4a's decay finding) and
+      08-27 (only 318/500 yfinance rows present — a yfinance-side
+      fetch incompleteness for that day, confirmed against bhavcopy's
+      own full 2,623-row exchange-wide coverage for the same date —
+      not a divergence problem). **Rohit confirmed this
+      "consistent-with-known-decay" reading** (vs. a stricter
+      zero-bad-bars-on-any-day reading, which no day in the window
+      satisfies) as the basis for the count. **Decision on this
+      session's call: record the verdict only — the config flip
+      itself, plus the `delivery` condition/vocabulary/preset/risk-log
+      chain below, stay deliberately deferred as separate, explicitly
+      scoped follow-up work, not bundled into today's session.**
 - [x] **Risk log** — NSE format changes are the known recurring hazard;
       keep parser tolerant and fail loud with the file snippet in the
       error. Written up in TECHNICAL_DESIGN.md §4a 2026-07-20: existing
@@ -1693,41 +1725,63 @@ Rule for the whole session: **evidence counters over calendar claims**
 step assumes the cron ran. Where a decision is Rohit's per the signed
 protocol, this session DRAFTS and he confirms; nothing auto-archives.
 
-### A. State audit (do first; everything else depends on it)
+### A. State audit (do first; everything else depends on it) — done 2026-08-28
 
-- [ ] `verify` full report on all three universes; record freshness,
-      coverage, integrity in the session log.
-- [ ] Cron health: last successful `update` + `bhavcopy-update`
-      timestamps from the store itself (file mtimes / max dates, not
-      memory). Inventory any gap: exact missing trading days.
-- [ ] If a gap exists: backfill via `update`/`refetch` for the missing
-      window; verify jumps diagnostic clean afterwards; panel cache
-      rebuilt (mtime invalidation should handle it — confirm, don't
-      assume).
-- [ ] Cohort store: refresh all cohorts on both universes; count
-      statuses (pending/active/completed/deleted); confirm July-13
-      entries now carry frozen 20-bar milestones. Any stale-symbol
-      flags: list them.
-- [ ] Check REVIEW_LOG.md for uncommitted local entries before
-      drafting anything (Rohit may have reviewed without pushing).
+- [x] `verify` full report on all three universes: 0 FAILs on
+      nifty500/nse_full/nse_etf after remediation below; warnings only
+      the already-documented kinds (recent-listing short history,
+      known unadjusted-jump caveats, bhavcopy dividend-convention
+      diffs). One live symbol flag: `JBCHEPHARM` (nse_full-only)
+      genuinely halted/suspended on the exchange side (0 volume,
+      frozen price since 2026-07-16, confirmed via a direct yfinance
+      query) — not a fetch bug, exactly the case the webapp's
+      stopped-updating badge is for. Separately noted: the `refetch`
+      CLI command is hardcoded to the nifty500 universe + its price
+      store, so it can't force-refetch a nse_full/nse_etf-only symbol
+      — a real gap, not fixed this session.
+- [x] Cron health / gap inventory, from the stores themselves, not
+      memory: **found a real bug, not just staleness** — `update`
+      (nothing had run in ~5 weeks) fetched only its old hardcoded
+      trailing-10-day window and silently left a hole: nifty500
+      missing 2026-08-01→17, nse_full/nse_etf missing
+      2026-07-11→08-17. `verify` didn't catch it (none of its 14
+      checks test date continuity, only edges). Root cause and fix in
+      v0.20.3 (`screener/data_ingest.py`, `incremental_update()`
+      now takes `min(store's last date, today − 10 days)` instead of
+      a fixed 10-day window), with 3 new regression tests
+      (`tests/test_data_ingest.py` — this module had zero coverage
+      before, which is how the bug went unnoticed).
+- [x] Gap backfilled (one-time remediation fetch for each store's
+      specific missing window) and panel caches rebuilt; re-verified
+      directly against the raw date index (not just `verify`, which
+      can't see this class of bug) — no internal gaps remain on any
+      of the three stores as of 2026-08-28. Full suite: 440 passed.
+- [ ] Cohort store refresh: only partially done — pulled `cohort list`
+      for nifty500 and one preset's `scorecard`
+      (`support_50ema_uptrend`: 20-bar OOS +0.11%, 100% hit, n=1
+      cohort/48 names — thin, per T1's own small-sample caveat). Not
+      done: nse_full cohort refresh, a full status count across both
+      universes, or confirming every July-13 entry's 20-bar milestone
+      individually. Left open for a dedicated pass.
+- [x] REVIEW_LOG.md checked for uncommitted local entries: none found
+      — `git status` was clean throughout this session before these
+      commits; still only the single 2026-07-25 entry.
 
-### B. Bhavcopy cutover verdict (Item 2 closeout — 24 days overdue)
+### B. Bhavcopy cutover verdict (Item 2 closeout) — verdict recorded 2026-08-28
 
-- [ ] Compute the ACTUAL continuous side-by-side counter from stored
-      data: N continuous trading days of clean cross-source checks
-      since 2026-07-20, breaks listed with dates and causes.
-- [ ] **If N ≥ 10 and clean:** execute the chain — config flip to
-      bhavcopy-primary, yfinance demoted to fallback, `delivery`
-      condition + vocabulary + accumulation preset (the deferred
-      v1.0.x items, spec per Item 15-C), risk-log entry written,
-      cutover date recorded.
-- [ ] **If the window broke (cron lapse or divergence):** NO flip.
-      Record the honest counter state, the break dates, and the new
-      eligibility date computed from the resumed window. A broken
-      window that gets flipped anyway would repeat the exact failure
-      the 07-20 restart was meant to prevent.
-- [ ] Either branch: the verdict, with its evidence counter, goes in
-      the ROADMAP Item 2 closeout note.
+- [x] Computed the actual continuous side-by-side counter from stored
+      data (post gap-fix): **N = 18 continuous trading days
+      (2026-08-03 → 2026-08-26)** under the "consistent-with-known-
+      decay" reading Rohit confirmed — full detail, including the two
+      excluded dates and why, in the Item 2 closeout note above.
+      **N ≥ 10 — condition met.**
+- [ ] **Execution deliberately deferred, not skipped:** Rohit's call
+      was to record the verdict only this session. The config flip,
+      `delivery` condition + vocabulary + accumulation preset, and
+      risk-log entry remain open, explicitly scoped follow-up work —
+      not bundled into this session.
+- [x] Verdict + evidence counter recorded in the Item 2 closeout note
+      above.
 
 ### C. Catch-up scorecard review (drafted for Rohit's confirmation)
 
