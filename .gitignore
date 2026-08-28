@@ -17,6 +17,12 @@ data/*/*.meta.json
 # only, rotated to 30; the off-machine copy is a manual step, not this
 data/backups/
 
+# inbox for git-format-patch hand-offs from other Claude sessions —
+# local only; once reviewed and applied, the content lives in the real
+# commit, so keeping the raw .patch file in git history is redundant
+patches/*
+!patches/.gitkeep
+
 # python
 __pycache__/
 *.pyc
