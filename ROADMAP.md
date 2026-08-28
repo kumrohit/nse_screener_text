@@ -179,32 +179,35 @@ closes.
 
 ---
 
-## SEQUENCING — updated 2026-08-28 (Item 22 §A/§B/§C done; delivery shipped)
+## SEQUENCING — updated 2026-08-28 (Item 22 fully closed out)
 
-**Landed this session:** Item 22 §A (state audit — found and fixed a
-real data-integrity bug along the way, v0.20.3, not just staleness;
-cohort-refresh sub-item completed on a follow-up pass), §B (bhavcopy
-cutover verdict: N=18, condition met, execution deliberately
-deferred), §C (catch-up scorecard review — all 9 tracked
-(preset, universe) combinations still read `insufficient_evidence`;
-REVIEW_LOG.md entry drafted, pending Rohit's confirmation), and the
-`delivery` condition/vocabulary/`accumulation_delivery` preset — split
-off from §B's deferred execution and shipped independently since it
-never actually needed the primary-source flip, only bhavcopy's
-`delivery_pct` (already live). All recorded above, in Item 2's
-closeout note, TECHNICAL_DESIGN.md §4a, and REVIEW_LOG.md.
+**Landed this session, all five steps of the approved stepwise plan:**
+Item 22 §A (state audit — found and fixed a real data-integrity bug
+along the way, v0.20.3, not just staleness), §B (bhavcopy cutover
+verdict: N=18, condition met, execution deliberately deferred), §C
+(catch-up scorecard review — all 9 tracked (preset, universe)
+combinations still read `insufficient_evidence`; REVIEW_LOG.md entry
+drafted, pending Rohit's confirmation), the `delivery` condition/
+vocabulary/`accumulation_delivery` preset (v0.20.4 — split off from
+§B's deferred execution and shipped independently, since it never
+actually needed the primary-source flip), §D (v0.11 sidebar — a
+minimal nav strip, not the full responsive redesign originally
+weighed and deferred), and the primary-source cutover's **design**
+(config flag shape, read-path fallback, `apply_adjustments()` wiring,
+rollback story — recorded in Item 2's closeout note; **not built**,
+by Rohit's explicit choice, pending its own separate go-ahead given
+how consequential flipping the live data source is).
 
-**Still open from Item 22:** only §D (v0.11 sidebar — scoped as a
-minimal nav strip mapping the existing 7 toggle buttons, not a full
-responsive redesign; see the approved implementation plan). §B's
-remaining deferred piece — the primary-source cutover itself (config
-flip, fallback logic, `apply_adjustments()` wired into the read
-path, risk-log entry) — stays design-only this pass, build gated on
-a separate explicit go-ahead given how consequential it is.
+**Nothing left open from Item 22.** The only remaining piece from
+today's whole arc is the primary-source cutover's actual build —
+tracked in Item 2, gated on Rohit's go-ahead, not on any further
+audit or design work.
 
-**Still waiting on Rohit (unchanged since July):** comparison-run
-hypotheses doc; 15-B membership archaeology; v1.0 gate-amendment
-confirm (one line); REVIEW_LOG.md's 08-28 entry itself (draft, per §4).
+**Still waiting on Rohit:** comparison-run hypotheses doc; 15-B
+membership archaeology; v1.0 gate-amendment confirm (one line, unchanged
+since July); REVIEW_LOG.md's 08-28 entry itself (draft, per §4); the
+go-ahead to actually build the primary-source cutover (design recorded
+above, new as of today).
 
 **Clocks:** 60-bar milestones for 07-13 cohorts at 60 trading bars
 (~2026-10-06); weekly review cadence resumes with the 08-28 entry.
@@ -400,6 +403,48 @@ trust a calendar-time claim about this evidence window without checking
       itself, plus the `delivery` condition/vocabulary/preset/risk-log
       chain below, stay deliberately deferred as separate, explicitly
       scoped follow-up work, not bundled into today's session.**
+      **Design recorded 2026-08-28 (ROADMAP Item 22 §B), execution
+      needs its own separate go-ahead — this is the mechanism, not the
+      decision to flip it:**
+      - **What "cutover" actually requires.** bhavcopy's prices are
+        **unadjusted** (raw as-traded); the current yfinance store is
+        `auto_adjust=True` (splits/bonuses/dividends folded in).
+        `bhavcopy.apply_adjustments()` already exists and is tested
+        but isn't wired into any read path — the adjustment step, not
+        a schema mismatch, is the real work here (column names/types
+        already match; `verify.check_cross_source` already merges the
+        two frames cleanly on `symbol,date`).
+      - **Config toggle.** One new `PRIMARY_SOURCE = "yfinance"`
+        (default, unchanged behavior) `| "bhavcopy"` constant added to
+        `screener/config.py`'s `_OVERRIDABLE` tuple — same mechanism
+        every other tunable already uses, so it's automatically
+        picked up by `config_local.toml` and `config_hash()`'s
+        reproducibility hash for free.
+      - **Read path.** A new `data_ingest.load_prices(universe_id)` (or
+        similar) that, when `PRIMARY_SOURCE == "bhavcopy"`, loads
+        `bhavcopy_prices.parquet`, runs `apply_adjustments()`, and
+        falls back to the yfinance store for any (symbol, date-range)
+        bhavcopy doesn't yet cover (newer-ish symbols, or the
+        pre-07-20 history a restarted evidence clock can't backfill);
+        else loads the yfinance store exactly as today. Every current
+        call site reading `config.price_store(...)` directly would
+        need to go through this function instead — a grep-and-replace-
+        shaped change, but each call site needs individually
+        confirming it still behaves identically with the flag at its
+        default before anything is flipped.
+      - **Rollback story.** Flag defaults to `yfinance`, so shipping
+        the plumbing itself is a no-behavior-change commit; flipping
+        the default (or setting it via `config_local.toml`) is the
+        actual cutover, and is trivially reversible (flip it back) if
+        something's wrong post-flip.
+      - **Not decided here:** whether the fallback should also flow
+        the other way (bhavcopy-primary-with-yfinance-fallback vs.
+        requiring bhavcopy to fully backfill history first) — a call
+        for the actual build step, informed by whatever bhavcopy's
+        history depth looks like by then.
+      - README/runbook update and the risk-log "cutover executed" note
+        (the risk-log entry itself already exists, below) land with
+        the actual flip, not before.
 - [x] **Risk log** — NSE format changes are the known recurring hazard;
       keep parser tolerant and fail loud with the file snippet in the
       error. Written up in TECHNICAL_DESIGN.md §4a 2026-07-20: existing
