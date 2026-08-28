@@ -1756,13 +1756,25 @@ protocol, this session DRAFTS and he confirms; nothing auto-archives.
       directly against the raw date index (not just `verify`, which
       can't see this class of bug) — no internal gaps remain on any
       of the three stores as of 2026-08-28. Full suite: 440 passed.
-- [ ] Cohort store refresh: only partially done — pulled `cohort list`
-      for nifty500 and one preset's `scorecard`
-      (`support_50ema_uptrend`: 20-bar OOS +0.11%, 100% hit, n=1
-      cohort/48 names — thin, per T1's own small-sample caveat). Not
-      done: nse_full cohort refresh, a full status count across both
-      universes, or confirming every July-13 entry's 20-bar milestone
-      individually. Left open for a dedicated pass.
+- [x] Cohort store refresh — done 2026-08-28, all three universes,
+      read directly from the raw stores (not just `cohort list`, which
+      hides mode). **Status × mode:** nifty500 23 total (7
+      forward/active, 4 replay/active, 12 replay/completed); nse_full
+      14 total (4 forward/active, 10 replay/completed); nse_etf 1
+      total (1 replay/active). No `pending` or tombstoned/deleted
+      records on any universe yet. The 4 nifty500 replay/active
+      records (06-02, 06-30 ×2, 07-14 entries) are correctly walled
+      off from the OOS scorecard by mode, same as every other replay
+      cohort — **the true forward/OOS-eligible denominator is 7
+      (nifty500) + 4 (nse_full) = 11**, not the 11+4=15 raw "active"
+      count `cohort list` shows at a glance. **All 11 forward/active
+      07-13 cohorts have both 5-bar and 20-bar milestones frozen with
+      real per-symbol data; 60-bar is correctly still null** (not due
+      until ~2026-10-06 per the clock) — confirmed individually, not
+      assumed from one spot-check. Stale-symbol flags: 5 of the 11
+      carry 1-2 stale (delisted/suspended, carried-forward-not-dropped)
+      symbols each; 6 carry none — expected background rate, not
+      reviewed further.
 - [x] REVIEW_LOG.md checked for uncommitted local entries: none found
       — `git status` was clean throughout this session before these
       commits; still only the single 2026-07-25 entry.
