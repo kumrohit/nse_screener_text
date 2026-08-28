@@ -179,36 +179,19 @@ closes.
 
 ---
 
-## SEQUENCING — updated 2026-07-25 (post-v0.20)
+## SEQUENCING — updated 2026-08-27 (resumption)
 
-**Landed:** v0.20.0 pairs discovery engine — all Item 21 walls
-implemented, three live-verification catches, perf gate missed
-honestly (110s vs 60s formation; parallelization filed as its own
-follow-up, risky ADF-maxlag shortcut explicitly declined). 436 tests.
+**A month of clock maturity is unread.** Next Claude Code session =
+Item 22 (resumption & harvest): state audit → cutover verdict from the
+real evidence counter → catch-up scorecard review (drafted, Rohit
+confirms) → sidebar if time. Nothing else until that session lands.
 
-**TODAY, in this order — the protocol integrity moment:**
-1. **Sign EVIDENCE_PROTOCOL.md** (still DRAFT): decide the §2
-   skew amendment (mean<0 retires; hit<45% alone → watch), the §3
-   no-open-limitation-flags addition, the pairs scope sentence, tick
-   the boxes, commit "signed".
-2. **Only then** open the scorecard view — the first read of the OOS
-   record, governed by rules chosen blind. Append the first
-   REVIEW_LOG.md line.
-Reading before signing converts every [LOCKED] label to fiction; the
-order is the whole point.
+**Still waiting on Rohit (unchanged since July):** comparison-run
+hypotheses doc; 15-B membership archaeology; v1.0 gate-amendment
+confirm (one line).
 
-**Open to v1.0** (gate amendment pending Rohit's explicit confirm):
-comparison run (hypotheses doc), 15-B membership (archaeology),
-sidebar. **Follow-ups, non-gating:** ~~pairs formation
-parallelization~~ **done 2026-07-26** (v0.20.2 — ProcessPoolExecutor,
-~1.5× measured under contention on this machine, target still not
-conclusively hit, see TECHNICAL_DESIGN.md §12o); pairstrader
-export-schema confirmation in that repo; divergence recall check (via
-its backtest event counts); Item 20 P2/P3.
-
-**Clocks (with their evidence counters):** cutover verdict at 10
-continuous trading days of side-by-side from 07-20 restart (~08-03);
-20-bar cohort milestones at 20 bars from 07-13 entries (~08-07).
+**Clocks:** 60-bar milestones for 07-13 cohorts at 60 trading bars
+(~2026-10-06); weekly review cadence resumes at the catch-up entry.
 
 ---
 
@@ -1697,6 +1680,94 @@ NOT in the v1.0 gate — first session after the cutover chain.
       verified against the real store throughout — including one real
       bug (`pairs export` skipping `rank_pairs()`) caught only by live
       verification, not the unit suite; see TECHNICAL_DESIGN.md §12o.
+
+## 22. Resumption & harvest session (v0.21) — after the August gap
+
+**Context for this session:** last push 2026-07-26; today ~2026-08-27.
+Every clock matured unobserved: cutover eligibility (~08-03), 20-bar
+cohort milestones (~08-07), four weekly reviews (§4 cadence). This
+session READS a month of evidence and closes overdue operational
+verdicts. It is not a feature build (one small UI item excepted).
+Rule for the whole session: **evidence counters over calendar claims**
+— every verdict below states what the store actually contains, and no
+step assumes the cron ran. Where a decision is Rohit's per the signed
+protocol, this session DRAFTS and he confirms; nothing auto-archives.
+
+### A. State audit (do first; everything else depends on it)
+
+- [ ] `verify` full report on all three universes; record freshness,
+      coverage, integrity in the session log.
+- [ ] Cron health: last successful `update` + `bhavcopy-update`
+      timestamps from the store itself (file mtimes / max dates, not
+      memory). Inventory any gap: exact missing trading days.
+- [ ] If a gap exists: backfill via `update`/`refetch` for the missing
+      window; verify jumps diagnostic clean afterwards; panel cache
+      rebuilt (mtime invalidation should handle it — confirm, don't
+      assume).
+- [ ] Cohort store: refresh all cohorts on both universes; count
+      statuses (pending/active/completed/deleted); confirm July-13
+      entries now carry frozen 20-bar milestones. Any stale-symbol
+      flags: list them.
+- [ ] Check REVIEW_LOG.md for uncommitted local entries before
+      drafting anything (Rohit may have reviewed without pushing).
+
+### B. Bhavcopy cutover verdict (Item 2 closeout — 24 days overdue)
+
+- [ ] Compute the ACTUAL continuous side-by-side counter from stored
+      data: N continuous trading days of clean cross-source checks
+      since 2026-07-20, breaks listed with dates and causes.
+- [ ] **If N ≥ 10 and clean:** execute the chain — config flip to
+      bhavcopy-primary, yfinance demoted to fallback, `delivery`
+      condition + vocabulary + accumulation preset (the deferred
+      v1.0.x items, spec per Item 15-C), risk-log entry written,
+      cutover date recorded.
+- [ ] **If the window broke (cron lapse or divergence):** NO flip.
+      Record the honest counter state, the break dates, and the new
+      eligibility date computed from the resumed window. A broken
+      window that gets flipped anyway would repeat the exact failure
+      the 07-20 restart was meant to prevent.
+- [ ] Either branch: the verdict, with its evidence counter, goes in
+      the ROADMAP Item 2 closeout note.
+
+### C. Catch-up scorecard review (drafted for Rohit's confirmation)
+
+- [ ] ONE honest catch-up entry in REVIEW_LOG.md, dated today, opening
+      line stating plainly: first review since 07-25, four weekly
+      cadences missed — a cadence lapse to record, not backdate.
+      (If §A found local entries, this becomes a normal weekly entry
+      instead.)
+- [ ] Full scorecard read: every active preset × both universes;
+      verdicts tabulated. Expected at ~45 days: still under the ≥90-day
+      floor, so insufficient_evidence dominates — but 20-bar milestone
+      numbers now EXIST and get summarised (per-preset mean/median
+      excess net, hit, n) as "observed, not yet actionable".
+- [ ] Any `watch` verdicts that fire: listed with their numbers, no
+      action taken. Any preset whose cohorts show a stale/deleted
+      anomaly: investigated to the raw store (the 07-25 entry is the
+      template).
+- [ ] Entry ends with "DRAFT — pending Rohit confirmation"; Rohit
+      replaces with his sign line when he's read it. The protocol's
+      human-in-the-loop line holds even for the ritual's bookkeeping.
+
+### D. The one code item: v0.11 sidebar (last open UI box)
+
+- [ ] Per the original Item 11 spec: navigation sidebar, Playwright-
+      verified, no behaviour change elsewhere. Small; do last; skip
+      without guilt if the session runs long — A-C are the session.
+
+### E. Sequencing refresh (in this session's commit)
+
+- [ ] Rewrite the SEQUENCING block from post-session reality: what the
+      verdict was, what the scorecards showed, what remains to v1.0
+      (comparison run — hypotheses doc; 15-B — archaeology; gate
+      amendment — Rohit's one-line confirm, still pending since 07-21),
+      next review date, 60-bar milestone clock (~2026-10-06 for 07-13
+      entries, counter: 60 bars).
+
+**Explicitly NOT this session:** comparison run (hypotheses doc still
+missing), 15-B membership (archaeology still missing), any preset
+archival (protocol floor not reached), pairs work (pairstrader schema
+confirmation still pending in that repo).
 
 ## 12. Recurring operations (not one-time)
 
