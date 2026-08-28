@@ -33,6 +33,15 @@ def tmp_data_dir(tmp_path, monkeypatch):
                         "universe.csv")
     monkeypatch.setattr(config, "BENCHMARK_STORE", tmp_path / "nifty500" /
                         "benchmark.parquet")
+    # Same indirection gotcha as PRICE_STORE/UNIVERSE_FILE/BENCHMARK_STORE
+    # above, now that panel_store._bhavcopy_mtime() reads this at save/
+    # load time (ROADMAP Item 22): a flat DATA_DIR-relative attribute
+    # bound once at config.py import time, not derived from DATA_DIR on
+    # every access — patching DATA_DIR alone would NOT redirect it, and
+    # every test below would silently key its cache invalidation off
+    # this machine's real data/bhavcopy_prices.parquet mtime instead.
+    monkeypatch.setattr(config, "BHAVCOPY_STORE", tmp_path /
+                        "bhavcopy_prices.parquet")
     return tmp_path
 
 
@@ -135,6 +144,34 @@ class TestInvalidation:
         monkeypatch.setattr(panel_store, "SCHEMA_VERSION", 999)
         assert panel_store._load_cached("nifty500") is None
 
+    def test_stale_after_bhavcopy_store_mtime_changes(self, tmp_data_dir):
+        """ROADMAP Item 22: delivery_pct is sourced from the exchange-
+        wide bhavcopy store, not the price store — a bhavcopy-update
+        run with no price change at all must still invalidate the
+        cache, or delivery-based screens would silently serve stale
+        delivery data forever."""
+        prices = _synthetic_prices()
+        _seed_price_store(tmp_data_dir, "nifty500", prices)
+        config.BHAVCOPY_STORE.parent.mkdir(parents=True, exist_ok=True)
+        config.BHAVCOPY_STORE.write_bytes(b"placeholder")
+        panel_store.save("nifty500", indicators.build_panels(prices))
+        assert panel_store._load_cached("nifty500") is not None
+
+        time.sleep(1.01)  # mtime granularity
+        config.BHAVCOPY_STORE.write_bytes(b"placeholder-updated")
+        assert panel_store._load_cached("nifty500") is None
+
+    def test_no_bhavcopy_store_is_not_a_cache_error(self, tmp_data_dir):
+        """No bhavcopy-update has ever run — the common case on a fresh
+        clone or before Item 3's evidence collection restarted. Caching
+        must work exactly as before Item 22, not require bhavcopy data
+        to exist."""
+        prices = _synthetic_prices()
+        _seed_price_store(tmp_data_dir, "nifty500", prices)
+        assert not config.BHAVCOPY_STORE.exists()
+        panel_store.save("nifty500", indicators.build_panels(prices))
+        assert panel_store._load_cached("nifty500") is not None
+
     def test_missing_meta_file_is_a_clean_miss(self, tmp_data_dir):
         prices = _synthetic_prices()
         _seed_price_store(tmp_data_dir, "nifty500", prices)
@@ -179,3 +216,4 @@ class TestMetaContents:
         meta = json.loads(panel_store._meta_path("nifty500").read_text())
         assert meta["schema_version"] == panel_store.SCHEMA_VERSION
         assert meta["price_mtime"] == pytest.approx(store.stat().st_mtime)
+        assert meta["bhavcopy_mtime"] is None  # no bhavcopy store seeded

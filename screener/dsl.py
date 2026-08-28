@@ -57,6 +57,7 @@ KNOWN_FIELDS = {
     "vol_avg_20", "vol_ratio", "turnover_cr",
     "high_52w", "low_52w", "pct_from_52w_high", "pct_from_52w_low",
     "roc_5", "roc_21", "roc_63", "roc_126", "roc_252", "mom_12_1",
+    "delivery_pct", "delivery_pct_avg_20", "delivery_ratio",
 }
 
 CONDITION_TYPES = {

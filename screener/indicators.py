@@ -87,8 +87,20 @@ def adx(df: pd.DataFrame, n: int = 14) -> pd.DataFrame:
 
 
 # ---------------------------------------------------------------- panel
-def compute_panel(df: pd.DataFrame) -> pd.DataFrame:
-    """df: single-symbol OHLCV sorted by date, indexed by date."""
+def compute_panel(df: pd.DataFrame,
+                  delivery: pd.Series | None = None) -> pd.DataFrame:
+    """df: single-symbol OHLCV sorted by date, indexed by date.
+
+    `delivery`: optional single-symbol delivery_pct series (from
+    bhavcopy — ROADMAP Item 2/22), indexed by date, reindexed onto
+    `df`'s dates. Always produces delivery_pct/delivery_pct_avg_20/
+    delivery_ratio columns regardless of whether `delivery` is given,
+    NaN where absent — bhavcopy only covers dates from its 2026-07-20
+    restart onward, and not every screened symbol (e.g. nse_full names
+    outside bhavcopy's coverage), so most of a 5-year panel is
+    legitimately NaN here; `compare`/`range` already fail closed on
+    NaN (evaluator.py's `_cmp`), the same posture as every other
+    optional field in this codebase."""
     out = df[["open", "high", "low", "close", "volume"]].copy()
     c = out["close"]
 
@@ -138,17 +150,42 @@ def compute_panel(df: pd.DataFrame) -> pd.DataFrame:
     # short-term reversal would otherwise cancel the momentum signal.
     out["mom_12_1"] = 100 * (c.shift(21) / c.shift(252) - 1)
 
+    # NSE delivery % (bhavcopy — ROADMAP Item 2/22): the practitioner
+    # reading is genuine buying/selling settling as delivery vs. same-day
+    # intraday/leveraged churn. delivery_ratio mirrors vol_ratio's
+    # ratio-to-20-day-average construction above, for a "spike" reading
+    # (unusually high delivery for THIS stock) rather than a flat
+    # cross-sectional threshold.
+    out["delivery_pct"] = (delivery.reindex(out.index) if delivery is not None
+                           else pd.Series(np.nan, index=out.index))
+    out["delivery_pct_avg_20"] = sma(out["delivery_pct"], config.VOL_AVG_PERIOD)
+    with np.errstate(invalid="ignore", divide="ignore"):
+        out["delivery_ratio"] = (out["delivery_pct"]
+                                 / out["delivery_pct_avg_20"].replace(0, np.nan))
+
     return out
 
 
-def build_panels(prices: pd.DataFrame) -> dict[str, pd.DataFrame]:
-    """{symbol: indicator panel}. Long-format prices in, dict out."""
+def build_panels(prices: pd.DataFrame,
+                 bhavcopy: pd.DataFrame | None = None
+                 ) -> dict[str, pd.DataFrame]:
+    """{symbol: indicator panel}. Long-format prices in, dict out.
+
+    `bhavcopy`: optional long-format (symbol, date, delivery_pct, ...)
+    frame — `data/bhavcopy_prices.parquet`'s own shape — grouped once
+    here and each symbol's delivery series passed through to
+    `compute_panel`. Omit to build a panel with no delivery fields
+    populated (NaN throughout), e.g. in tests or before any
+    `bhavcopy-update` has run."""
+    delivery_by_symbol = ({sym: g.set_index("date")["delivery_pct"]
+                           for sym, g in bhavcopy.groupby("symbol")}
+                          if bhavcopy is not None else {})
     panels = {}
     for sym, grp in prices.groupby("symbol"):
         g = grp.set_index("date").sort_index()
         if len(g) < 60:          # not enough history to say anything
             continue
-        panels[sym] = compute_panel(g)
+        panels[sym] = compute_panel(g, delivery=delivery_by_symbol.get(sym))
     return panels
 
 

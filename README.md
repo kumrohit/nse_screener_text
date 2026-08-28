@@ -324,6 +324,8 @@ python -m screener.cli pairs export --method cointegration --out pairs_signals.c
 | "RSI crossing above 40" / "stochastics turning up" | the field crossed a level within a lookback window — catches the turn, not just "past the level" (see [LITERATURE.md §10](LITERATURE.md)) |
 | "RSI holding above 60" / "staying overbought" | every bar in a window satisfies the comparison — a pinned extreme read as trend confirmation, not a reversal cue |
 | "bullish divergence" / "bearish divergence" | price and oscillator disagree at the two most recent confirmed swing pivots; bare "divergence" with no direction stated is refused, never guessed |
+| "high delivery" / "delivery above 60%" | NSE delivery % (from bhavcopy) ≥ the stated threshold, default 60 |
+| "delivery spike" | today's delivery % ≥ 1.5× its own 20-day average — the same ratio-to-average construction as "volume spike", not a flat threshold |
 | "up 10% in a month", "between 40 and 60" | explicit numbers pass straight through |
 
 Anything it can't map to the documented vocabulary — P/E ratios, news, "good management" — returns an explicit error instead of a silently wrong screen.
@@ -332,7 +334,7 @@ Anything it can't map to the documented vocabulary — P/E ratios, news, "good m
 
 Nifty 500 constituents from NSE's official index CSV; daily OHLCV from Yahoo Finance (`.NS`), split/bonus-adjusted; Nifty 50 index for relative strength. Before any screen runs the tool checks the store isn't stale and applies a liquidity gate. Known caveats (yfinance reliability, a few NSE↔Yahoo ticker mismatches, survivorship in historical screens) are documented in [TECHNICAL_DESIGN.md §4](TECHNICAL_DESIGN.md). Each universe (Nifty 500, NSE Full, NSE Equity ETFs) keeps its own store under `data/{universe_id}/` — see [TECHNICAL_DESIGN.md §12g](TECHNICAL_DESIGN.md) for the registry that manages this.
 
-An NSE bhavcopy-based data layer (official OHLCV + delivery %, our own corporate-action adjustment) is being built and validated **side by side** with the store above via `python -m screener.cli bhavcopy-update` — it isn't used by any screen yet. See [TECHNICAL_DESIGN.md §4a](TECHNICAL_DESIGN.md).
+An NSE bhavcopy-based data layer (official OHLCV + delivery %, our own corporate-action adjustment) is being built and validated **side by side** with the store above via `python -m screener.cli bhavcopy-update` — its OHLCV isn't the primary source for any screen yet (that cutover is still evidence-gated, see [TECHNICAL_DESIGN.md §4a](TECHNICAL_DESIGN.md)), but its `delivery_pct` field is already live and screenable independently of that cutover (`delivery_pct`/`delivery_pct_avg_20`/`delivery_ratio` — see "What it understands" above) since it doesn't need the primary-source flip, only `bhavcopy-update` having run.
 
 Pairs discovery has its own per-universe cache (`data/{universe_id}/pairs.parquet`) and a single exchange-wide F&O-eligible-underlyings list (`data/fno_eligible.csv`, refetched from NSE like the universe file). See [TECHNICAL_DESIGN.md §12o](TECHNICAL_DESIGN.md).
 
@@ -350,7 +352,7 @@ Unknown keys are flagged and ignored rather than silently doing nothing. The eff
 ## Tests
 
 ```bash
-python -m pytest tests/                    # 437 tests: synthetic series with known answers,
+python -m pytest tests/                    # 449 tests: synthetic series with known answers,
                                            # evidence-layer agreement, web API contract,
                                            # allocation-engine invariants, backtester
                                            # methodology (event dedup, entry convention,
@@ -372,14 +374,18 @@ python -m pytest tests/                    # 437 tests: synthetic series with kn
                                            # pairs discovery engine (Engle-Granger cointegration
                                            # hand-check, ADF false-positive rate, F&O short-leg
                                            # constraint, half-life, convergence diagnostic,
-                                           # screen-log replay trail — see LITERATURE.md §11)
+                                           # screen-log replay trail — see LITERATURE.md §11),
+                                           # incremental-update gap window (a lapse longer than
+                                           # 10 days must not leave a silent hole — see v0.20.3),
+                                           # NSE delivery % fields (bhavcopy join, NaN-safety,
+                                           # accumulation_delivery preset — ROADMAP Item 22)
 pytest -m perf tests/perf_bench.py         # performance-regression harness (excluded from
                                            # the default run above) — run before version tags
 pytest -m perf tests/test_pairs.py         # + pairs formation parallel/serial equivalence
                                            # (excluded: pool startup is slow, not a benchmark)
 cd web/visual && npm test                  # visual regression: 6 baseline screenshots
                                            # against a live demo-mode server (see below)
-python -m tests.golden_harness             # live parser scoring vs 29 hand-verified queries
+python -m tests.golden_harness             # live parser scoring vs 31 hand-verified queries
 ```
 
 CI runs the offline suite on every push. The live harness gates any change to the parser prompt: N/N or it doesn't ship (also runnable as a manual GitHub Actions job — `.github/workflows/golden-harness.yml`). The visual suite needs a real running server in **demo mode** for deterministic screenshots — `SCREENER_FORCE_DEMO=1 python -m screener.webapp` in one terminal, `cd web/visual && npm install && npx playwright install chromium && npm test` in another; `npm run update` regenerates the committed baseline after an intentional UI change.

@@ -456,6 +456,34 @@ PRESETS: list[dict] = [
                       "earnings gap from any other gap.",
         },
     },
+    {
+        "id": "accumulation_delivery",
+        "name": "Accumulation: volume spike + high delivery",
+        "group": "Breakouts",
+        "description": "A volume spike where a high share of that "
+                       "volume settled as delivery rather than "
+                       "same-day intraday/leveraged trading — the "
+                       "practitioner reading of high delivery % as a "
+                       "proxy for genuine buying.",
+        "spec": {"logic": "AND", "conditions": [
+            {"type": "volume_spike", "min_ratio": 1.5},
+            {"type": "compare", "left": "delivery_pct", "op": ">=",
+             "right": 60}]},
+        "evidence": {
+            "basis": "practitioner",
+            "sources": [],
+            "finding": "Delivery % above ~60% alongside a volume spike "
+                       "is a widely used Indian retail/practitioner "
+                       "heuristic for distinguishing accumulation from "
+                       "intraday churn; no dedicated academic study "
+                       "reviewed for this document.",
+            "caveat": "Delivery % comes from NSE's bhavcopy and only "
+                      "exists from the 2026-07-20 side-by-side restart "
+                      "onward — this preset legitimately matches "
+                      "nothing on older as-of dates or on universes "
+                      "bhavcopy-update hasn't been run against.",
+        },
+    },
 
     # ------------------------------------------------------ v0.9 additions
     # ROADMAP Item 9 — see LITERATURE.md for the full review each of these

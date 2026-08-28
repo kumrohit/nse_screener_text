@@ -39,7 +39,8 @@ sma_150_slope, sma_200_slope, rsi, atr, atr_pct, adx, plus_di, minus_di,
 adx_slope, stoch_k, stoch_d,
 macd, macd_signal, macd_hist, bb_upper, bb_lower, bb_width_pct,
 vol_avg_20, vol_ratio, turnover_cr, high_52w, low_52w, pct_from_52w_high,
-pct_from_52w_low, roc_5, roc_21, roc_63, roc_126, roc_252, mom_12_1
+pct_from_52w_low, roc_5, roc_21, roc_63, roc_126, roc_252, mom_12_1,
+delivery_pct, delivery_pct_avg_20, delivery_ratio
 
 Additional condition types:
 - {"type":"near_support","tolerance_pct":N}
@@ -194,6 +195,17 @@ Pattern conditions:
 - "death cross" -> cross ema_50 below ema_200, lookback 5
 - "volume spike" / "high volume" -> {"type":"volume_spike","min_ratio":1.5}
 - "huge volume" / "massive volume" -> min_ratio 2.5
+- "high delivery" / "delivery above N%" / "strong delivery" ->
+  {"type":"compare","left":"delivery_pct","op":">=","right":60} (a stated
+  percentage replaces 60). NSE delivery % data only exists from
+  2026-07-20 onward and only where bhavcopy-update has run — a screen
+  using this may legitimately match nothing on older as-of dates or
+  thinly-covered universes; that is not an error to retry differently.
+- "delivery spike" / "delivery surge" -> {"type":"compare",
+  "left":"delivery_ratio","op":">","right":1.5} (delivery_ratio is
+  today's delivery % relative to its own 20-day average — the same
+  "unusual FOR THIS STOCK" construction as vol_ratio/volume_spike
+  above, not a flat cross-sectional threshold)
 - "oversold" -> {"type":"range","field":"rsi","max":30}
 - "overbought" -> {"type":"range","field":"rsi","min":70}
 - "near 52-week high" -> {"type":"range","field":"pct_from_52w_high","min":-5}

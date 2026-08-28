@@ -2172,6 +2172,106 @@ class TestMomentumIndicators:
         assert panel["sma_200_slope"].iloc[-1] > 0
 
 
+# =========================================================== ROADMAP Item 22
+# NSE delivery % (bhavcopy): delivery_pct/delivery_pct_avg_20/delivery_ratio
+# panel fields, threaded through compute_panel/build_panels. No dedicated
+# "delivery" condition type exists — compare/range already handle any
+# registered field generically, so the accumulation_delivery preset (see
+# TestDeliveryFields.test_accumulation_delivery_preset_matches below) is
+# built entirely on the existing compare condition.
+def _mk_ohlcv_with_delivery(n: int, delivery_pct) -> tuple[pd.DataFrame, pd.Series]:
+    """Same shape as _mk_ohlcv, plus a delivery series of the same length
+    (scalar broadcasts to a flat series; an array/Series is used as-is)."""
+    dates = pd.bdate_range("2022-01-03", periods=n)
+    close = pd.Series(100 * np.cumprod(1 + np.full(n, 0.001)), index=dates)
+    df = pd.DataFrame({
+        "open": close.shift(1).fillna(close.iloc[0]),
+        "high": close * 1.004, "low": close * 0.996,
+        "close": close, "volume": 1_000_000.0,
+    })
+    delivery = pd.Series(delivery_pct, index=dates)
+    return df, delivery
+
+
+class TestDeliveryFields:
+    def test_delivery_pct_reindexed_from_series(self):
+        df, delivery = _mk_ohlcv_with_delivery(60, 50.0)
+        delivery.iloc[-1] = 75.0  # today's value differs from the baseline
+        panel = indicators.compute_panel(df, delivery=delivery)
+        assert panel["delivery_pct"].iloc[-1] == 75.0
+        assert panel["delivery_pct"].iloc[-2] == 50.0
+
+    def test_delivery_pct_avg_20_and_ratio_hand_computed(self):
+        df, delivery = _mk_ohlcv_with_delivery(60, 40.0)  # flat 40% baseline
+        delivery.iloc[-1] = 80.0                          # today's spike
+        panel = indicators.compute_panel(df, delivery=delivery)
+        # last 20 bars: 19 at 40.0, 1 (today) at 80.0
+        expected_avg = (19 * 40.0 + 80.0) / 20
+        assert panel["delivery_pct_avg_20"].iloc[-1] == pytest.approx(expected_avg)
+        expected_ratio = 80.0 / expected_avg
+        assert panel["delivery_ratio"].iloc[-1] == pytest.approx(expected_ratio)
+
+    def test_delivery_fields_nan_when_not_passed(self):
+        """No bhavcopy data (older history, or a universe bhavcopy hasn't
+        covered yet) must NOT raise — every existing compute_panel caller
+        (including every other test in this file) calls it with no
+        delivery argument at all."""
+        panel = _mk_ohlcv(100 * np.cumprod(1 + np.full(60, 0.001)))
+        assert panel["delivery_pct"].isna().all()
+        assert panel["delivery_pct_avg_20"].isna().all()
+        assert panel["delivery_ratio"].isna().all()
+
+    def test_compare_condition_fails_closed_on_nan_delivery(self):
+        panel = _mk_ohlcv(100 * np.cumprod(1 + np.full(60, 0.001)))
+        c = {"type": "compare", "left": "delivery_pct", "op": ">=",
+            "right": 60}
+        assert evaluate_symbol(
+            panel, {"logic": "AND", "conditions": [c]}) is False
+
+    def test_compare_condition_matches_high_delivery(self):
+        df, delivery = _mk_ohlcv_with_delivery(60, 70.0)
+        panel = indicators.compute_panel(df, delivery=delivery)
+        c = {"type": "compare", "left": "delivery_pct", "op": ">=",
+            "right": 60}
+        assert evaluate_symbol(
+            panel, {"logic": "AND", "conditions": [c]}) is True
+
+    def test_build_panels_threads_bhavcopy_per_symbol(self):
+        """One symbol has bhavcopy coverage, one doesn't — build_panels
+        must attach delivery only to the covered symbol, never raise or
+        cross-contaminate the other."""
+        dates = pd.bdate_range("2022-01-03", periods=90)
+        prices = pd.concat([
+            pd.DataFrame({"symbol": "AAA", "date": dates,
+                         "open": 100.0, "high": 101.0, "low": 99.0,
+                         "close": 100.0, "volume": 1_000_000.0}),
+            pd.DataFrame({"symbol": "BBB", "date": dates,
+                         "open": 50.0, "high": 51.0, "low": 49.0,
+                         "close": 50.0, "volume": 500_000.0}),
+        ], ignore_index=True)
+        bhavcopy = pd.DataFrame({
+            "symbol": ["AAA"] * len(dates), "date": dates,
+            "delivery_pct": 65.0,
+        })
+        panels = indicators.build_panels(prices, bhavcopy=bhavcopy)
+        assert panels["AAA"]["delivery_pct"].iloc[-1] == 65.0
+        assert panels["BBB"]["delivery_pct"].isna().all()
+
+    def test_accumulation_delivery_preset_matches(self):
+        """The preset is volume_spike(1.5x) AND delivery_pct>=60 — both
+        conditions must independently gate the match."""
+        from screener import presets
+        spec = presets.get("accumulation_delivery")["spec"]
+        df, delivery = _mk_ohlcv_with_delivery(60, 70.0)  # high delivery
+        df.loc[df.index[-1], "volume"] *= 2.0             # + volume spike
+        panel = indicators.compute_panel(df, delivery=delivery)
+        assert evaluate_symbol(panel, spec) is True
+        # high delivery alone, no volume spike -> must NOT match
+        df2, delivery2 = _mk_ohlcv_with_delivery(60, 70.0)
+        panel2 = indicators.compute_panel(df2, delivery=delivery2)
+        assert evaluate_symbol(panel2, spec) is False
+
+
 def _vol_dispersion_universe():
     """4 symbols, same drift, deliberately different intraday range
     (the `band` parameter) so ATR% cleanly separates them into clean

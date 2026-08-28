@@ -528,5 +528,41 @@
       "error": true
     },
     "note": "bare divergence with no bullish/bearish stated \u2014 parser must refuse, never guess the kind"
+  },
+  {
+    "query": "high delivery with a volume spike",
+    "expected": {
+      "logic": "AND",
+      "conditions": [
+        {
+          "type": "compare",
+          "left": "delivery_pct",
+          "op": ">=",
+          "right": 60
+        },
+        {
+          "type": "volume_spike",
+          "min_ratio": 1.5
+        }
+      ],
+      "as_of": "latest"
+    },
+    "note": "delivery_pct threshold via the generic compare condition, not a dedicated delivery condition type (compare/range already handle any field) - ROADMAP Item 22"
+  },
+  {
+    "query": "delivery spike",
+    "expected": {
+      "logic": "AND",
+      "conditions": [
+        {
+          "type": "compare",
+          "left": "delivery_ratio",
+          "op": ">",
+          "right": 1.5
+        }
+      ],
+      "as_of": "latest"
+    },
+    "note": "delivery_ratio mirrors vol_ratio/volume_spike's ratio-to-20-day-average construction, not a flat percentage threshold"
   }
 ]

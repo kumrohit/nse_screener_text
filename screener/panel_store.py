@@ -24,7 +24,8 @@ import pandas as pd
 
 from . import config, indicators
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2  # bumped: delivery_pct/delivery_pct_avg_20/delivery_ratio
+                    # columns added (ROADMAP Item 22 — delivery condition)
 
 
 def _meta_path(universe_id: str):
@@ -36,10 +37,18 @@ def _price_mtime(universe_id: str) -> float | None:
     return store.stat().st_mtime if store.exists() else None
 
 
+def _bhavcopy_mtime() -> float | None:
+    """Exchange-wide, not per-universe — same store every universe's
+    panel build reads delivery_pct from."""
+    return (config.BHAVCOPY_STORE.stat().st_mtime
+           if config.BHAVCOPY_STORE.exists() else None)
+
+
 def save(universe_id: str, panels: dict[str, pd.DataFrame]) -> None:
     """Persist `panels` to the per-universe cache plus a sidecar
-    recording the schema version and the price store's mtime at save
-    time — the exact invalidation key `_load_cached` checks against."""
+    recording the schema version and the price/bhavcopy stores' mtimes
+    at save time — the exact invalidation key `_load_cached` checks
+    against."""
     path = config.indicator_store(universe_id)
     path.parent.mkdir(parents=True, exist_ok=True)
     frames = []
@@ -53,6 +62,7 @@ def save(universe_id: str, panels: dict[str, pd.DataFrame]) -> None:
     _meta_path(universe_id).write_text(json.dumps({
         "schema_version": SCHEMA_VERSION,
         "price_mtime": _price_mtime(universe_id),
+        "bhavcopy_mtime": _bhavcopy_mtime(),
     }))
 
 
@@ -71,6 +81,8 @@ def _load_cached(universe_id: str) -> dict[str, pd.DataFrame] | None:
     if meta.get("schema_version") != SCHEMA_VERSION:
         return None
     if meta.get("price_mtime") != _price_mtime(universe_id):
+        return None
+    if meta.get("bhavcopy_mtime") != _bhavcopy_mtime():
         return None
     long_df = pd.read_parquet(path)
     panels: dict[str, pd.DataFrame] = {}
@@ -98,6 +110,8 @@ def load_or_build(universe_id: str, prices: pd.DataFrame | None = None
                 f"No price store found for universe {universe_id!r}. "
                 "Run `python -m screener.cli backfill` first.")
         prices = pd.read_parquet(store)
-    panels = indicators.build_panels(prices)
+    bhavcopy = (pd.read_parquet(config.BHAVCOPY_STORE)
+               if config.BHAVCOPY_STORE.exists() else None)
+    panels = indicators.build_panels(prices, bhavcopy=bhavcopy)
     save(universe_id, panels)
     return panels

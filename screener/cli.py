@@ -63,7 +63,10 @@ def _write_through_panel_cache(universe_id: str, prices: pd.DataFrame) -> None:
     the build_panels cost once, so every interactive command after it
     only ever loads)."""
     from . import panel_store
-    panel_store.save(universe_id, indicators.build_panels(prices))
+    bhavcopy = (pd.read_parquet(config.BHAVCOPY_STORE)
+               if config.BHAVCOPY_STORE.exists() else None)
+    panel_store.save(universe_id,
+                     indicators.build_panels(prices, bhavcopy=bhavcopy))
 
 
 def cmd_backfill(args) -> None:

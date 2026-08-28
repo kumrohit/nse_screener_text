@@ -179,25 +179,27 @@ closes.
 
 ---
 
-## SEQUENCING — updated 2026-08-28 (Item 22, §A/§B/§C done)
+## SEQUENCING — updated 2026-08-28 (Item 22 §A/§B/§C done; delivery shipped)
 
 **Landed this session:** Item 22 §A (state audit — found and fixed a
 real data-integrity bug along the way, v0.20.3, not just staleness;
 cohort-refresh sub-item completed on a follow-up pass), §B (bhavcopy
 cutover verdict: N=18, condition met, execution deliberately
-deferred), and §C (catch-up scorecard review — all 9 tracked
+deferred), §C (catch-up scorecard review — all 9 tracked
 (preset, universe) combinations still read `insufficient_evidence`;
-REVIEW_LOG.md entry drafted, pending Rohit's confirmation). All three
-recorded above, in Item 2's closeout note, and in REVIEW_LOG.md.
+REVIEW_LOG.md entry drafted, pending Rohit's confirmation), and the
+`delivery` condition/vocabulary/`accumulation_delivery` preset — split
+off from §B's deferred execution and shipped independently since it
+never actually needed the primary-source flip, only bhavcopy's
+`delivery_pct` (already live). All recorded above, in Item 2's
+closeout note, TECHNICAL_DESIGN.md §4a, and REVIEW_LOG.md.
 
 **Still open from Item 22:** only §D (v0.11 sidebar — scoped as a
 minimal nav strip mapping the existing 7 toggle buttons, not a full
 responsive redesign; see the approved implementation plan). §B's
-deferred execution (config flip, `delivery` condition/vocabulary/
-preset, risk-log entry) is its own scoped follow-up, split into: (i)
-the `delivery` condition, decoupled and independent (only needs
-bhavcopy's `delivery_pct`, no source flip required), and (ii) the
-primary-source cutover itself, design-only this pass, build gated on
+remaining deferred piece — the primary-source cutover itself (config
+flip, fallback logic, `apply_adjustments()` wired into the read
+path, risk-log entry) — stays design-only this pass, build gated on
 a separate explicit go-ahead given how consequential it is.
 
 **Still waiting on Rohit (unchanged since July):** comparison-run
@@ -353,9 +355,22 @@ trust a calendar-time claim about this evidence window without checking
       the window, lining up exactly with each one's decay pattern) —
       not a new problem, a known convention difference finally measured
       with enough real data to see its actual shape.
-- [ ] **DSL: `delivery` condition** + vocabulary ("high delivery",
-      "delivery spike") + preset ("accumulation: volume spike + delivery
-      > 60%") — only after cutover.
+- [x] **Delivery % screening** — done 2026-08-28 (ROADMAP Item 22),
+      **decoupled from cutover** (superseding the "only after cutover"
+      gate this line originally stated — `delivery_pct` only needs the
+      bhavcopy store to exist, not which store is primary). No
+      dedicated `delivery` condition type: `compare`/`range` already
+      handle any field generically, so this shipped as new panel
+      fields (`delivery_pct`/`delivery_pct_avg_20`/`delivery_ratio` —
+      `indicators.py`) + parser vocabulary ("high delivery", "delivery
+      spike") + the `accumulation_delivery` preset (volume spike +
+      delivery ≥ 60%, practitioner-tagged). Panel cache
+      `SCHEMA_VERSION` 1→2, invalidation now also tracks
+      `bhavcopy_prices.parquet`'s mtime. 9 new tests, live-verified
+      against the real store (86 matches on delivery≥60% as of
+      2026-08-27 — bhavcopy lags yfinance by one trading day, so
+      `--as-of latest` legitimately shows 0 until the next
+      `bhavcopy-update`). See TECHNICAL_DESIGN.md §4a.
 - [ ] **Cutover** — config flag flips primary source; yfinance demoted
       to fallback; README/runbook updated. Blocked on a real
       continuous evidence window accumulating from the 2026-07-20
@@ -1079,11 +1094,14 @@ history file (symbol, entry_date, exit_date) for Nifty 500.
 ### C. Equity-native conditions (post-bhavcopy-cutover + breadth)
 
 - [ ] Bhavcopy cutover completes per Item 2 (clock: started 2026-07-05,
-      eligible ~2026-07-19) — prerequisite for nse_full symbol list and
-      delivery data.
-- [ ] `delivery` DSL condition + vocabulary + accumulation preset
-      (volume spike + delivery ≥ 60%) — the Item 2 deferred task, lands
-      here.
+      eligible ~2026-07-19) — prerequisite for nse_full symbol list.
+      **No longer a prerequisite for delivery data** (see below —
+      that turned out separable).
+- [x] `delivery` DSL condition + vocabulary + accumulation preset
+      (volume spike + delivery ≥ 60%) — **done 2026-08-28, decoupled
+      from the cutover** (Item 22; full detail in Item 2's own
+      checklist above and TECHNICAL_DESIGN.md §4a) — did NOT wait for
+      this item's own bhavcopy-cutover prerequisite line above.
 - [x] **Market breadth regime fields** — DONE 2026-07-12, buildable
       independently of the bhavcopy cutover (confirmed: uses the
       existing per-symbol SMA200/high series already computed for every
