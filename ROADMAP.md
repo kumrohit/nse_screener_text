@@ -179,19 +179,27 @@ closes.
 
 ---
 
-## SEQUENCING — updated 2026-08-28 evening (post-Item-22)
+## SEQUENCING — updated 2026-08-31 (Item 24's verify check done)
 
-**Item 22 landed in full:** state audit (found+fixed the silent
-date-gap bug), cutover verdict N=18 clean (execution held for its own
-go-ahead, design recorded), delivery screening decoupled and shipped,
-sidebar DONE (last original UI box), catch-up review drafted — first
-20-bar OOS numbers on record: 8/9 combos positive excess, all
+**Item 22 landed in full** (2026-08-28): state audit (found+fixed the
+silent date-gap bug), cutover verdict N=18 clean (execution held for
+its own go-ahead, design recorded), delivery screening decoupled and
+shipped, sidebar DONE (last original UI box), catch-up review drafted
+— first 20-bar OOS numbers on record: 8/9 combos positive excess, all
 insufficient_evidence at 46/90 days, exactly as the protocol expects.
 
-**Next Claude Code session: Items 23+24 together** (~one session):
-ID-momentum preset + the verify continuity check + full cohort
-refresh. **Rohit's five-minute item: §C sign-off.** **Rohit's
-decisions pending: cutover go-ahead; hypotheses doc; archaeology.**
+**Item 24, first bullet landed** (2026-08-31): the `verify`
+date-continuity check — the v0.20.3 bug class is now permanently
+detectable, live-verified against the real store (see Item 24 above).
+Item 24's cohort-refresh bullet was already done as of Item 22 §A
+(58ea3b4), before this patch was even drafted.
+
+**Still open:** Item 23 (ID-momentum preset — spec recorded, not yet
+built) is the next Claude Code session's natural pickup, on its own
+now that Item 24's engineering piece is done. **Rohit's five-minute
+item: §C sign-off** (REVIEW_LOG.md's 08-28 entry). **Rohit's decisions
+pending:** cutover execution go-ahead; comparison-run hypotheses doc;
+15-B membership archaeology.
 
 **Clocks:** 60-bar milestones for 07-13 cohorts ~2026-10-06 (counter:
 60 bars); 90-day protocol floor for first combos ~2026-10-11; weekly
@@ -1962,14 +1970,23 @@ discrete jumps fades.
 
 ## 24. Post-resumption closeout (v0.21.y) — small batch
 
-- [ ] **`verify` date-continuity check (top priority — the v0.20.3
-      bug class must be permanently detectable):** for each universe,
-      compare the price store's date index against the NSE trading
-      calendar implied by the benchmark series; report any missing
-      dates per symbol-coverage threshold (>5% of symbols missing a
-      date = store-level gap, else per-symbol staleness). Must FAIL
-      loudly on a synthetic mid-series gap in tests — the exact
-      failure `verify` missed in August.
+- [x] **`verify` date-continuity check — done 2026-08-31.** New 15th
+      check (`verify.check_date_continuity()`), wired into
+      `verify_store()`: the benchmark series (a full 5y re-fetch every
+      `update`, so gap-risk-free itself) is the reference trading
+      calendar; a date only "should" have a bar for a symbol within
+      that symbol's own `[first, last]` window. >5% of eligible
+      symbols missing a date simultaneously → FAIL, explicitly named
+      as the v0.20.3 failure class in the message; a smaller scattered
+      count → WARN (per-symbol staleness, e.g. a real trading halt).
+      7 new tests (synthetic store-wide gap → FAIL naming v0.20.3;
+      recent-listing pre-IPO dates correctly not flagged; isolated
+      single-symbol gap → WARN not FAIL). Live-verified against the
+      real nifty500 store: correctly PASSed the store-wide check,
+      WARNed on 49 isolated cells across 8 symbols — one (AEGISLOG,
+      missing 2025-02-01) hand-traced to a real NSE special Saturday
+      Budget-Day session, confirming genuine gaps, not false
+      positives. See TECHNICAL_DESIGN.md §4a. 456 tests total, green.
 - [x] **Full cohort-store refresh pass** on all three universes —
       **already done** (commit `58ea3b4`, same day as this patch's
       own base commit): this bullet's premise (Item 22 §A left

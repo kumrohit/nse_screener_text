@@ -76,12 +76,15 @@ python -m screener.cli verify       # automated data health report
 python -m screener.webapp           # then open http://127.0.0.1:8501
 ```
 
-`verify` runs 14 checks — symbol coverage vs the index list, freshness,
+`verify` runs 15 checks — symbol coverage vs the index list, freshness,
 history depth, bar integrity, duplicates, a corporate-action "smell test",
-benchmark presence, indicator spot checks, the bhavcopy cross-source check,
-screen-log JSONL integrity, and evidence-backup existence/parseability — and
-exits non-zero on any FAIL so it can gate a cron pipeline
-(`... update && ... verify && ...`).
+benchmark presence, indicator spot checks, **date continuity** (the store's
+date index against the real NSE trading calendar, scoped to each symbol's
+own listed window — catches a silent mid-series gap from a long `update`
+lapse, the exact failure class a 2026-08 incident showed every other check
+misses), the bhavcopy cross-source check, screen-log JSONL integrity, and
+evidence-backup existence/parseability — and exits non-zero on any FAIL so
+it can gate a cron pipeline (`... update && ... verify && ...`).
 
 ## Web UI
 
@@ -352,7 +355,7 @@ Unknown keys are flagged and ignored rather than silently doing nothing. The eff
 ## Tests
 
 ```bash
-python -m pytest tests/                    # 449 tests: synthetic series with known answers,
+python -m pytest tests/                    # 456 tests: synthetic series with known answers,
                                            # evidence-layer agreement, web API contract,
                                            # allocation-engine invariants, backtester
                                            # methodology (event dedup, entry convention,
@@ -378,7 +381,10 @@ python -m pytest tests/                    # 449 tests: synthetic series with kn
                                            # incremental-update gap window (a lapse longer than
                                            # 10 days must not leave a silent hole — see v0.20.3),
                                            # NSE delivery % fields (bhavcopy join, NaN-safety,
-                                           # accumulation_delivery preset — ROADMAP Item 22)
+                                           # accumulation_delivery preset — ROADMAP Item 22),
+                                           # verify's date-continuity check (store-wide gap vs.
+                                           # isolated per-symbol staleness, recent-listing
+                                           # false-positive guard — ROADMAP Item 24)
 pytest -m perf tests/perf_bench.py         # performance-regression harness (excluded from
                                            # the default run above) — run before version tags
 pytest -m perf tests/test_pairs.py         # + pairs formation parallel/serial equivalence

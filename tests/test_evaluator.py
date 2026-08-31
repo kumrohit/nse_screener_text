@@ -771,6 +771,109 @@ class TestVerify:
         assert status == verify.FAIL
 
 
+# =========================================================== ROADMAP Item 24
+# Date-continuity check: makes the v0.20.3 bug class (a long `update`
+# lapse silently leaving a mid-series hole) permanently detectable, since
+# every other verify check only ever looks at the store's edges or
+# per-row validity, never date-sequence continuity in the middle.
+def _continuity_store(n_sym=10, bars=300, drop_dates=None, drop_symbols=None,
+                      new_listing_offset=0):
+    """`drop_dates`: dates removed for every symbol in `drop_symbols`
+    (default: all of them) — the v0.20.3 shape when unrestricted.
+    `new_listing_offset`: SYM0 only gets bars from this offset onward,
+    simulating a real recent listing with no data before it (must
+    never be flagged as a false-positive gap)."""
+    dates = pd.bdate_range(end=pd.Timestamp.today().normalize()
+                           - pd.offsets.BDay(1), periods=bars)
+    frames = []
+    for k in range(n_sym):
+        sym = f"SYM{k}"
+        sym_dates = dates
+        if k == 0 and new_listing_offset:
+            sym_dates = dates[new_listing_offset:]
+        if drop_dates is not None and (drop_symbols is None
+                                       or sym in drop_symbols):
+            sym_dates = sym_dates.difference(drop_dates)
+        closes = 100 * np.cumprod(1 + RNG.normal(0.0005, 0.01, len(sym_dates)))
+        frames.append(pd.DataFrame({
+            "date": sym_dates, "symbol": sym,
+            "open": closes, "high": closes * 1.01, "low": closes * 0.99,
+            "close": closes, "volume": 1e6}))
+    prices = pd.concat(frames, ignore_index=True)
+    bench = pd.Series(100 * np.cumprod(1 + np.full(bars, 0.0004)),
+                      index=dates)
+    return prices, bench
+
+
+class TestDateContinuity:
+    def test_gapless_store_passes(self):
+        prices, bench = _continuity_store()
+        name, status, detail = verify.check_date_continuity(prices, bench)
+        assert status == verify.PASS
+
+    def test_store_wide_mid_series_gap_fails(self):
+        """The exact v0.20.3 shape: every symbol simultaneously missing
+        a contiguous run of trading days in the middle of the store."""
+        dates = pd.bdate_range(end=pd.Timestamp.today().normalize()
+                               - pd.offsets.BDay(1), periods=300)
+        gap = dates[150:162]  # ~12 trading days, matching the real incident
+        prices, bench = _continuity_store(drop_dates=gap)
+        name, status, detail = verify.check_date_continuity(prices, bench)
+        assert status == verify.FAIL
+        assert "STORE-LEVEL GAP" in detail
+        assert "v0.20.3" in detail
+
+    def test_isolated_single_symbol_gap_warns_not_fails(self):
+        """One symbol missing a handful of scattered days (a real
+        trading halt/suspension) must not trip the store-level FAIL —
+        it's a data-quality note about one name, not a broken pipeline.
+        Needs a realistic symbol count: 1 missing name out of 10 is 10%
+        of the universe (above the 5% threshold by construction), the
+        same shape a real ~500-symbol universe never produces from one
+        suspended stock."""
+        dates = pd.bdate_range(end=pd.Timestamp.today().normalize()
+                               - pd.offsets.BDay(1), periods=300)
+        gap = dates[150:155]
+        prices, bench = _continuity_store(n_sym=40, drop_dates=gap,
+                                          drop_symbols={"SYM0"})
+        name, status, detail = verify.check_date_continuity(prices, bench)
+        assert status == verify.WARN
+        assert "SYM0" in detail
+
+    def test_recent_listing_predates_not_flagged(self):
+        """A symbol with no bars before its own first date (a genuine
+        recent listing) must not be treated as missing those dates —
+        eligibility is scoped to each symbol's own [first, last]
+        window, never before it was listed."""
+        prices, bench = _continuity_store(new_listing_offset=100)
+        name, status, detail = verify.check_date_continuity(prices, bench)
+        assert status == verify.PASS
+
+    def test_no_benchmark_warns(self):
+        prices, _ = _continuity_store()
+        assert verify.check_date_continuity(prices, None)[1] == verify.WARN
+        assert verify.check_date_continuity(prices, pd.Series(
+            dtype=float))[1] == verify.WARN
+
+    def test_no_overlapping_dates_warns(self):
+        prices, _ = _continuity_store()
+        far_future_bench = pd.Series(
+            [100.0],
+            index=[pd.Timestamp.today().normalize() + pd.offsets.BDay(500)])
+        status = verify.check_date_continuity(prices, far_future_bench)[1]
+        assert status == verify.WARN
+
+    def test_wired_into_verify_store(self):
+        """verify_store() must actually call this check, not just have
+        it exist as a standalone function."""
+        prices, bench = _continuity_store()
+        from screener.indicators import build_panels
+        uni = pd.DataFrame({"symbol": [f"SYM{k}" for k in range(10)],
+                            "name": "x", "industry": "y"})
+        res = verify.verify_store(prices, uni, bench, build_panels(prices))
+        assert any(n == "date continuity" for n, _, _ in res)
+
+
 class TestScreenLogRotation:
     def test_rotate_moves_overflow_to_archive(self, tmp_path, monkeypatch):
         from screener import webapp

@@ -69,6 +69,97 @@ def check_cross_source(yf_prices: pd.DataFrame, bhav_prices: pd.DataFrame,
     return ("cross-source (bhavcopy)", PASS if bad.empty else WARN, detail)
 
 
+STORE_GAP_SYMBOL_PCT = 0.05  # >5% of eligible symbols missing a date = a
+                             # store-level gap, not per-symbol staleness
+
+
+def check_date_continuity(prices: pd.DataFrame,
+                          benchmark: pd.Series | None
+                          ) -> tuple[str, str, str]:
+    """Date-index continuity against the NSE trading calendar, using the
+    benchmark series as the reference (ROADMAP Item 24) — a single-
+    ticker full 5-year re-fetch on every `update`
+    (`data_ingest.fetch_benchmark`), so unlike the per-symbol price
+    store it never carries `incremental_update`'s own gap risk.
+
+    Exists specifically to make the v0.20.3 bug class permanently
+    detectable: a long `update` lapse used to silently leave a hole in
+    the *middle* of the store's date range, invisible to every other
+    check here (they only ever look at the edges — freshness, total
+    depth — or per-row validity, never whether the date sequence
+    itself is unbroken). A date missing for more than
+    `STORE_GAP_SYMBOL_PCT` of the symbols that were already listed and
+    still active on it (i.e. within that symbol's own
+    [first bar, last bar] window, so a recent listing's pre-IPO
+    history or a delisted symbol's post-exit gap never counts) is a
+    store-level gap — FAIL, the exact class this check exists to
+    catch. A smaller number of scattered single-symbol misses (a real
+    trading halt/suspension, e.g. JBCHEPHARM in August 2026) is
+    per-symbol staleness — WARN, a data-quality note about one name,
+    not a broken pipeline."""
+    if benchmark is None or len(benchmark) == 0:
+        return ("date continuity", WARN,
+                "no benchmark series to derive the trading calendar from")
+    store_min, store_max = prices["date"].min(), prices["date"].max()
+    calendar = benchmark.index[(benchmark.index >= store_min)
+                               & (benchmark.index <= store_max)]
+    if len(calendar) == 0:
+        return ("date continuity", WARN,
+                "no overlapping benchmark dates to check the store against")
+
+    first = prices.groupby("symbol")["date"].min()
+    last = prices.groupby("symbol")["date"].max()
+    symbols = first.index
+
+    has_bar = (
+        prices.assign(_present=True)
+        .pivot_table(index="date", columns="symbol", values="_present",
+                     aggfunc="max")
+        .reindex(index=calendar, columns=symbols)
+        .fillna(False).astype(bool)
+    )
+    date_arr = calendar.values[:, None]
+    eligible = pd.DataFrame(
+        (date_arr >= first.values[None, :]) & (date_arr <= last.values[None, :]),
+        index=calendar, columns=symbols)
+    missing = eligible & ~has_bar
+
+    eligible_per_date = eligible.sum(axis=1)
+    missing_per_date = missing.sum(axis=1)
+    with np.errstate(invalid="ignore", divide="ignore"):
+        frac = missing_per_date / eligible_per_date.replace(0, np.nan)
+
+    gap_dates = frac[frac > STORE_GAP_SYMBOL_PCT].sort_values(ascending=False)
+    if not gap_dates.empty:
+        worst = gap_dates.index[0]
+        return ("date continuity", FAIL,
+                f"STORE-LEVEL GAP: {len(gap_dates)} date(s) each missing "
+                f"more than {STORE_GAP_SYMBOL_PCT:.0%} of eligible symbols "
+                f"(worst: {worst.date()} — {int(missing_per_date[worst])}/"
+                f"{int(eligible_per_date[worst])} symbols, "
+                f"{frac[worst]:.0%}) — this is the v0.20.3 failure class "
+                "(a long update lapse silently leaving a mid-series hole); "
+                "run `update` to backfill the missing window, then "
+                "re-run verify")
+
+    total_missing = int(missing.values.sum())
+    if total_missing:
+        stale_mask = missing.any(axis=0)
+        n_stale = int(stale_mask.sum())
+        example = ", ".join(stale_mask[stale_mask].index[:5])
+        return ("date continuity", WARN,
+                f"{total_missing} isolated missing (symbol,date) cell(s) "
+                f"across {n_stale} symbol(s) (e.g. {example}) — no single "
+                f"date exceeds the {STORE_GAP_SYMBOL_PCT:.0%} store-level "
+                "threshold, consistent with scattered real trading "
+                "halts/suspensions, not a pipeline gap")
+
+    return ("date continuity", PASS,
+            f"{len(calendar)} trading dates checked against "
+            f"{len(symbols)} symbols, no missing bars within any symbol's "
+            "own active window")
+
+
 def check_screen_log(log_lines: list[str] | None,
                      rotated_lines: list[str] | None = None
                      ) -> tuple[str, str, str]:
@@ -167,6 +258,8 @@ def verify_store(prices: pd.DataFrame, universe: pd.DataFrame,
               PASS if len(thin) <= 0.05 * got else WARN,
               f"{len(thin)} symbols with <250 bars (recent listings "
               f"expected)" + (f": e.g. {', '.join(thin[:6])}" if thin else "")))
+
+    r.append(check_date_continuity(prices, benchmark))
 
     # -- bar integrity ------------------------------------------------
     bad_ohlc = int(((prices[["open", "high", "low", "close"]] <= 0)
