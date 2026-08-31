@@ -179,38 +179,23 @@ closes.
 
 ---
 
-## SEQUENCING — updated 2026-08-28 (Item 22 fully closed out)
+## SEQUENCING — updated 2026-08-28 evening (post-Item-22)
 
-**Landed this session, all five steps of the approved stepwise plan:**
-Item 22 §A (state audit — found and fixed a real data-integrity bug
-along the way, v0.20.3, not just staleness), §B (bhavcopy cutover
-verdict: N=18, condition met, execution deliberately deferred), §C
-(catch-up scorecard review — all 9 tracked (preset, universe)
-combinations still read `insufficient_evidence`; REVIEW_LOG.md entry
-drafted, pending Rohit's confirmation), the `delivery` condition/
-vocabulary/`accumulation_delivery` preset (v0.20.4 — split off from
-§B's deferred execution and shipped independently, since it never
-actually needed the primary-source flip), §D (v0.11 sidebar — a
-minimal nav strip, not the full responsive redesign originally
-weighed and deferred), and the primary-source cutover's **design**
-(config flag shape, read-path fallback, `apply_adjustments()` wiring,
-rollback story — recorded in Item 2's closeout note; **not built**,
-by Rohit's explicit choice, pending its own separate go-ahead given
-how consequential flipping the live data source is).
+**Item 22 landed in full:** state audit (found+fixed the silent
+date-gap bug), cutover verdict N=18 clean (execution held for its own
+go-ahead, design recorded), delivery screening decoupled and shipped,
+sidebar DONE (last original UI box), catch-up review drafted — first
+20-bar OOS numbers on record: 8/9 combos positive excess, all
+insufficient_evidence at 46/90 days, exactly as the protocol expects.
 
-**Nothing left open from Item 22.** The only remaining piece from
-today's whole arc is the primary-source cutover's actual build —
-tracked in Item 2, gated on Rohit's go-ahead, not on any further
-audit or design work.
+**Next Claude Code session: Items 23+24 together** (~one session):
+ID-momentum preset + the verify continuity check + full cohort
+refresh. **Rohit's five-minute item: §C sign-off.** **Rohit's
+decisions pending: cutover go-ahead; hypotheses doc; archaeology.**
 
-**Still waiting on Rohit:** comparison-run hypotheses doc; 15-B
-membership archaeology; v1.0 gate-amendment confirm (one line, unchanged
-since July); REVIEW_LOG.md's 08-28 entry itself (draft, per §4); the
-go-ahead to actually build the primary-source cutover (design recorded
-above, new as of today).
-
-**Clocks:** 60-bar milestones for 07-13 cohorts at 60 trading bars
-(~2026-10-06); weekly review cadence resumes with the 08-28 entry.
+**Clocks:** 60-bar milestones for 07-13 cohorts ~2026-10-06 (counter:
+60 bars); 90-day protocol floor for first combos ~2026-10-11; weekly
+review cadence resumes Sat 2026-09-05.
 
 ---
 
@@ -1926,6 +1911,86 @@ protocol, this session DRAFTS and he confirms; nothing auto-archives.
 missing), 15-B membership (archaeology still missing), any preset
 archival (protocol floor not reached), pairs work (pairstrader schema
 confirmation still pending in that repo).
+
+## 23. Information-discreteness momentum (v0.21.x) — from Beckmeyer & Wiedemann (2025)
+
+Source review 2026-08-28 (chat): CMM (J. Banking & Finance 2025) read
+in full. **CMM itself: NOT implemented** — three recorded reasons:
+(1) needs 153 accounting+market characteristics we don't have;
+(2) the paper's OWN ablation (Table 15) shows returns-only CMM
+(Sharpe 0.38) underperforms even standard momentum (0.49) — a
+price-only replication is foreclosed by the authors' evidence;
+(3) a learned opaque weighting violates the explainability contract.
+Also recorded: their Appendix A shows event-day-only momentum signals
+(earnings/jump/Q95 days alone) all underperform — the cheap shortcut
+is tested and dead. **Adopted instead: information discreteness (ID)**
+— Da, Gurun & Warachka (2014) "frog in the pan", the one proxy
+surviving all controls simultaneously in the paper's Table 6 Panel B,
+with three independent sources (Da 2014 US; Goyal-Jegadeesh-
+Subrahmanyam 2024 international; this paper). Mechanism: momentum
+delivered continuously (drip) persists; momentum delivered in
+discrete jumps fades.
+
+- [ ] **Panel field `info_discreteness`** over the momentum formation
+      window (t−252..t−22, matching mom_12_1):
+      ID = sign(mom_12_1) × (%negative_days − %positive_days),
+      computed on daily close-to-close returns in the window;
+      zero-return days count in neither bucket; NaN until the window
+      is full. More NEGATIVE ID with positive momentum = more
+      continuous = favourable.
+- [ ] **Preset `continuous_momentum`** — rs_percentile ≥ 80 (reuse
+      the momentum_12_1_leaders gate) + info_discreteness ≤ −0.05
+      (pre-registered threshold: Da et al.'s favourable-tail sign
+      convention; NOT tuned — the backtest sensitivity grid judges
+      it). Evidence object: basis academic ×3 sources, finding,
+      caveat: "US/international evidence, value-weighted ex-microcap;
+      Indian effect size unestablished — that is what the cohorts
+      are for."
+- [ ] Vocabulary ("steady gainers", "continuous momentum", "gradual
+      uptrend without jumps"), 2 golden fixtures, explainer showing
+      %pos/%neg days + the ID value, vectorizer (cheap set) with
+      consistency samples, hand-computed ID test on an engineered
+      alternating vs jump path.
+- [ ] **Pre-registered backtest hypothesis (write BEFORE running):**
+      continuous_momentum beats momentum_12_1_leaders on 20-bar mean
+      excess net on nifty500; effect direction same on nse_full.
+      Logged via the standard hypothesis field; results into both
+      presets' evidence objects.
+- [ ] LITERATURE.md: full entry — CMM reviewed-and-declined with the
+      three reasons + the two dead-shortcut tables cited; ID adopted
+      with construction + all three sources.
+
+## 24. Post-resumption closeout (v0.21.y) — small batch
+
+- [ ] **`verify` date-continuity check (top priority — the v0.20.3
+      bug class must be permanently detectable):** for each universe,
+      compare the price store's date index against the NSE trading
+      calendar implied by the benchmark series; report any missing
+      dates per symbol-coverage threshold (>5% of symbols missing a
+      date = store-level gap, else per-symbol staleness). Must FAIL
+      loudly on a synthetic mid-series gap in tests — the exact
+      failure `verify` missed in August.
+- [x] **Full cohort-store refresh pass** on all three universes —
+      **already done** (commit `58ea3b4`, same day as this patch's
+      own base commit): this bullet's premise (Item 22 §A left
+      nifty500 spot-checked only) is stale — that was true of the
+      first §A pass in `a7dff7d`, but a same-day follow-up completed
+      the full nifty500/nse_full/nse_etf status×mode tabulation and
+      individually confirmed all 11 forward cohorts' 5-/20-bar
+      milestone freezes before this patch was drafted. Recorded here
+      so a future read of this checklist doesn't re-do finished work.
+- [ ] **§C sign-off (Rohit, 5 minutes):** read the 08-28 catch-up
+      draft, replace the DRAFT line with the sign line.
+- [ ] **Cutover execution session — gated on Rohit's explicit
+      go-ahead, per the recorded design (0237934):** PRIMARY_SOURCE
+      toggle + load_prices() fallback path + per-call-site identical-
+      behaviour confirmation at the default + rollback note; flip
+      only after all call sites confirmed; seed delivery-preset
+      cohorts (accumulation_delivery) the same day the flip lands.
+- [ ] Rohit-gated, unchanged: comparison-run hypotheses doc → run
+      session; membership archaeology → 15-B build. **Then TAG v1.0**
+      (gate per confirmed amendment: comparison run + membership;
+      sidebar and P1 already landed).
 
 ## 12. Recurring operations (not one-time)
 
