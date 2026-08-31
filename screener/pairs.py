@@ -195,13 +195,32 @@ def _engle_granger(short_px: pd.Series, long_px: pd.Series
     return hedge_ratio, intercept, adf_p, spread
 
 
+_HALF_LIFE_LAMBDA_EPS = 1e-8  # see docstring: floating-point noise floor
+_HALF_LIFE_SANITY_CAP = 10_000  # bars — any real pairs-trading half-life
+                                # is inside HALF_LIFE_BAND ([5,40]); this is
+                                # a second, independent guard against the
+                                # same failure mode, not a tuned threshold
+
+
 def _half_life(spread: pd.Series) -> float | None:
     """OU mean-reversion half-life: regress d(spread) on lagged spread
     level (Delta spread_t = lambda * spread_{t-1} + const + eps);
     half-life = -ln(2)/lambda. None if the fit isn't mean-reverting
     (lambda >= 0) — the [5, 40]-bar tradability band is applied by the
     caller, not here, so a non-mean-reverting fit is reported as None
-    rather than silently coerced into the band."""
+    rather than silently coerced into the band.
+
+    The `lambda >= 0` boundary is checked against `_HALF_LIFE_LAMBDA_EPS`,
+    not a bare 0, because `np.linalg.lstsq` on a perfectly-collinear or
+    otherwise degenerate design can return a lambda that is theoretically
+    exactly 0 but numerically a tiny floating-point-noise negative value
+    (order 1e-19, observed varying by numpy/LAPACK version/platform) —
+    that would otherwise slip past `lam >= 0` and blow up `-ln(2)/lam`
+    into an astronomically large, meaningless "half-life" instead of the
+    None a non-mean-reverting fit should report. `_HALF_LIFE_SANITY_CAP`
+    is a second, independent guard on the *output* against the same
+    failure mode, in case a different numerically-tiny-but-nonzero lambda
+    slips through for a reason this function doesn't anticipate."""
     lagged = spread.shift(1).dropna()
     delta = spread.diff().dropna()
     lagged = lagged.loc[delta.index]
@@ -209,9 +228,10 @@ def _half_life(spread: pd.Series) -> float | None:
     y = delta.to_numpy()
     coeffs, *_ = np.linalg.lstsq(x, y, rcond=None)
     lam = float(coeffs[1])
-    if lam >= 0:
+    if lam >= -_HALF_LIFE_LAMBDA_EPS:
         return None
-    return float(-np.log(2) / lam)
+    half_life = float(-np.log(2) / lam)
+    return half_life if half_life <= _HALF_LIFE_SANITY_CAP else None
 
 
 def _convergence_diagnostic(z: pd.Series, entry: float = CONVERGENCE_ENTRY_Z,

@@ -258,6 +258,46 @@ class TestHalfLife:
         spread = pd.Series(np.arange(200) * 0.1)
         assert pairs._half_life(spread) is None
 
+    def test_tiny_negative_lambda_from_float_noise_returns_none(self,
+                                                                 monkeypatch):
+        """A real CI failure (Linux/OpenBLAS, not reproducible on this
+        machine's Accelerate-backed lstsq): the theoretically-exactly-0
+        lambda for a deterministic linear-trend spread came back as
+        ~-1.5e-19 instead — floating-point noise from a different
+        BLAS/LAPACK backend, not a real mean-reversion signal. The bare
+        `lam >= 0` check let it through and `-ln(2)/lam` blew up to
+        ~1.55e19 instead of None. Reproduced deterministically here by
+        controlling exactly what lstsq returns, independent of which
+        platform runs it."""
+        fake_coeffs = np.array([0.0, -1e-19])
+        monkeypatch.setattr(pairs.np.linalg, "lstsq",
+                            lambda *a, **k: (fake_coeffs, None, None, None))
+        spread = pd.Series(np.arange(200) * 0.1)
+        assert pairs._half_life(spread) is None
+
+    def test_sanity_cap_independently_guards_absurd_half_life(self,
+                                                               monkeypatch):
+        """Second, independent guard: even a lambda past the epsilon
+        floor that would still produce an absurd half-life (far beyond
+        HALF_LIFE_BAND) must not be reported as a real number."""
+        fake_coeffs = np.array([0.0, -1e-7])  # past eps, half-life huge
+        monkeypatch.setattr(pairs.np.linalg, "lstsq",
+                            lambda *a, **k: (fake_coeffs, None, None, None))
+        spread = pd.Series(np.arange(200) * 0.1)
+        assert pairs._half_life(spread) is None
+
+    def test_genuine_mean_reversion_still_computes_a_real_half_life(self):
+        """The epsilon/cap guards must not swallow a real signal — a
+        strongly mean-reverting AR(1) spread still returns a finite,
+        sane half-life."""
+        rng = np.random.default_rng(11)
+        n = 300
+        spread = np.zeros(n)
+        for i in range(1, n):
+            spread[i] = 0.7 * spread[i - 1] + rng.normal(0, 0.1)
+        hl = pairs._half_life(pd.Series(spread))
+        assert hl is not None and 0 < hl < 20
+
 
 class TestCache:
     def _setup(self, tmp_data_dir, seed=13):
