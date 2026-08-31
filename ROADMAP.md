@@ -179,7 +179,7 @@ closes.
 
 ---
 
-## SEQUENCING — updated 2026-08-31 (Item 24's verify check done)
+## SEQUENCING — updated 2026-08-31 (Items 23+24 both done)
 
 **Item 22 landed in full** (2026-08-28): state audit (found+fixed the
 silent date-gap bug), cutover verdict N=18 clean (execution held for
@@ -188,18 +188,22 @@ shipped, sidebar DONE (last original UI box), catch-up review drafted
 — first 20-bar OOS numbers on record: 8/9 combos positive excess, all
 insufficient_evidence at 46/90 days, exactly as the protocol expects.
 
-**Item 24, first bullet landed** (2026-08-31): the `verify`
-date-continuity check — the v0.20.3 bug class is now permanently
-detectable, live-verified against the real store (see Item 24 above).
-Item 24's cohort-refresh bullet was already done as of Item 22 §A
-(58ea3b4), before this patch was even drafted.
+**Items 23+24 landed in full** (2026-08-31): the `verify`
+date-continuity check (v0.20.3's bug class now permanently detectable,
+live-verified — a genuine gap on AEGISLOG hand-traced to a real NSE
+special Saturday session, not a false positive); the `info_discreteness`
+field + `continuous_momentum` preset (no new condition type, same
+`compare`-reuse pattern as delivery screening; one explainer piece
+scoped down and recorded, not silently dropped); the pre-registered
+backtest hypothesis run and **REJECTED on both universes** — recorded
+plainly in both presets' evidence objects, nothing archived on one
+in-sample result. Item 24's cohort-refresh bullet was already done as
+of Item 22 §A (58ea3b4), before Items 23+24's own patch was drafted.
 
-**Still open:** Item 23 (ID-momentum preset — spec recorded, not yet
-built) is the next Claude Code session's natural pickup, on its own
-now that Item 24's engineering piece is done. **Rohit's five-minute
-item: §C sign-off** (REVIEW_LOG.md's 08-28 entry). **Rohit's decisions
-pending:** cutover execution go-ahead; comparison-run hypotheses doc;
-15-B membership archaeology.
+**Nothing left open from either Claude Code session's queue.**
+**Rohit's five-minute item: §C sign-off** (REVIEW_LOG.md's 08-28
+entry). **Rohit's decisions pending:** cutover execution go-ahead;
+comparison-run hypotheses doc; 15-B membership archaeology.
 
 **Clocks:** 60-bar milestones for 07-13 cohorts ~2026-10-06 (counter:
 60 bars); 90-day protocol floor for first combos ~2026-10-11; weekly
@@ -1920,7 +1924,7 @@ missing), 15-B membership (archaeology still missing), any preset
 archival (protocol floor not reached), pairs work (pairstrader schema
 confirmation still pending in that repo).
 
-## 23. Information-discreteness momentum (v0.21.x) — from Beckmeyer & Wiedemann (2025)
+## 23. Information-discreteness momentum (v0.21) — done 2026-08-31, from Beckmeyer & Wiedemann (2025)
 
 Source review 2026-08-28 (chat): CMM (J. Banking & Finance 2025) read
 in full. **CMM itself: NOT implemented** — three recorded reasons:
@@ -1939,33 +1943,53 @@ Subrahmanyam 2024 international; this paper). Mechanism: momentum
 delivered continuously (drip) persists; momentum delivered in
 discrete jumps fades.
 
-- [ ] **Panel field `info_discreteness`** over the momentum formation
-      window (t−252..t−22, matching mom_12_1):
-      ID = sign(mom_12_1) × (%negative_days − %positive_days),
-      computed on daily close-to-close returns in the window;
-      zero-return days count in neither bucket; NaN until the window
-      is full. More NEGATIVE ID with positive momentum = more
-      continuous = favourable.
-- [ ] **Preset `continuous_momentum`** — rs_percentile ≥ 80 (reuse
+- [x] **Panel field `info_discreteness`** — done 2026-08-31, over the
+      momentum formation window (t−252..t−22, matching mom_12_1 via
+      the identical `.shift(21)`): ID = sign(mom_12_1) ×
+      (id_neg_frac − id_pos_frac), computed on daily close-to-close
+      returns in the window; zero-return days count in neither bucket
+      (falls out naturally from `.rolling().mean()` on a boolean
+      comparison — no special-casing needed); NaN until the window is
+      full. `id_pos_frac`/`id_neg_frac` also registered as their own
+      screenable fields.
+- [x] **Preset `continuous_momentum`** — rs_percentile ≥ 80 (reuse
       the momentum_12_1_leaders gate) + info_discreteness ≤ −0.05
       (pre-registered threshold: Da et al.'s favourable-tail sign
-      convention; NOT tuned — the backtest sensitivity grid judges
-      it). Evidence object: basis academic ×3 sources, finding,
-      caveat: "US/international evidence, value-weighted ex-microcap;
-      Indian effect size unestablished — that is what the cohorts
-      are for."
-- [ ] Vocabulary ("steady gainers", "continuous momentum", "gradual
-      uptrend without jumps"), 2 golden fixtures, explainer showing
-      %pos/%neg days + the ID value, vectorizer (cheap set) with
-      consistency samples, hand-computed ID test on an engineered
-      alternating vs jump path.
-- [ ] **Pre-registered backtest hypothesis (write BEFORE running):**
-      continuous_momentum beats momentum_12_1_leaders on 20-bar mean
-      excess net on nifty500; effect direction same on nse_full.
-      Logged via the standard hypothesis field; results into both
-      presets' evidence objects.
-- [ ] LITERATURE.md: full entry — CMM reviewed-and-declined with the
-      three reasons + the two dead-shortcut tables cited; ID adopted
+      convention; not tuned). **No new condition type**: `compare`
+      already handles any registered field generically (same
+      reasoning as delivery screening, Item 22) — zero changes to
+      evaluator.py/explain.py/backtest.py. Evidence object: basis
+      academic ×3 sources; see LITERATURE.md §12 for the full finding
+      and caveat.
+- [x] Vocabulary ("steady gainers", "continuous momentum", "gradual
+      uptrend without jumps"), 2 golden fixtures, vectorizer (already
+      covered generically by `compare`'s existing vectorized path),
+      hand-computed ID tests on an engineered all-positive-days case
+      and a steady-vs-jump-path contrast (same-signed momentum,
+      dramatically different ID). **Scoped down, recorded honestly:**
+      the dedicated "%pos/%neg days" explainer wasn't built — it would
+      need field-specific special-casing inside the generic
+      `_ex_compare()`, a pattern with no precedent anywhere in
+      `explain.py` (every existing explainer special-cases by
+      condition *type*, never by which field a generic condition
+      references). `id_pos_frac`/`id_neg_frac` are still computed and
+      screenable, so the richer evidence text is a small, isolated
+      follow-up if wanted, not lost. See TECHNICAL_DESIGN.md §12p.
+- [x] **Pre-registered backtest hypothesis, run 2026-08-31 — REJECTED
+      on both universes.** "continuous_momentum beats
+      momentum_12_1_leaders on 20-bar mean excess net": nifty500
+      **-0.14% vs. +0.41%** (baseline wins by 0.55pp), nse_full
+      **+0.24% vs. +0.25%** (essentially tied, baseline marginally
+      ahead). Not spun: the ID filter does not (yet) improve on the
+      plain momentum gate in this in-sample event study — the
+      rs_percentile threshold's own sensitivity grid additionally
+      flagged it as curve-fit-prone on nifty500. Results recorded in
+      both presets' evidence objects (`presets.py`). The forward
+      cohort tracker, not this backtest, is the real out-of-sample
+      test — both presets stay `status: active`, nothing archived on
+      one in-sample negative result.
+- [x] LITERATURE.md §12: full entry — CMM reviewed-and-declined with
+      the three reasons + the two dead-shortcut tables cited; ID adopted
       with construction + all three sources.
 
 ## 24. Post-resumption closeout (v0.21.y) — small batch

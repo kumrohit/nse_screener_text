@@ -24,8 +24,9 @@ import pandas as pd
 
 from . import config, indicators
 
-SCHEMA_VERSION = 2  # bumped: delivery_pct/delivery_pct_avg_20/delivery_ratio
-                    # columns added (ROADMAP Item 22 — delivery condition)
+SCHEMA_VERSION = 3  # bumped: delivery_pct/delivery_pct_avg_20/delivery_ratio
+                    # (Item 22), info_discreteness/id_pos_frac/id_neg_frac
+                    # (Item 23) columns added
 
 
 def _meta_path(universe_id: str):

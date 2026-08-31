@@ -577,6 +577,87 @@ direction as UNTRADEABLE-THIS-SIDE rather than silently dropping it.
 
 ---
 
+## 12. Information discreteness — momentum quality (ROADMAP Item 23)
+
+**Basis:** academic, triple-sourced — the one proxy in this document
+with an independent US finding, an independent international
+replication, and a third confirmation inside the very paper this
+review declined an alternative from.
+
+**What was reviewed and declined: Composite Momentum Measure (CMM).**
+Beckmeyer & Wiedemann (2025, *Journal of Banking & Finance*) propose a
+machine-learned composite of 153 accounting and market characteristics
+that predicts which stocks' momentum will persist vs. reverse. Three
+reasons it is **not implemented** here: (1) this codebase has no
+fundamentals data at all (TECHNICAL_DESIGN.md §1's explicit scope
+line) — 153 characteristics is not a gap to close incrementally; (2)
+the paper's own **Table 15 ablation** reports a returns-only (price-
+data-only) replication of CMM scores a Sharpe ratio of 0.38, *below*
+plain 12-month momentum's own 0.49 in the same sample — the one
+version of CMM this codebase could plausibly build is the one the
+authors' own evidence shows underperforms what's already implemented;
+(3) a learned, opaque weighting over 153 inputs cannot satisfy this
+project's explainability contract (every evidence trail must show the
+actual numbers behind a decision, not a black-box score). The same
+paper's **Appendix A** separately reports that isolating momentum
+built only from "discrete" event days (earnings announcements, price
+jumps, top-5%-volume days) *underperforms* full-period momentum —
+closing off the cheaper shortcut of screening for absence-of-jump-days
+directly, which is why the field below measures something closer to
+"how continuously was this return delivered" rather than "does this
+symbol have zero jump days."
+
+**What was adopted instead: information discreteness (ID).** Da, Gurun
+& Warachka (2014, "Frog in the Pan," *Review of Financial Studies*)
+find that momentum built from many small, same-signed daily returns
+("continuous") persists, while momentum built from a few large moves
+("discrete," even in the same direction) tends to reverse — investors
+underreact to gradual information and overreact to salient jumps. ID
+is the one proxy that survives every control simultaneously in the
+paper's **Table 6 Panel B** (size, book-to-market, past return
+magnitude, analyst coverage, institutional ownership). Goyal, Jegadeesh
+& Subrahmanyam (2024) independently replicate the effect
+internationally, outside the original US sample. Beckmeyer &
+Wiedemann's own CMM paper — the very paper reviewed and declined above
+— separately confirms information discreteness as one of the few
+individual signals that remains predictive on its own. Three
+independent sources agreeing is unusual enough in this literature that
+it earns the adoption despite CMM's own decline.
+
+**Construction implemented here** (`indicators.py`): over the exact
+same 231-day window as `mom_12_1` (t-252 to t-22, shifted 21 bars to
+skip the most recent month identically), `id_pos_frac`/`id_neg_frac`
+are the fraction of days with positive/negative close-to-close
+returns (zero-return days count in neither, so the two fractions need
+not sum to 1). `info_discreteness = sign(mom_12_1) * (id_neg_frac -
+id_pos_frac)` — for a stock with positive momentum, more negative-
+return days than positive ones means the gain was concentrated in a
+few large up-moves rather than delivered steadily, which reads as
+*less* favourable (a less negative, or positive, ID). The
+`continuous_momentum` preset gates on `info_discreteness <= -0.05`,
+**pre-registered from Da et al.'s own favourable-tail sign convention,
+not tuned on this codebase's data** — the backtest/cohort gauntlet
+every other preset here goes through judges whether -0.05 (or any
+threshold) actually holds up on Indian equities.
+
+**No India-specific evidence located** for information discreteness
+specifically — Da et al. is a US study, Goyal-Jegadeesh-Subrahmanyam's
+replication covers other international markets, and Beckmeyer &
+Wiedemann's confirmation is embedded in a US-sample paper. Stated
+plainly rather than implied: the mechanism (underreaction to gradual
+information, overreaction to salient jumps) has no documented reason
+to be US/international-market-specific, but that is a plausibility
+argument, not evidence for Indian equities. That is exactly what this
+preset's cohort tracking is for.
+
+**Caveat.** `continuous_momentum` inherits the same momentum-crash
+exposure noted for `momentum_12_1_leaders` above (Daniel & Moskowitz
+2016) — filtering for continuity changes *which* high-momentum names
+are selected, it does not remove the underlying strategy's crash risk
+during a sharp reversal.
+
+---
+
 ## Annotation policy for the 11 remaining existing presets
 
 Not every existing preset maps to one of the eight families above by
@@ -631,6 +712,16 @@ the source they cite back to.
 - Link, M. (2003). *High Probability Trading*. McGraw-Hill. — practitioner
   source for family #10; not peer-reviewed, same evidentiary standing as
   the Minervini/O'Neil template in family #7.
+- Da, Z., Gurun, U. & Warachka, M. (2014). "Frog in the Pan: Continuous
+  Information and Momentum." *Review of Financial Studies* 27(7).
+- Goyal, A., Jegadeesh, N. & Subrahmanyam, A. (2024). "Are Momentum
+  Profits Explained by Investors' Overconfidence?" (international
+  information-discreteness replication) — cited for family #12's
+  cross-market confirmation.
+- Beckmeyer, H. & Wiedemann, T. (2025). "A Comparison of Machine Learning
+  Composite Momentum Measures." *Journal of Banking & Finance* — reviewed
+  and declined for family #12 (see the honest-decline note there); its
+  own results independently confirm information discreteness.
 
 ## Non-goals stated plainly
 

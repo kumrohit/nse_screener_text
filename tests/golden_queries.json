@@ -564,5 +564,49 @@
       "as_of": "latest"
     },
     "note": "delivery_ratio mirrors vol_ratio/volume_spike's ratio-to-20-day-average construction, not a flat percentage threshold"
+  },
+  {
+    "query": "steady gainers with strong momentum",
+    "expected": {
+      "logic": "AND",
+      "conditions": [
+        {
+          "type": "rs_percentile",
+          "basis": "mom_12_1",
+          "op": ">=",
+          "value": 80
+        },
+        {
+          "type": "compare",
+          "left": "info_discreteness",
+          "op": "<=",
+          "right": -0.05
+        }
+      ],
+      "as_of": "latest"
+    },
+    "note": "ROADMAP Item 23 - continuous (not jump-driven) 12-1 momentum, information discreteness (Da, Gurun & Warachka 2014)"
+  },
+  {
+    "query": "gradual uptrend without jumps",
+    "expected": {
+      "logic": "AND",
+      "conditions": [
+        {
+          "type": "rs_percentile",
+          "basis": "mom_12_1",
+          "op": ">=",
+          "value": 80
+        },
+        {
+          "type": "compare",
+          "left": "info_discreteness",
+          "op": "<=",
+          "right": -0.05
+        }
+      ],
+      "as_of": "latest"
+    },
+    "note": "same construction as \"steady gainers\" - phrasing variant, must map identically"
   }
 ]

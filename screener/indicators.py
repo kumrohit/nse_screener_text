@@ -150,6 +150,28 @@ def compute_panel(df: pd.DataFrame,
     # short-term reversal would otherwise cancel the momentum signal.
     out["mom_12_1"] = 100 * (c.shift(21) / c.shift(252) - 1)
 
+    # Information discreteness (Da, Gurun & Warachka 2014 "frog in the
+    # pan" — ROADMAP Item 23): whether mom_12_1's return was delivered
+    # continuously (many small same-sign days) or in discrete jumps.
+    # Same window as mom_12_1 (231 daily returns spanning t-252..t-22,
+    # shifted 21 bars to skip the most recent month identically) — a
+    # positive/negative day fraction of the window, NOT of a fixed
+    # denominator, so zero-return days correctly count in neither
+    # bucket without needing separate handling. ID = sign(mom_12_1) *
+    # (%negative_days - %positive_days): more momentum built from more
+    # negative-return days than positive ones (i.e. punctuated by a few
+    # large up-jumps rather than a steady drip) reads as LESS
+    # favourable — the paper's "discrete" case fades, "continuous"
+    # persists.
+    day_ret = c.pct_change()
+    id_window = 252 - 21
+    out["id_pos_frac"] = (day_ret > 0).rolling(
+        id_window, min_periods=id_window).mean().shift(21)
+    out["id_neg_frac"] = (day_ret < 0).rolling(
+        id_window, min_periods=id_window).mean().shift(21)
+    out["info_discreteness"] = (np.sign(out["mom_12_1"])
+                                * (out["id_neg_frac"] - out["id_pos_frac"]))
+
     # NSE delivery % (bhavcopy — ROADMAP Item 2/22): the practitioner
     # reading is genuine buying/selling settling as delivery vs. same-day
     # intraday/leveraged churn. delivery_ratio mirrors vol_ratio's

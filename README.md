@@ -321,6 +321,7 @@ python -m screener.cli pairs export --method cointegration --out pairs_signals.c
 | "market leaders" / "top sector" | stock's sector is in the top 3 by 3-month equal-weight momentum |
 | "lagging sector" | stock's sector is in the bottom 3 by 3-month equal-weight momentum |
 | "12-1 momentum" / "momentum leaders" | 12-month return with the most recent month excluded, ranked as a percentile (Jegadeesh-Titman skip-month construction) |
+| "steady gainers" / "continuous momentum" / "gradual uptrend without jumps" | 12-1 momentum leaders further filtered to momentum built from many small daily gains rather than a few large jumps (information discreteness ≤ −0.05, Da-Gurun-Warachka 2014 — see [LITERATURE.md §12](LITERATURE.md)) |
 | "low volatility stocks" / "high volatility stocks" | ATR% ranked as a percentile across the universe, bottom/top tercile |
 | "stage 2" / "Minervini template" | the full practitioner trend template — see [LITERATURE.md §7](LITERATURE.md) |
 | "positive market breadth" / "broad market strength" | ≥50% of the universe closed above its own 200-day SMA — a regime gate, same value for every stock (see [LITERATURE.md §9](LITERATURE.md)) |
@@ -355,7 +356,7 @@ Unknown keys are flagged and ignored rather than silently doing nothing. The eff
 ## Tests
 
 ```bash
-python -m pytest tests/                    # 456 tests: synthetic series with known answers,
+python -m pytest tests/                    # 460 tests: synthetic series with known answers,
                                            # evidence-layer agreement, web API contract,
                                            # allocation-engine invariants, backtester
                                            # methodology (event dedup, entry convention,
@@ -384,14 +385,16 @@ python -m pytest tests/                    # 456 tests: synthetic series with kn
                                            # accumulation_delivery preset — ROADMAP Item 22),
                                            # verify's date-continuity check (store-wide gap vs.
                                            # isolated per-symbol staleness, recent-listing
-                                           # false-positive guard — ROADMAP Item 24)
+                                           # false-positive guard — ROADMAP Item 24), information
+                                           # discreteness / continuous-momentum preset (hand-
+                                           # computed steady-vs-jump paths — ROADMAP Item 23)
 pytest -m perf tests/perf_bench.py         # performance-regression harness (excluded from
                                            # the default run above) — run before version tags
 pytest -m perf tests/test_pairs.py         # + pairs formation parallel/serial equivalence
                                            # (excluded: pool startup is slow, not a benchmark)
 cd web/visual && npm test                  # visual regression: 6 baseline screenshots
                                            # against a live demo-mode server (see below)
-python -m tests.golden_harness             # live parser scoring vs 31 hand-verified queries
+python -m tests.golden_harness             # live parser scoring vs 33 hand-verified queries
 ```
 
 CI runs the offline suite on every push. The live harness gates any change to the parser prompt: N/N or it doesn't ship (also runnable as a manual GitHub Actions job — `.github/workflows/golden-harness.yml`). The visual suite needs a real running server in **demo mode** for deterministic screenshots — `SCREENER_FORCE_DEMO=1 python -m screener.webapp` in one terminal, `cd web/visual && npm install && npx playwright install chromium && npm test` in another; `npm run update` regenerates the committed baseline after an intentional UI change.

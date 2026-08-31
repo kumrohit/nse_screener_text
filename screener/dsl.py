@@ -58,6 +58,7 @@ KNOWN_FIELDS = {
     "high_52w", "low_52w", "pct_from_52w_high", "pct_from_52w_low",
     "roc_5", "roc_21", "roc_63", "roc_126", "roc_252", "mom_12_1",
     "delivery_pct", "delivery_pct_avg_20", "delivery_ratio",
+    "info_discreteness", "id_pos_frac", "id_neg_frac",
 }
 
 CONDITION_TYPES = {

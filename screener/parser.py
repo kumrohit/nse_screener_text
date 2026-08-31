@@ -40,7 +40,8 @@ adx_slope, stoch_k, stoch_d,
 macd, macd_signal, macd_hist, bb_upper, bb_lower, bb_width_pct,
 vol_avg_20, vol_ratio, turnover_cr, high_52w, low_52w, pct_from_52w_high,
 pct_from_52w_low, roc_5, roc_21, roc_63, roc_126, roc_252, mom_12_1,
-delivery_pct, delivery_pct_avg_20, delivery_ratio
+delivery_pct, delivery_pct_avg_20, delivery_ratio,
+info_discreteness, id_pos_frac, id_neg_frac
 
 Additional condition types:
 - {"type":"near_support","tolerance_pct":N}
@@ -132,6 +133,14 @@ Canonical vocabulary (ALWAYS use these mappings):
   {"type":"sector_rank","window":63,"bottom":3}
 - "12-1 momentum" / "momentum leaders" / "skip-month momentum" ->
   {"type":"rs_percentile","basis":"mom_12_1","op":">=","value":80}
+- "steady gainers" / "continuous momentum" / "gradual uptrend without
+  jumps" / "grinding higher, not jumping" -> the 12-1 momentum
+  condition above PLUS {"type":"compare","left":"info_discreteness",
+  "op":"<=","right":-0.05} — momentum built from many small
+  positive-return days rather than a few large jumps (more negative
+  info_discreteness = more continuous = favourable; a stated stricter
+  reading like "very steady"/"extremely gradual" -> a more negative
+  right value, e.g. -0.15, never looser than -0.05)
 - "low volatility stocks" / "low-vol names" ->
   {"type":"atr_pct_percentile","op":"<=","value":30}
 - "high volatility stocks" / "volatile names" ->

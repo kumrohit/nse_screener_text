@@ -510,7 +510,68 @@ PRESETS: list[dict] = [
                        "by Sehgal & Balakrishnan (2002).",
             "caveat": "Momentum crashes (Daniel & Moskowitz 2016) — this "
                       "screener is long-only with no volatility scaling "
-                      "or crash-mitigation overlay.",
+                      "or crash-mitigation overlay. A 2026-08-31 "
+                      "pre-registered backtest comparing this preset "
+                      "against continuous_momentum's information-"
+                      "discreteness filter found this plain gate's "
+                      "20-bar excess net matched or beat the filtered "
+                      "version on both universes — see "
+                      "continuous_momentum's own evidence for the full "
+                      "numbers.",
+        },
+    },
+    {
+        "id": "continuous_momentum",
+        "name": "Continuous momentum (information discreteness)",
+        "group": "Relative strength",
+        "description": "Same top-quintile 12-1 momentum gate as above, "
+                       "further filtered to momentum built from many "
+                       "small, steady positive-return days rather than "
+                       "a few large jumps — the 'frog in the pan' "
+                       "continuous case that persists, vs. the discrete "
+                       "case that fades.",
+        "spec": {"logic": "AND", "conditions": [
+            {"type": "rs_percentile", "basis": "mom_12_1", "op": ">=",
+             "value": 80},
+            {"type": "compare", "left": "info_discreteness", "op": "<=",
+             "right": -0.05}]},
+        "evidence": {
+            "basis": "academic",
+            "sources": ["Da, Gurun & Warachka (2014)",
+                       "Goyal, Jegadeesh & Subrahmanyam (2024)",
+                       "Beckmeyer & Wiedemann (2025)"],
+            "finding": "Information discreteness is the one momentum-"
+                       "quality proxy that survives every control in "
+                       "Da et al.'s Table 6 Panel B, independently "
+                       "replicated internationally (Goyal-Jegadeesh-"
+                       "Subrahmanyam 2024) and in Beckmeyer & "
+                       "Wiedemann's own CMM paper — a rare case of one "
+                       "signal holding up across three independent "
+                       "sources. The -0.05 threshold is Da et al.'s "
+                       "favourable-tail sign convention, pre-registered "
+                       "here, not tuned on this codebase's own data.",
+            "caveat": "US/international evidence, value-weighted "
+                      "ex-microcap; Indian effect size unestablished — "
+                      "that is what the cohorts are for. A reviewed and "
+                      "declined alternative (CMM, the same paper's own "
+                      "learned composite) needs 153 accounting+market "
+                      "characteristics this codebase doesn't have, and "
+                      "the paper's own Table 15 ablation shows a "
+                      "returns-only replication underperforms plain "
+                      "momentum — see LITERATURE.md for the full review. "
+                      "Pre-registered backtest hypothesis (2026-08-31, "
+                      "'continuous_momentum beats momentum_12_1_leaders "
+                      "on 20-bar mean excess net') was REJECTED on both "
+                      "universes: nifty500 -0.14% vs. +0.41% (baseline "
+                      "wins), nse_full +0.24% vs. +0.25% (essentially "
+                      "tied). The rs_percentile>=80 threshold's own "
+                      "sensitivity grid flagged it as curve-fit-prone on "
+                      "nifty500. Stated plainly, not spun: the academic "
+                      "basis for information discreteness is real, but "
+                      "the in-sample event-study evidence for THIS "
+                      "preset does not (yet) support it over the plain "
+                      "momentum gate — the forward cohort tracker is "
+                      "the actual test.",
         },
     },
     {

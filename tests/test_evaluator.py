@@ -2275,6 +2275,73 @@ class TestMomentumIndicators:
         assert panel["sma_200_slope"].iloc[-1] > 0
 
 
+# =========================================================== ROADMAP Item 23
+# Information discreteness (Da, Gurun & Warachka 2014): whether mom_12_1's
+# window return was delivered continuously (many small same-sign days) or
+# in discrete jumps. info_discreteness = sign(mom_12_1) * (id_neg_frac -
+# id_pos_frac), same 231-day window as mom_12_1, shifted 21 bars identically.
+class TestInfoDiscreteness:
+    def test_all_positive_days_gives_minimum_id(self):
+        """Every day in the momentum window is a small positive return
+        -> id_pos_frac=1, id_neg_frac=0 -> ID = sign(+)*(0-1) = -1.0
+        exactly, the most 'continuous'/favourable reading possible."""
+        panel = _mk_ohlcv(100 * np.cumprod(1 + np.full(280, 0.001)))
+        i = len(panel) - 1
+        assert panel["mom_12_1"].iloc[i] > 0
+        assert panel["id_pos_frac"].iloc[i] == pytest.approx(1.0)
+        assert panel["id_neg_frac"].iloc[i] == pytest.approx(0.0)
+        assert panel["info_discreteness"].iloc[i] == pytest.approx(-1.0)
+
+    def test_jump_path_far_less_continuous_than_steady_path(self):
+        """Two paths engineered to both end with positive 12-1 momentum
+        — one a steady daily drift, the other a negative drift with one
+        huge up-jump squarely inside the momentum window (not the
+        skipped last month). Same-signed momentum, wildly different
+        info_discreteness: this is the whole point of the metric."""
+        n = 280
+        steady = 100 * np.cumprod(1 + np.full(n, 0.0015))
+        steady_panel = _mk_ohlcv(steady)
+        i = len(steady_panel) - 1
+
+        daily = np.full(n, -0.0005)
+        jump_idx = n - 140  # inside t-252..t-22 on the last bar
+        rets = 1 + daily
+        rets[jump_idx] = 1.5  # +50% one day, overwhelms the negative drift
+        jump_panel = _mk_ohlcv(100 * np.cumprod(rets))
+
+        assert steady_panel["mom_12_1"].iloc[i] > 0
+        assert jump_panel["mom_12_1"].iloc[i] > 0
+        assert (jump_panel["info_discreteness"].iloc[i]
+               > steady_panel["info_discreteness"].iloc[i])
+        assert steady_panel["info_discreteness"].iloc[i] < -0.5
+        assert jump_panel["info_discreteness"].iloc[i] > 0.5
+
+    def test_nan_with_insufficient_history(self):
+        panel = _mk_ohlcv(100 * np.cumprod(1 + np.full(200, 0.001)))
+        assert pd.isna(panel["info_discreteness"].iloc[-1])  # needs 273+ bars
+
+    def test_continuous_momentum_preset_distinguishes_steady_from_jump(self):
+        """The preset (rs_percentile mom_12_1 >=80 AND info_discreteness
+        <=-0.05) must match the steady leader but reject the jump-driven
+        one, even though both would pass the bare momentum gate alone."""
+        from screener import presets
+        n = 280
+        steady = 100 * np.cumprod(1 + np.full(n, 0.0025))
+        daily = np.full(n, -0.001)
+        jump_idx = n - 140
+        rets = 1 + daily
+        rets[jump_idx] = 2.0  # +100% one day
+        jump = 100 * np.cumprod(rets)
+        flat = np.full(n, 100.0)
+        panels = {"STEADY": _mk_ohlcv(steady), "JUMPY": _mk_ohlcv(jump),
+                 "FLAT": _mk_ohlcv(flat)}
+        uni = pd.DataFrame({"symbol": list(panels), "name": list(panels),
+                           "industry": ["Sector A"] * 3})
+        spec = presets.get("continuous_momentum")["spec"]
+        res = run_screen(panels, spec, universe=uni)
+        assert list(res["symbol"]) == ["STEADY"]
+
+
 # =========================================================== ROADMAP Item 22
 # NSE delivery % (bhavcopy): delivery_pct/delivery_pct_avg_20/delivery_ratio
 # panel fields, threaded through compute_panel/build_panels. No dedicated
