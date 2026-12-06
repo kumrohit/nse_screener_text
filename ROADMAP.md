@@ -179,7 +179,7 @@ closes.
 
 ---
 
-## SEQUENCING — updated 2026-12-06 (second scorecard review, drafted)
+## SEQUENCING — updated 2026-12-06 (cohort-creation gap closed, Item 25)
 
 **Item 22 landed in full** (2026-08-28): state audit (found+fixed the
 silent date-gap bug), cutover verdict N=18 clean (execution held for
@@ -219,6 +219,18 @@ positive, 6 of those at 100% hit rate, read as the same single-
 market-snapshot regime effect the 08-28 entry flagged at 20 bars, now
 more pronounced, not 9 independent edges. **DRAFT — pending Rohit
 confirmation**, same ritual as before.
+
+**Item 25 landed same day:** found the structural cause behind the
+"can't mature past insufficient_evidence" finding above — only 5 of
+33 active presets had ever had a forward cohort at all; the other 28
+(every Link preset, every sector/RS preset, both presets from the
+Item 22/23 session) had zero OOS tracking, an oversight not a
+decision. Seeded a forward cohort for every active preset × valid
+universe: 77 created (95 attempted, 18 legitimately 0-matched, 0
+errors), all `pending` until the next `update` resolves their entry
+bar — expected, not a bug. Monthly recurring cadence established
+(ROADMAP §12) so the gap can't silently reopen the way the original
+July batch did for five months.
 
 ---
 
@@ -2076,12 +2088,63 @@ discrete jumps fades.
       (gate per confirmed amendment: comparison run + membership;
       sidebar and P1 already landed).
 
+## 25. Full-coverage cohort seeding (2026-12-06) — closing the cohort-creation gap
+
+**Found while reading the 2026-12-06 scorecard review** (REVIEW_LOG.md):
+the 07-13 seeding only ever covered 5 of the 33 presets active today —
+`support_50ema_uptrend`, `momentum_12_1_leaders`, `minervini_stage2`,
+`flat_base_52w`, `support_20ema_strong_trend`. The other 28 — every
+Link (2003) preset, every sector/RS preset, and both presets built
+later (`continuous_momentum`, `accumulation_delivery`) — had **zero**
+forward cohort tracking, ever. Not a deliberate scope decision, an
+oversight: nothing had run `cohort create` on them since each was
+shipped.
+
+- [x] **Seeded a forward cohort for every active preset × every
+      universe it validly applies to** (sector-dependent presets
+      correctly excluded from `nse_full`/`nse_etf`, which lack sector
+      data — same `_preset_universes()` logic the preset dropdown
+      already uses). 95 (preset, universe) combos attempted: **77
+      cohorts created**, 18 legitimately skipped (0 matches on
+      today's as-of — mostly on the small 33-symbol `nse_etf`
+      universe, where several niche patterns simply don't fire), 0
+      errors. One script calling `evaluator.run_screen()` +
+      `cohorts.create_cohort()` directly (the same functions
+      `cli.py`'s `screen`/`cohort create` commands call) with each
+      universe's panels/prices/benchmark loaded once, not 190
+      separate CLI subprocess invocations.
+- [x] All 77 created with `status: pending` (`entry_date: null`) —
+      correct, not a bug: a forward cohort's entry is the next trading
+      bar after creation, and no bar past 2026-12-04 exists yet
+      (weekend). They resolve to `active` with a real `entry_date`
+      automatically on the next `update`, the same mechanism every
+      prior forward cohort already used (`cohorts.py`'s
+      pending→active advance) — no separate activation step.
+- [x] **Monthly recurring cadence established** (ROADMAP §12) so this
+      gap doesn't reopen the way the original July batch silently did
+      for five months: re-run this same full-coverage seeding monthly,
+      building genuinely time-diversified samples (a different market
+      snapshot per batch) toward the signed ≥6-cohort floor — the
+      2026-12-06 scorecard review found elapsed time alone can never
+      satisfy that floor without new cohorts actually being created.
+      Not yet promoted to a standing `cli.py` subcommand (the
+      one-time script is in session scratch space, not the codebase);
+      worth doing if the monthly habit sticks, not built speculatively
+      ahead of that.
+
 ## 12. Recurring operations (not one-time)
 
 - [ ] Nightly: `update && verify` (cron after 18:30 IST) — set up once,
       then recurring.
 - [ ] Quarterly: universe refresh + backfill for rebalance adds;
       `verify` coverage check confirms.
+- [ ] **Monthly: full-coverage cohort seeding** — re-run every active
+      preset × every universe it validly applies to and freeze a
+      fresh forward cohort (see Item 25). Established 2026-12-06 after
+      finding the evidence protocol had stalled on one single July
+      batch for five months; this is what actually builds the
+      genuinely time-diversified sample the signed ≥6-cohort floor
+      needs — elapsed time alone cannot satisfy it.
 - [ ] Before ANY parser prompt change: live golden harness must be
       N/N. Before ANY DSL change: full pytest (presets validate at
       import — they are the canary).
