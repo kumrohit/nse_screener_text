@@ -183,15 +183,18 @@ def weights_from_positions(positions: list[dict], method: str) -> dict:
 
 
 # ------------------------------------------------------------ calendar / entry
-def _resolve_as_of(panels: dict[str, pd.DataFrame], as_of: str) -> str:
+def _resolve_as_of(panels: dict[str, pd.DataFrame],
+                   as_of: str) -> tuple[str, bool]:
     """Canonicalize a user-supplied as_of to an actual trading day at or
     before it (same lenient semantics /api/screen's as-of picker already
     uses — a weekend/holiday date rolls back to the prior close rather
-    than being rejected), and validate it leaves at least one later bar
-    to evaluate against (ROADMAP Item 17's creation validation). Raises
-    ValueError rather than silently returning something usable, since a
-    replay cohort's entry_date and mode are derived from this value and
-    frozen forever once created."""
+    than being rejected). Returns `(resolved_date, has_later_bar)` —
+    whether there's a later bar to evaluate against is the caller's
+    call to make (ROADMAP Item 17 originally raised here unconditionally;
+    see `create_cohort`'s docstring for why that was wrong for the one
+    case that matters most: as_of == today). Still raises if as_of
+    predates every bar in the store — that's unambiguously invalid, not
+    a mode choice."""
     dates = backtest.common_dates(panels)
     ts = pd.Timestamp(as_of)
     idx = dates[dates <= ts]
@@ -199,11 +202,7 @@ def _resolve_as_of(panels: dict[str, pd.DataFrame], as_of: str) -> str:
         raise ValueError(f"as_of {as_of} predates the earliest bar in the store")
     resolved = idx[-1]
     pos = dates.get_loc(resolved)
-    if pos >= len(dates) - 1:
-        raise ValueError(
-            f"as_of {as_of} leaves no later bar to evaluate — pick an "
-            "earlier date")
-    return str(resolved.date())
+    return str(resolved.date()), pos < len(dates) - 1
 
 
 def _next_trading_day(panels: dict[str, pd.DataFrame], symbols: list[str],
@@ -433,14 +432,20 @@ def create_cohort(*, universe_id: str, spec: dict, symbols: list[str],
     waiting two months for real data to accumulate.
 
     ROADMAP Item 17: `as_of` (needs `panels`) creates a REPLAY cohort —
-    as of any historical date already in the store, with all later data
-    already visible. Mode is derived here, once, and never editable
-    afterward: any explicit as_of makes this a replay cohort by
-    definition (the future is visible at creation time), never
-    "forward" no matter how recent the date. `as_of` is canonicalized
-    to an actual trading day and validated to leave a later bar via
-    `_resolve_as_of` — a bad as_of raises rather than silently creating
-    an unevaluable cohort."""
+    as of any *historical* date already in the store, with all later
+    data already visible. `as_of` is canonicalized to an actual trading
+    day via `_resolve_as_of` (weekend/holiday rolls back to the prior
+    close, same leniency /api/screen's picker already uses). If that
+    resolves to the latest bar in the store — e.g. the user left the
+    as-of picker on today's date instead of the "latest" sentinel —
+    there is no future data to make this a replay of: it's exactly a
+    forward cohort created right now, so it falls back to
+    `MODE_FORWARD`/`as_of=None` instead of raising (this originally
+    raised unconditionally, which meant the single most natural
+    thing to try — tracking a screen run as of today — failed with a
+    confusing "pick an earlier date" error). A date that predates every
+    bar in the store still raises; that's unambiguously invalid, not a
+    mode choice."""
     spec = dsl.validate(spec)
     if not symbols:
         raise ValueError("a cohort needs at least one symbol")
@@ -449,8 +454,10 @@ def create_cohort(*, universe_id: str, spec: dict, symbols: list[str],
     if as_of and as_of != "latest":
         if panels is None:
             raise ValueError("as_of requires panels to validate against")
-        resolved_as_of = _resolve_as_of(panels, as_of)
-        mode = MODE_REPLAY
+        resolved, has_later_bar = _resolve_as_of(panels, as_of)
+        if has_later_bar:
+            resolved_as_of = resolved
+            mode = MODE_REPLAY
     cohort = {
         "cohort_id": _uuid.uuid4().hex[:12],
         "created_ts": created_ts or _dt.datetime.now().isoformat(

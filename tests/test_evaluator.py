@@ -1515,15 +1515,23 @@ class TestCohortReplayAndPerformanceEndpoints:
         got = self.client.get(f"/api/cohorts/{j['cohort_id']}").json()
         assert got["status"] != "pending"
 
-    def test_create_as_of_with_no_later_bar_422s(self, tmp_path,
-                                                 monkeypatch):
+    def test_create_as_of_at_latest_bar_falls_back_to_forward_mode(
+            self, tmp_path, monkeypatch):
+        """as_of explicitly set to today's actual date (not the
+        "latest" sentinel) must still succeed — there's no future data
+        to replay, so it's exactly a forward cohort. Previously 422'd,
+        breaking the single most natural thing to try (bug fixed
+        2026-12-06)."""
         from screener import config, demo
         monkeypatch.setattr(config, "DATA_DIR", tmp_path)
         panels, *_ = demo.build_demo()
         latest = str(panels["STEADY"].index[-1].date())
         r = self.client.post("/api/cohorts", json={
             "spec": self.SPEC, "symbols": ["STEADY"], "as_of": latest})
-        assert r.status_code == 422
+        assert r.status_code == 200
+        got = r.json()
+        assert got["mode"] == "forward"
+        assert got["as_of"] is None
 
     def test_replay_cohort_carries_survivorship_note_on_read(
             self, tmp_path, monkeypatch):

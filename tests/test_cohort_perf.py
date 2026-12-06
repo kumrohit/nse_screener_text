@@ -86,15 +86,34 @@ class TestReplayMode:
         assert c["status"] != cohorts.STATUS_PENDING
         assert pd.Timestamp(c["entry_date"]) > pd.Timestamp(as_of)
 
-    def test_as_of_with_no_later_bar_raises(self, tmp_data_dir):
+    def test_as_of_at_latest_bar_falls_back_to_forward_mode(
+            self, tmp_data_dir):
+        """An explicit as_of that resolves to the latest bar in the
+        store (e.g. the as-of picker left on today's date instead of
+        the "latest" sentinel) has no future data to replay — this
+        must succeed as a plain forward cohort, not raise. Previously
+        raised unconditionally, which broke the single most natural
+        thing to try: tracking a screen run as of today."""
         panels = _universe(n_symbols=4, n_bars=200)
         latest = str(panels["SYM0"].index[-1].date())
+        c = cohorts.create_cohort(universe_id="u", spec=SPEC,
+                                  symbols=["SYM0"],
+                                  weights=cohorts.weights_from_symbols(
+                                      ["SYM0"]),
+                                  as_of=latest, panels=panels)
+        assert c["mode"] == cohorts.MODE_FORWARD
+        assert c["as_of"] is None
+
+    def test_as_of_predating_store_raises(self, tmp_data_dir):
+        panels = _universe(n_symbols=4, n_bars=200)
+        too_early = str(panels["SYM0"].index[0].date() -
+                        pd.Timedelta(days=3650))
         with pytest.raises(ValueError):
             cohorts.create_cohort(universe_id="u", spec=SPEC,
                                   symbols=["SYM0"],
                                   weights=cohorts.weights_from_symbols(
                                       ["SYM0"]),
-                                  as_of=latest, panels=panels)
+                                  as_of=too_early, panels=panels)
 
     def test_as_of_resolves_leniently_to_prior_trading_day(
             self, tmp_data_dir):
