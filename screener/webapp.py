@@ -604,11 +604,18 @@ class CohortCreateIn(BaseModel):
                                          # positions — each needs symbol+value)
     method: str = "equal"                # display label; ignored if symbols given
     notes: str = ""
+    name: str = ""                       # short user-facing label — the
+                                         # generated cohort_id isn't something
+                                         # a person can track a dozen of by eye
     as_of: str | None = None            # ROADMAP Item 17: replay cohort if
                                          # given; mode is derived server-side
                                          # from this alone — deliberately no
                                          # `mode` field on this model, so a
                                          # caller cannot pass one to override it
+
+
+class CohortRenameIn(BaseModel):
+    name: str
 
 
 def _attach_current(cohort: dict, panels: dict) -> dict:
@@ -651,10 +658,19 @@ def create_cohort_endpoint(body: CohortCreateIn):
         st = _load_state(_ACTIVE_UNIVERSE)
         cohort = cohorts_mod.create_cohort(
             universe_id=_ACTIVE_UNIVERSE, spec=spec, symbols=symbols,
-            weights=weights, notes=body.notes, as_of=body.as_of,
-            panels=st["panels"])
+            weights=weights, notes=body.notes, name=body.name,
+            as_of=body.as_of, panels=st["panels"])
     except (ValueError, dsl.DSLValidationError, KeyError) as exc:
         return JSONResponse({"error": str(exc)}, status_code=422)
+    return cohort
+
+
+@app.put("/api/cohorts/{cohort_id}/name")
+def rename_cohort_endpoint(cohort_id: str, body: CohortRenameIn):
+    cohort = cohorts_mod.rename_cohort(_ACTIVE_UNIVERSE, cohort_id,
+                                       body.name)
+    if cohort is None:
+        return JSONResponse({"error": "not found"}, status_code=404)
     return cohort
 
 

@@ -170,6 +170,71 @@ class TestReplayMode:
         twice = cohorts.migrate_record(dict(once))
         assert once == twice
 
+    def test_create_with_name(self, tmp_data_dir):
+        c = cohorts.create_cohort(universe_id="u", spec=SPEC,
+                                  symbols=["SYM0"],
+                                  weights=cohorts.weights_from_symbols(
+                                      ["SYM0"]),
+                                  name="my momentum batch")
+        assert c["name"] == "my momentum batch"
+
+    def test_name_defaults_to_blank(self, tmp_data_dir):
+        c = cohorts.create_cohort(universe_id="u", spec=SPEC,
+                                  symbols=["SYM0"],
+                                  weights=cohorts.weights_from_symbols(
+                                      ["SYM0"]))
+        assert c["name"] == ""
+
+    def test_old_records_without_name_default_to_blank(self, tmp_data_dir):
+        # simulate a pre-this-fix record (schema_version 2, has
+        # mode/as_of but no name key at all)
+        f = config.cohorts_file("u")
+        f.parent.mkdir(parents=True, exist_ok=True)
+        legacy = {
+            "cohort_id": "legacy2", "created_ts": "2026-01-01T00:00:00",
+            "universe": "u", "spec": SPEC,
+            "spec_hash": "abc", "symbols": ["SYM0"],
+            "weights": {"method": "equal", "by_symbol": {"SYM0": 1.0}},
+            "entry_date": None, "status": "pending", "notes": "",
+            "mode": "forward", "as_of": None,
+            "milestones": {"5": None, "20": None, "60": None},
+            "schema_version": 2,
+        }
+        f.write_text(json.dumps(legacy) + "\n")
+        loaded = cohorts._load_all("u")
+        assert loaded[0]["name"] == ""
+        assert loaded[0]["schema_version"] == cohorts.SCHEMA_VERSION
+
+    def test_rename_cohort(self, tmp_data_dir):
+        c = cohorts.create_cohort(universe_id="u", spec=SPEC,
+                                  symbols=["SYM0"],
+                                  weights=cohorts.weights_from_symbols(
+                                      ["SYM0"]))
+        updated = cohorts.rename_cohort("u", c["cohort_id"], "renamed")
+        assert updated["name"] == "renamed"
+        # persisted to disk, not just the in-memory return value
+        reloaded = cohorts._load_all("u")
+        assert reloaded[0]["name"] == "renamed"
+
+    def test_rename_cohort_strips_whitespace(self, tmp_data_dir):
+        c = cohorts.create_cohort(universe_id="u", spec=SPEC,
+                                  symbols=["SYM0"],
+                                  weights=cohorts.weights_from_symbols(
+                                      ["SYM0"]))
+        updated = cohorts.rename_cohort("u", c["cohort_id"], "  spaced  ")
+        assert updated["name"] == "spaced"
+
+    def test_rename_cohort_can_clear_name(self, tmp_data_dir):
+        c = cohorts.create_cohort(universe_id="u", spec=SPEC,
+                                  symbols=["SYM0"],
+                                  weights=cohorts.weights_from_symbols(
+                                      ["SYM0"]), name="to be cleared")
+        updated = cohorts.rename_cohort("u", c["cohort_id"], "")
+        assert updated["name"] == ""
+
+    def test_rename_unknown_cohort_returns_none(self, tmp_data_dir):
+        assert cohorts.rename_cohort("u", "does-not-exist", "x") is None
+
 
 class TestScorecardWall:
     def test_replay_excluded_from_oos_aggregate(self, tmp_data_dir):

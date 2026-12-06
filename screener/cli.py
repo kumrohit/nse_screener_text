@@ -366,13 +366,27 @@ def cmd_cohort_create(args) -> None:
         cohort = cohorts_mod.create_cohort(
             universe_id=universe_id, spec=spec, symbols=symbols,
             weights=weights, notes=args.notes or "",
+            name=getattr(args, "name", None) or "",
             as_of=getattr(args, "as_of", None), panels=panels)
     except ValueError as exc:
         sys.exit(str(exc))
     print(dsl.describe(spec))
     mode_note = f", mode={cohort['mode']}" if cohort["mode"] == "replay" else ""
-    print(f"Created cohort {cohort['cohort_id']} — {len(symbols)} symbols, "
-         f"universe={universe_id}, status={cohort['status']}{mode_note}")
+    name_note = f" {cohort['name']!r}" if cohort["name"] else ""
+    print(f"Created cohort {cohort['cohort_id']}{name_note} — "
+         f"{len(symbols)} symbols, universe={universe_id}, "
+         f"status={cohort['status']}{mode_note}")
+
+
+def cmd_cohort_rename(args) -> None:
+    from . import cohorts as cohorts_mod
+    universe_id = getattr(args, "universe", universes.DEFAULT_UNIVERSE)
+    cohort = cohorts_mod.rename_cohort(universe_id, args.cohort_id, args.name)
+    if cohort is None:
+        sys.exit(f"No cohort {args.cohort_id!r} in universe {universe_id!r}")
+    print(f"Cohort {cohort['cohort_id']} renamed to {cohort['name']!r}"
+         if cohort["name"] else
+         f"Cohort {cohort['cohort_id']} name cleared")
 
 
 def cmd_cohort_list(args) -> None:
@@ -385,7 +399,9 @@ def cmd_cohort_list(args) -> None:
         print("No cohorts yet.")
         return
     for c in lst:
-        print(f"{c['cohort_id']}  {c['status']:<10} "
+        label = f"{c['cohort_id']} ({c['name']})" if c.get("name") \
+            else c["cohort_id"]
+        print(f"{label}  {c['status']:<10} "
              f"entry={c['entry_date'] or '—':<12} {len(c['symbols']):>3} "
              f"symbols  {dsl.describe(c['spec'])}")
 
@@ -400,7 +416,8 @@ def cmd_cohort_show(args) -> None:
         sys.exit(f"No cohort {args.cohort_id!r} in universe {universe_id!r}")
 
     mode_line = f"  [REPLAY — as of {c['as_of']}]" if c["mode"] == "replay" else ""
-    print(f"Cohort {c['cohort_id']}  status={c['status']}  "
+    name_line = f" ({c['name']})" if c.get("name") else ""
+    print(f"Cohort {c['cohort_id']}{name_line}  status={c['status']}  "
          f"entry={c['entry_date'] or 'pending'}{mode_line}")
     if c["mode"] == "replay":
         print(cohorts_mod.REPLAY_SURVIVORSHIP_NOTE)
@@ -780,6 +797,10 @@ def main() -> None:
     chc.add_argument("query", nargs="?", default="",
                      help="JSON spec (with --json)")
     chc.add_argument("--notes", default="")
+    chc.add_argument("--name", default=None,
+                     help="short label to track this cohort by (the "
+                          "generated cohort_id isn't memorable) — "
+                          "renameable later via `cohort rename`")
     chc.add_argument("--as-of", dest="as_of", default=None,
                      help="freeze a REPLAY cohort as of this historical "
                           "date (ROADMAP Item 17) instead of a forward "
@@ -796,6 +817,13 @@ def main() -> None:
     chs.add_argument("cohort_id")
     _add_universe_arg(chs)
     chs.set_defaults(func=cmd_cohort_show)
+
+    chrn = ch_sub.add_parser("rename", help="set or clear a cohort's "
+                             "display name")
+    chrn.add_argument("cohort_id")
+    chrn.add_argument("name", help="new name (pass an empty string to clear)")
+    _add_universe_arg(chrn)
+    chrn.set_defaults(func=cmd_cohort_rename)
 
     chd = ch_sub.add_parser("delete", help="permanently remove one cohort")
     chd.add_argument("cohort_id")

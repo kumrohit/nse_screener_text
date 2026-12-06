@@ -1404,6 +1404,43 @@ class TestCohortEndpoints:
         assert j["weights"]["method"] == "risk"
         assert j["weights"]["by_symbol"]["STEADY"] == pytest.approx(0.75)
 
+    def test_create_with_name(self, tmp_path, monkeypatch):
+        from screener import config
+        monkeypatch.setattr(config, "DATA_DIR", tmp_path)
+        r = self.client.post("/api/cohorts", json={
+            "spec": self.SPEC, "symbols": ["STEADY"],
+            "name": "my momentum batch"})
+        assert r.status_code == 200
+        assert r.json()["name"] == "my momentum batch"
+
+    def test_create_without_name_defaults_to_blank(self, tmp_path,
+                                                    monkeypatch):
+        from screener import config
+        monkeypatch.setattr(config, "DATA_DIR", tmp_path)
+        r = self.client.post("/api/cohorts", json={
+            "spec": self.SPEC, "symbols": ["STEADY"]})
+        assert r.json()["name"] == ""
+
+    def test_rename_endpoint(self, tmp_path, monkeypatch):
+        from screener import config
+        monkeypatch.setattr(config, "DATA_DIR", tmp_path)
+        created = self.client.post("/api/cohorts", json={
+            "spec": self.SPEC, "symbols": ["STEADY"]}).json()
+        r = self.client.put(
+            f"/api/cohorts/{created['cohort_id']}/name",
+            json={"name": "renamed"})
+        assert r.status_code == 200
+        assert r.json()["name"] == "renamed"
+        got = self.client.get(f"/api/cohorts/{created['cohort_id']}").json()
+        assert got["name"] == "renamed"
+
+    def test_rename_unknown_cohort_404s(self, tmp_path, monkeypatch):
+        from screener import config
+        monkeypatch.setattr(config, "DATA_DIR", tmp_path)
+        r = self.client.put("/api/cohorts/doesnotexist/name",
+                            json={"name": "x"})
+        assert r.status_code == 404
+
     def test_create_requires_exactly_one_of_symbols_or_positions(self):
         r = self.client.post("/api/cohorts", json={"spec": self.SPEC})
         assert r.status_code == 422

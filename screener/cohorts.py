@@ -87,15 +87,14 @@ MODE_FORWARD = "forward"
 MODE_REPLAY = "replay"
 
 # Schema versioning (ROADMAP Item 18 v1.0 hardening). 1: pre-Item-17
-# records (no mode/as_of — the only field this schema has ever gained
-# that old records don't already have; v0.15.2's tombstone fields
-# (status="deleted", deleted_ts, delete_reason) are purely additive —
-# a status value that didn't exist before isn't a migration, it's just
-# a status old records will never happen to have — so no version bump
-# was needed for that change). The next format change is a new `if
-# version < N` block in migrate_record(), not a new .setdefault()
-# scattered at another read site.
-SCHEMA_VERSION = 2
+# records (mode/as_of at v2; `name` at v3 — a brand new dict key old
+# on-disk records don't have at all, unlike v0.15.2's tombstone fields
+# (status="deleted", deleted_ts, delete_reason), which are a status
+# value old records will simply never happen to have, not a missing
+# key, so they needed no version bump). The next format change is a
+# new `if version < N` block in migrate_record(), not a new
+# .setdefault() scattered at another read site.
+SCHEMA_VERSION = 3
 
 REPLAY_SURVIVORSHIP_NOTE = (
     "Replay cohort: created as of a historical date with all later data "
@@ -124,6 +123,8 @@ def migrate_record(c: dict) -> dict:
     if version < 2:
         c.setdefault("mode", MODE_FORWARD)
         c.setdefault("as_of", None)
+    if version < 3:
+        c.setdefault("name", "")
     c["schema_version"] = SCHEMA_VERSION
     return c
 
@@ -420,7 +421,7 @@ def refresh_cohort(cohort: dict, panels: dict[str, pd.DataFrame],
 
 
 def create_cohort(*, universe_id: str, spec: dict, symbols: list[str],
-                  weights: dict, notes: str = "",
+                  weights: dict, notes: str = "", name: str = "",
                   created_ts: str | None = None,
                   as_of: str | None = None,
                   panels: dict[str, pd.DataFrame] | None = None) -> dict:
@@ -430,6 +431,15 @@ def create_cohort(*, universe_id: str, spec: dict, symbols: list[str],
     the override exists for tests that need a cohort created 60+ real
     trading days in the past to exercise milestone freezing without
     waiting two months for real data to accumulate.
+
+    `name` (optional, blank by default) is a short user-facing label —
+    the cohort's own `cohort_id` is a generated hex string, fine for
+    the API/log but not something a person can track a dozen of by
+    eye. Purely cosmetic: never read by any matching/scoring logic,
+    editable after creation via `rename_cohort()`. Distinct from
+    `notes` (a longer freeform field, already existed before this),
+    though a blank `name` still falls back to `notes` for display
+    purposes at the UI layer, not here.
 
     ROADMAP Item 17: `as_of` (needs `panels`) creates a REPLAY cohort —
     as of any *historical* date already in the store, with all later
@@ -470,6 +480,7 @@ def create_cohort(*, universe_id: str, spec: dict, symbols: list[str],
         "entry_date": None,
         "status": STATUS_PENDING,
         "notes": notes,
+        "name": name,
         "milestones": {str(h): None for h in HORIZONS},
         "mode": mode,
         "as_of": resolved_as_of,
@@ -555,6 +566,23 @@ def delete_cohort(universe_id: str, cohort_id: str,
     target["delete_reason"] = reason.strip()
     _save_all(universe_id, cohorts)
     return {"removed": True, "tombstoned": True, "error": None}
+
+
+def rename_cohort(universe_id: str, cohort_id: str,
+                  name: str) -> dict | None:
+    """Set (or clear, with an empty string) a cohort's display name.
+    Purely cosmetic — allowed on a cohort in any status, including
+    tombstoned, since relabelling doesn't touch the OOS evidence the
+    delete-reason/status guard exists to protect. Returns the updated
+    record, or None if `cohort_id` doesn't exist."""
+    cohorts = _load_all(universe_id)
+    target = next((c for c in cohorts if c["cohort_id"] == cohort_id),
+                  None)
+    if target is None:
+        return None
+    target["name"] = name.strip()
+    _save_all(universe_id, cohorts)
+    return target
 
 
 def deleted_forward_summary(universe_id: str, spec_hash: str) -> dict:

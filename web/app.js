@@ -730,11 +730,13 @@ async function trackMatchesAsCohort(btnEl){
   try{
     const symbols = LAST_MATCHES.map(m=>m.symbol);
     const as_of = _trackAsOf();
-    const j = await api("/api/cohorts", {spec: LAST_SPEC, symbols, as_of});
+    const name = prompt("Name this cohort (optional — easier to track than the id):")||"";
+    const j = await api("/api/cohorts", {spec: LAST_SPEC, symbols, as_of, name});
     if(btnEl){btnEl.textContent="📈 tracking"; btnEl.disabled=true}
+    const label = j.name || j.cohort_id;
     toast(j.mode==="replay"
-      ? `Tracking ${symbols.length} matches as of ${j.as_of} (replay) — cohort ${j.cohort_id}`
-      : `Tracking ${symbols.length} matches — cohort ${j.cohort_id}`);
+      ? `Tracking ${symbols.length} matches as of ${j.as_of} (replay) — cohort ${label}`
+      : `Tracking ${symbols.length} matches — cohort ${label}`);
   }catch(e){ err("Could not create cohort: "+e.message) }
 }
 async function trackAllocationAsCohort(btnEl){
@@ -744,12 +746,14 @@ async function trackAllocationAsCohort(btnEl){
   try{
     const positions = LAST_ALLOCATION.positions.map(p=>({symbol:p.symbol, value:p.value}));
     const as_of = _trackAsOf();
+    const name = prompt("Name this cohort (optional — easier to track than the id):")||"";
     const j = await api("/api/cohorts",
-      {spec: LAST_SPEC, positions, method: LAST_ALLOCATION.method, as_of});
+      {spec: LAST_SPEC, positions, method: LAST_ALLOCATION.method, as_of, name});
     if(btnEl){btnEl.textContent="📈 tracking"; btnEl.disabled=true}
+    const label = j.name || j.cohort_id;
     toast(j.mode==="replay"
-      ? `Tracking portfolio as of ${j.as_of} (replay) — cohort ${j.cohort_id}`
-      : `Tracking portfolio (${positions.length} positions) — cohort ${j.cohort_id}`);
+      ? `Tracking portfolio as of ${j.as_of} (replay) — cohort ${label}`
+      : `Tracking portfolio (${positions.length} positions) — cohort ${label}`);
   }catch(e){ err("Could not create cohort: "+e.message) }
 }
 
@@ -797,6 +801,22 @@ async function deleteCohort(id, mode, status){
     backToCohortsList();
     toast(`Cohort ${id} deleted`);
   }catch(e){ err("Could not delete cohort: "+e.message) }
+}
+async function renameCohort(id){
+  const current = COHORTS_CACHE.find(c=>c.cohort_id===id);
+  const name = prompt("Cohort name (empty to clear):", (current&&current.name)||"");
+  if(name === null) return;                   // cancelled
+  try{
+    const resp = await fetch("/api/cohorts/"+id+"/name",{method:"PUT",
+      headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({name})});
+    if(!resp.ok){const j=await resp.json();toast(j.error||"rename failed");return;}
+    const updated = await resp.json();
+    COHORTS_CACHE = COHORTS_CACHE.map(c=>
+      c.cohort_id===id ? {...c, name: updated.name} : c);
+    renderCohortsPanel();
+    toast(updated.name ? `Renamed to "${updated.name}"` : "Name cleared");
+  }catch(e){ err("Could not rename cohort: "+e.message) }
 }
 function openCohortSymbolChart(sym){
   const c=COHORTS_CACHE.find(x=>x.cohort_id===COHORTS_DETAIL_ID);
@@ -956,6 +976,9 @@ function cohortSpecSummary(c){
   const conds=(c.spec.conditions||[]);
   return conds.map(x=>x.type).join(" + ")||"(no conditions)";
 }
+function cohortLabel(c){
+  return c.name || c.cohort_id;
+}
 function replayBadge(c){
   return c.mode==="replay"
     ? `<span class="badge" title="Replay: as of ${c.as_of}, in-sample by construction — excluded from the OOS scorecard">REPLAY</span>`
@@ -982,7 +1005,7 @@ function renderCohortsPanel(){
          aria-label="Open cohort ${c.cohort_id}"
          onclick="openCohortDetail('${c.cohort_id}')"
          onkeydown="onCardKey(event,'${c.cohort_id}',openCohortDetail)">
-      <span class="sym" style="color:var(--amber);min-width:auto">${c.cohort_id}</span>${replayBadge(c)}
+      <span class="sym" style="color:var(--amber);min-width:auto" title="${c.cohort_id}">${cohortLabel(c)}</span>${replayBadge(c)}
       <span class="mini">${c.status}${age!==null?` · ${age}d`:""}</span>
       <span class="mini">${c.symbols.length} symbols</span>
       <span class="mini">${cur && cur.net!==null?`current net ${btSigned(cur.net)}`:"—"}</span>
@@ -1032,7 +1055,7 @@ function renderCohortDetail(p){
   p.innerHTML=`
     <button class="btnsm" onclick="backToCohortsList()" type="button">← back to cohorts</button>
     <div class="pdesc" style="display:block;margin-top:8px">
-      <b style="color:var(--text)">${c.cohort_id}</b>${replayBadge(c)} · ${c.status} · universe ${c.universe}
+      <b style="color:var(--text)" title="${c.cohort_id}">${cohortLabel(c)}</b>${replayBadge(c)} · ${c.status} · universe ${c.universe}
       · created ${c.created_ts.replace("T"," ").slice(0,16)}
       ${c.mode==="replay"?` · as of ${c.as_of}`:""}
       ${c.entry_date?` · entered ${c.entry_date}`:" · pending entry"}
@@ -1040,6 +1063,7 @@ function renderCohortDetail(p){
     </div>
     ${c.survivorship_note?`<div class="evcaveat" style="opacity:.85;margin-top:4px">${c.survivorship_note}</div>`:""}
     <div class="row" style="margin-top:8px">
+      <button class="btnsm" onclick="renameCohort('${c.cohort_id}')" type="button">rename</button>
       <button class="btnsm" onclick="openCohortScorecard('${c.spec_hash}')" type="button">view scorecard for this spec</button>
       <button class="btnsm" onclick="deleteCohort('${c.cohort_id}','${c.mode}','${c.status}')" type="button" style="border-color:var(--fail);color:var(--fail)">delete cohort</button>
     </div>
