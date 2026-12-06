@@ -179,7 +179,7 @@ closes.
 
 ---
 
-## SEQUENCING — updated 2026-08-31 (Items 23+24 both done)
+## SEQUENCING — updated 2026-12-06 (second scorecard review, drafted)
 
 **Item 22 landed in full** (2026-08-28): state audit (found+fixed the
 silent date-gap bug), cutover verdict N=18 clean (execution held for
@@ -205,13 +205,20 @@ sign-off done 2026-12-06 (REVIEW_LOG.md's 08-28 entry, signed).
 **Rohit's decisions pending:** cutover execution go-ahead;
 comparison-run hypotheses doc; 15-B membership archaeology.
 
-**Clocks matured, unread:** both the 60-bar milestone (~2026-10-06)
-and the 90-day protocol floor (~2026-10-11) for the 07-13 cohorts
-passed two months ago with no review since the signed 08-28 entry —
-the weekly cadence that entry committed to resuming 2026-09-05 never
-actually started. A fresh scorecard read is now overdue and may
-surface the first real (non-insufficient_evidence) verdicts, not just
-another "still waiting" entry.
+**Clocks read 2026-12-06 — both matured, neither closes the gate.**
+146/90 days now comfortably clears the time floor on all 9 tracked
+combos; 60-bar OOS numbers exist for the first time. **Still all
+insufficient_evidence — a different, structural reason than before:**
+cohort count (1-3 per combo) is the active constraint, not elapsed
+time, and nothing has run `cohort create` on these specs since the
+07-13 seeding batch (~5 months). **This protocol cannot mature past
+insufficient_evidence under the current operating pattern** — time
+alone will never satisfy the signed ≥6-cohorts floor. New
+REVIEW_LOG.md entry drafted with the full 60-bar table — 7/9 combos
+positive, 6 of those at 100% hit rate, read as the same single-
+market-snapshot regime effect the 08-28 entry flagged at 20 bars, now
+more pronounced, not 9 independent edges. **DRAFT — pending Rohit
+confirmation**, same ritual as before.
 
 ---
 

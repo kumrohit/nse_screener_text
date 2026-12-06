@@ -99,3 +99,78 @@ entry).
 **Signed — Rohit, 2026-12-06.** Read and confirmed: all 9 combinations
 correctly insufficient_evidence, no archival action required, the
 regime-effect caveat above noted and accepted as-is.
+
+---
+
+## 2026-12-06 — second review (cadence lapsed again, named plainly)
+
+The weekly cadence the 08-28 entry committed to resuming 2026-09-05
+never started — this is only the third review ever, ~13 weeks after
+the second. Named plainly, not glossed over, same as 08-28 did for
+its own gap.
+
+**Method:** identical to the prior two reviews — every `status:
+active` preset against every forward cohort on both `nifty500` and
+`nse_full`, via `cohorts.scorecard()`'s `retirement` block. Same 9
+(preset, universe) combinations as 07-25 and 08-28 have a forward
+cohort — **still no new forward cohorts created** since the 07-13
+seeding batch; nothing has run `cohort create` in ~5 months.
+
+**Result: all 9 still read `insufficient_evidence` — but now for a
+different reason than before.** Elapsed time is 146/90 days,
+comfortably past the signed floor. What's still short is the **cohort
+count**: 1 cohort for four combos, 3 for `flat_base_52w`/nifty500 —
+all far below the signed ≥6 floor. The retirement rule requires BOTH
+≥6 cohorts AND ≥90 days; the time gate is now satisfied and will stay
+satisfied forever, but the sample-size gate cannot close on its own —
+it only moves if someone runs `cohort create` on these specs again.
+Worth naming as its own finding: **this protocol cannot mature past
+insufficient_evidence under the current operating pattern.**
+
+**60-bar OOS numbers now exist for the first time** (the 60-bar
+milestone, 07-13 + 60 trading bars, fell ~2026-10-06, unread until
+today):
+
+| preset | universe | n cohorts | 60-bar OOS mean excess (net) | 60-bar hit rate |
+|---|---|---|---|---|
+| support_50ema_uptrend | nifty500 | 1 | +3.18% | 100% |
+| support_50ema_uptrend | nse_full | 1 | +5.20% | 100% |
+| momentum_12_1_leaders | nifty500 | 1 | +4.14% | 100% |
+| momentum_12_1_leaders | nse_full | 1 | +4.47% | 100% |
+| minervini_stage2 | nifty500 | 1 | +5.75% | 100% |
+| minervini_stage2 | nse_full | 1 | +6.74% | 100% |
+| flat_base_52w | nifty500 | 3 | +1.70% | 100% |
+| flat_base_52w | nse_full | 1 | -1.68% | 0% |
+| support_20ema_strong_trend | nifty500 | 1 | -0.05% | 0% |
+
+Still **observed, not actionable** — reported for the record per
+protocol, not for a decision, since no combo clears the cohort-count
+floor. No `watch` or `retire` verdict fired anywhere (every T1 line
+reads `insufficient evidence (N/6 cohorts, 146/90 days)`).
+
+**The pattern from 08-28 is now much stronger, not just repeated:** 7
+of 9 combos show a *positive* 60-bar OOS excess, 6 of those 7 at a
+100% hit rate. Read plainly: this is almost certainly the same
+single-market-snapshot effect the 08-28 entry flagged at 20 bars, now
+more pronounced at 60 — every forward cohort here still shares the
+same 2026-07-13 entry date, so a 60-bar window spans the identical
+~3-month market move for all nine. A near-uniform positive excess
+with near-uniform 100% hit rates across unrelated filter logic (EMA
+support, momentum, Minervini template, flat base) is the signature of
+"the market went up broadly over this window," not nine independent
+filter-specific edges appearing in lockstep. The two weakest combos —
+`support_20ema_strong_trend` (nifty500, -0.05%/0%) and
+`flat_base_52w`/nse_full (-1.68%/0%, down from +0.01%/100% at 20
+bars) — are consistent with `support_20ema_strong_trend`'s
+already-weakest standing at every prior horizon, and a reminder that
+even within one shared regime, not every filter catches the same
+tailwind.
+
+**No action taken** — no preset touched, no archival steps applied;
+the cohort-count gap (not an edge judgment) is the reason, and no
+amount of reading the same 1-3 cohorts again will close it. Next
+review: no fixed date committed this time, given the prior two
+commitments both lapsed — resume when cohort creation resumes, or
+whenever the next read happens, named honestly either way.
+
+**DRAFT — pending Rohit confirmation.**
