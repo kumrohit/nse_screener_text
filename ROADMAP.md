@@ -2181,6 +2181,62 @@ differently (liquidity, volatility, momentum persistence).
       against `nse_full` prints the loud data-gap warning and an
       honest 0 matches rather than a silent, confusing zero.
 
+## 27. Web UI density/structure revamp (v0.23) — done 2026-12-06
+
+**User request:** "Lets revamp the UI. It is very messy" — clarified to
+a full pass across every screen, fixing information density/structure
+while keeping the existing dark "ledger" visual language (no reskin).
+
+- [x] **Confirmed the two recurring causes of the mess** before touching
+      code: unbounded flat lists with no search/filter/pagination (the
+      cohorts panel was the worst case — ~45 cohorts dumped as one
+      continuous block, visually confirmed via a live Playwright check
+      earlier the same session), and duplicated inline-style markup
+      across nearly every JS-rendered table/form (three different,
+      unintentional table font sizes — 12px/11.5px/12.5px — and the
+      `.asof` CSS class, meant for one "as of date" input, repurposed
+      as a generic form-field label everywhere else).
+- [x] **Shared CSS primitives** (`web/app.css`): `.dtable` (one table
+      styling for all ~8 data tables that previously hand-coded their
+      own), `.field`/`.formrow` (replaces the repurposed `.asof` /
+      repeated inline `flex-wrap` form rows), `.panel-toolbar` (search
+      box + filter chips, generalizing the sector-chip interaction
+      already used by the results view).
+- [x] **Single-open-panel navigation**: the six sidebar-triggered panels
+      (recent screens, watchlist, my screens, dashboard, cohorts, pairs)
+      could previously all be open at once despite the sidebar reading
+      as single-select nav. A shared `ALL_SIDE_PANELS` list +
+      `openOnlyPanel()` helper now closes the other five whenever one
+      opens — also fixed a pre-existing gap where `resetAll()` never
+      closed the pairs panel.
+- [x] **Cohorts panel rework** (the worst offender): search box (name /
+      id / spec summary), status filter chips (pending / active /
+      completed / replay-only), pagination (15 at a time, "show more"),
+      and per-row spec-summary text trimmed to ~44 chars with the full
+      text in a tooltip instead of printed in full on every row. Same
+      search treatment applied to recent screens, watchlist, my screens,
+      and pairs (plus pagination on recent screens and pairs, the two
+      other lists that can grow unbounded).
+- [x] Applied `.dtable`/`.field` across every table/form that previously
+      hand-coded its styling: allocate (form + 2 result tables), backtest
+      (horizon + sensitivity tables), cohort detail/scorecard/contributors
+      tables, pairs table, dashboard batch table.
+- [x] 497 tests green (1 pre-existing test updated — `TestResetButton`
+      asserted the old inlined button-id list verbatim; now asserts the
+      shared `ALL_SIDE_PANELS` constant it was refactored to use, which
+      also closed the pairs-panel gap above). Visual-regression baseline
+      (`web/visual/`) regenerated for the 3 views whose markup changed
+      (dashboard, allocate, watchlist) — reviewed each diff before
+      accepting; the other 3 baseline views (define, results, modal)
+      were untouched and passed unchanged.
+- [x] **Live-verified** against the real nifty500 store via demo mode
+      (`SCREENER_FORCE_DEMO=1`) and an ad hoc Playwright script: cohorts
+      panel showed 15 of 55 cohorts with a working search-to-zero and
+      status-chip filter; opening the pairs panel correctly closed the
+      cohorts panel (and vice versa); allocate's form and result tables
+      rendered correctly with the new shared classes. Zero browser
+      console errors throughout. Test artifacts cleaned up afterward.
+
 ## 12. Recurring operations (not one-time)
 
 - [ ] Nightly: `update && verify` (cron after 18:30 IST) — set up once,

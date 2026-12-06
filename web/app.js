@@ -22,18 +22,56 @@ function pickPreset(){
   d.style.display = "block";
 }
 
-let RECENT_LOADED=false, RECENT_LOG=[];
+// ---------------------------------------------------------------- sidebar panel orchestration (UI revamp)
+// Only one of the six sidebar-triggered panels is ever open at a time —
+// before this, each toggle*() worked independently, so several long
+// panels could stack open simultaneously even though the sidebar reads
+// as single-select navigation. Returns true if the panel just opened,
+// false if it just closed, so callers can skip their load-on-open work.
+const ALL_SIDE_PANELS=[["recentPanel","btnRecent"],["watchlistPanel","btnWatchlist"],
+  ["myScreensPanel","btnMyScreens"],["dashboardPanel","btnDashboard"],
+  ["cohortsPanel","btnCohorts"],["pairsPanel","btnPairs"]];
+function openOnlyPanel(panelId, btnId){
+  const opening = $(panelId).style.display==="none";
+  ALL_SIDE_PANELS.forEach(([pid,bid])=>{ $(pid).style.display="none"; $(bid).classList.remove("active") });
+  if(opening){
+    $(panelId).style.display="block"; $(btnId).classList.add("active");
+    // running a query scrolls down to the results (render(), near the
+    // bottom of this file) — without this, opening a panel from the
+    // sidebar afterward renders it back up inside the query box, off
+    // the top of the viewport, looking like the click did nothing.
+    window.scrollTo({top:$(panelId).offsetTop-16,behavior:"smooth"});
+  }
+  return opening;
+}
+
+let RECENT_LOADED=false, RECENT_LOG=[], RECENT_SEARCH="", RECENT_SHOW_COUNT=20;
 async function toggleRecent(){
-  const p=$("recentPanel"), opening = p.style.display==="none";
-  p.style.display = opening?"block":"none";
-  $("btnRecent").classList.toggle("active", opening);
-  if(!opening || RECENT_LOADED) return;
+  if(!openOnlyPanel("recentPanel","btnRecent")) return;
+  RECENT_SEARCH=""; RECENT_SHOW_COUNT=20;
+  if(RECENT_LOADED){ renderRecentPanel(); return }
+  const p=$("recentPanel");
   p.innerHTML=`<div class="pdesc" style="display:block">loading…</div>`;
   try{
     RECENT_LOG = await api("/api/log");
     RECENT_LOADED=true;
-    p.innerHTML = RECENT_LOG.length
-      ? RECENT_LOG.map((e,i)=>`
+    renderRecentPanel();
+  }catch(e){
+    p.innerHTML=`<div class="pdesc" style="display:block">Could not load recent screens: ${e.message}</div>`;
+  }
+}
+function recentSearchInput(v){ RECENT_SEARCH=v.trim().toLowerCase(); RECENT_SHOW_COUNT=20; renderRecentPanel(); }
+function showMoreRecent(){ RECENT_SHOW_COUNT+=20; renderRecentPanel(); }
+function renderRecentPanel(){
+  const p=$("recentPanel");
+  if(!RECENT_LOG.length){
+    p.innerHTML=`<div class="pdesc" style="display:block">No screens logged yet — run one first.</div>`;
+    return;
+  }
+  const indexed = RECENT_LOG.map((e,i)=>[e,i]).filter(([e])=>
+    !RECENT_SEARCH || (e.english||JSON.stringify(e.spec)).toLowerCase().includes(RECENT_SEARCH));
+  const shown = indexed.slice(0, RECENT_SHOW_COUNT);
+  const rows = shown.map(([e,i])=>`
         <div class="recent-row" tabindex="0" role="button"
              aria-label="Replay this screen"
              onclick="replayRecent(${i})"
@@ -42,11 +80,16 @@ async function toggleRecent(){
           <span class="mini">as_of <b>${e.as_of}</b></span>
           <span class="mini"><b>${e.stats.matched}</b>/${e.stats.evaluated}</span>
           <span class="cname">${e.english||JSON.stringify(e.spec)}</span>
-        </div>`).join("")
-      : `<div class="pdesc" style="display:block">No screens logged yet — run one first.</div>`;
-  }catch(e){
-    p.innerHTML=`<div class="pdesc" style="display:block">Could not load recent screens: ${e.message}</div>`;
-  }
+        </div>`).join("");
+  const showMore = indexed.length>shown.length
+    ? `<div class="row" style="margin-top:8px"><button class="btnsm" onclick="showMoreRecent()" type="button">show more (${indexed.length-shown.length} left)</button></div>`
+    : "";
+  p.innerHTML = `<div class="panel-toolbar">
+      <input type="search" value="${RECENT_SEARCH}" placeholder="search logged screens…" oninput="recentSearchInput(this.value)" aria-label="search recent screens">
+    </div>
+    <div class="mini" style="margin-bottom:6px">${indexed.length} of ${RECENT_LOG.length} screens</div>`
+    + (shown.length ? rows : `<div class="empty">No logged screens match "${RECENT_SEARCH}".</div>`)
+    + showMore;
 }
 function replayRecent(i){
   const e=RECENT_LOG[i];
@@ -62,7 +105,7 @@ function replayRecent(i){
 }
 
 // ---------------------------------------------------------------- watchlist (ROADMAP Item 5)
-let WATCHLIST_LOADED=false;
+let WATCHLIST_LOADED=false, WATCHLIST_CACHE=[], WATCHLIST_SEARCH="";
 async function addToWatchlist(symbol,btnEl){
   if(!LAST_SPEC){err("Run a screen first.");return}
   try{
@@ -73,19 +116,33 @@ async function addToWatchlist(symbol,btnEl){
   }catch(e){err("Could not add to watchlist: "+e.message)}
 }
 async function toggleWatchlist(){
-  const p=$("watchlistPanel"), opening=p.style.display==="none";
-  p.style.display=opening?"block":"none";
-  $("btnWatchlist").classList.toggle("active", opening);
-  if(!opening) return;
+  if(!openOnlyPanel("watchlistPanel","btnWatchlist")) return;
+  WATCHLIST_SEARCH="";
+  if(WATCHLIST_LOADED){ renderWatchlistPanel(); return }
   await loadWatchlist();
 }
+function watchlistSearchInput(v){ WATCHLIST_SEARCH=v.trim().toLowerCase(); renderWatchlistPanel(); }
 async function loadWatchlist(){
   const p=$("watchlistPanel");
   p.innerHTML=`<div class="pdesc" style="display:block">loading…</div>`;
   try{
-    const items=await api("/api/watchlist");
+    WATCHLIST_CACHE=await api("/api/watchlist");
     WATCHLIST_LOADED=true;
-    p.innerHTML = items.length ? items.map(it=>`
+    renderWatchlistPanel();
+  }catch(e){
+    p.innerHTML=`<div class="pdesc" style="display:block">Could not load watchlist: ${e.message}</div>`;
+  }
+}
+function renderWatchlistPanel(){
+  const p=$("watchlistPanel");
+  if(!WATCHLIST_CACHE.length){
+    p.innerHTML=`<div class="pdesc" style="display:block">Nothing on the watchlist yet — click ☆ watch on a match.</div>`;
+    return;
+  }
+  const items = WATCHLIST_SEARCH
+    ? WATCHLIST_CACHE.filter(it=>it.symbol.toLowerCase().includes(WATCHLIST_SEARCH))
+    : WATCHLIST_CACHE;
+  const rows = items.map(it=>`
       <div class="recent-row">
         <span class="sym" style="color:var(--amber)">${it.symbol}</span>
         <span class="mini">tagged ${it.tagged_date} @ ₹${it.close_at_tag}</span>
@@ -93,11 +150,11 @@ async function loadWatchlist(){
         <span class="mini ${it.still_holds?"pos":"neg"}">${it.still_holds===null?"—":it.still_holds?"✓ still holds":"✗ decayed"}</span>
         <span class="cname">${it.spec.conditions?it.spec.conditions.length:0} condition(s)</span>
         <button class="btnsm" onclick="removeFromWatchlist('${it.id}')" type="button">remove</button>
-      </div>`).join("")
-      : `<div class="pdesc" style="display:block">Nothing on the watchlist yet — click ☆ watch on a match.</div>`;
-  }catch(e){
-    p.innerHTML=`<div class="pdesc" style="display:block">Could not load watchlist: ${e.message}</div>`;
-  }
+      </div>`).join("");
+  p.innerHTML = `<div class="panel-toolbar">
+      <input type="search" value="${WATCHLIST_SEARCH}" placeholder="search symbol…" oninput="watchlistSearchInput(this.value)" aria-label="search watchlist">
+    </div>`
+    + (items.length ? rows : `<div class="empty">No watchlist symbols match "${WATCHLIST_SEARCH}".</div>`);
 }
 async function removeFromWatchlist(id){
   try{
@@ -139,9 +196,7 @@ function resetAll(){
   // results & footer
   $("results").innerHTML=""; $("foot").innerHTML="";
   // collapsible panels + their sidebar nav items' active state
-  [["recentPanel","btnRecent"],["myScreensPanel","btnMyScreens"],
-   ["dashboardPanel","btnDashboard"],["watchlistPanel","btnWatchlist"],
-   ["cohortsPanel","btnCohorts"]].forEach(([p,b])=>{
+  ALL_SIDE_PANELS.forEach(([p,b])=>{
     $(p).style.display="none"; $(p).innerHTML=""; $(b).classList.remove("active");
   });
   // chart modal, if open
@@ -229,25 +284,35 @@ async function saveCurrentAsPreset(){
   }catch(e){ err("Could not save: "+e.message) }
 }
 
+let MYSCREENS_SEARCH="";
 async function toggleMyScreens(){
-  const p=$("myScreensPanel"), opening=p.style.display==="none";
-  p.style.display=opening?"block":"none";
-  $("btnMyScreens").classList.toggle("active", opening);
-  if(!opening) return;
+  if(!openOnlyPanel("myScreensPanel","btnMyScreens")) return;
+  MYSCREENS_SEARCH="";
   await loadUserPresets();
   renderMyScreensPanel();
 }
+function myScreensSearchInput(v){ MYSCREENS_SEARCH=v.trim().toLowerCase(); renderMyScreensPanel(); }
 function renderMyScreensPanel(){
   const p=$("myScreensPanel");
-  p.innerHTML = USER_PRESETS.length ? USER_PRESETS.map(u=>`
+  if(!USER_PRESETS.length){
+    p.innerHTML=`<div class="pdesc" style="display:block">No saved screens yet — run one and click "save as my screen".</div>`;
+    return;
+  }
+  const items = MYSCREENS_SEARCH
+    ? USER_PRESETS.filter(u=>(u.name+" "+(u.notes||"")).toLowerCase().includes(MYSCREENS_SEARCH))
+    : USER_PRESETS;
+  const rows = items.map(u=>`
     <div class="recent-row">
       <span class="sym" style="color:var(--amber)">${u.name}</span>
       <span class="cname">${u.notes||""}</span>
       <span class="mini">${u.english}</span>
       <button class="btnsm" onclick="renameMyScreen('${u.id}')" type="button">rename</button>
       <button class="btnsm" onclick="deleteMyScreen('${u.id}')" type="button">delete</button>
-    </div>`).join("")
-    : `<div class="pdesc" style="display:block">No saved screens yet — run one and click "save as my screen".</div>`;
+    </div>`).join("");
+  p.innerHTML = `<div class="panel-toolbar">
+      <input type="search" value="${MYSCREENS_SEARCH}" placeholder="search saved screens…" oninput="myScreensSearchInput(this.value)" aria-label="search my screens">
+    </div>`
+    + (items.length ? rows : `<div class="empty">No saved screens match "${MYSCREENS_SEARCH}".</div>`);
 }
 async function renameMyScreen(id){
   const name=prompt("New name:");
@@ -274,10 +339,8 @@ async function deleteMyScreen(id){
 let DASHBOARD_SELECTED=new Set();
 
 function toggleDashboard(){
-  const p=$("dashboardPanel"), opening=p.style.display==="none";
-  p.style.display=opening?"block":"none";
-  $("btnDashboard").classList.toggle("active", opening);
-  if(opening) renderDashboardPicker();
+  if(!openOnlyPanel("dashboardPanel","btnDashboard")) return;
+  renderDashboardPicker();
 }
 function renderDashboardPicker(){
   const p=$("dashboardPanel");
@@ -302,18 +365,18 @@ async function runDashboard(){
   try{
     const j=await api("/api/screen_batch",{preset_ids:[...DASHBOARD_SELECTED]});
     box.innerHTML=`
-      <table style="width:100%;border-collapse:collapse;font-family:var(--sans);font-size:12.5px">
-        <thead><tr style="border-bottom:1px solid var(--line);text-align:left;color:var(--muted)">
-          <th style="padding:6px 8px">Screen</th><th style="padding:6px 8px">Matched</th>
-          <th style="padding:6px 8px">Top 3</th><th style="padding:6px 8px">New since last run</th>
+      <table class="dtable">
+        <thead><tr>
+          <th>Screen</th><th>Matched</th>
+          <th>Top 3</th><th>New since last run</th>
         </tr></thead>
         <tbody>${j.rows.map(r=>r.error?`
-          <tr style="border-bottom:1px dashed var(--line)"><td style="padding:6px 8px" colspan="4" class="neg">${r.name}: ${r.error}</td></tr>`:`
-          <tr style="border-bottom:1px dashed var(--line)">
-            <td style="padding:6px 8px">${r.name}</td>
-            <td style="padding:6px 8px"><b class="pos">${r.matched}</b></td>
-            <td style="padding:6px 8px">${r.top3.join(", ")||"—"}</td>
-            <td style="padding:6px 8px">${r.new_since_last_run===null?"—":r.new_since_last_run}</td>
+          <tr><td colspan="4" class="neg">${r.name}: ${r.error}</td></tr>`:`
+          <tr>
+            <td>${r.name}</td>
+            <td><b class="pos">${r.matched}</b></td>
+            <td>${r.top3.join(", ")||"—"}</td>
+            <td>${r.new_since_last_run===null?"—":r.new_since_last_run}</td>
           </tr>`).join("")}</tbody>
       </table>`;
   }catch(e){ box.innerHTML=`<div class="empty">${e.message}</div>` }
@@ -341,9 +404,9 @@ function renderAllocateForm(){
       which stocks to buy, only on how much of each. Ranked in the current
       results order (best 3-month return first).
     </div>
-    <div class="row" style="flex-wrap:wrap;gap:10px">
-      <label class="asof">capital &#8377; <input type="number" id="allocCapital" value="100000" min="1" style="width:110px"></label>
-      <label class="asof">risk preset
+    <div class="formrow">
+      <label class="field">capital &#8377; <input type="number" id="allocCapital" value="100000" min="1" style="width:110px"></label>
+      <label class="field">risk preset
         <select id="allocRiskPreset" onchange="onAllocRiskPresetChange()">
           <option value="conservative">conservative (0.5%)</option>
           <option value="moderate" selected>moderate (1.0%)</option>
@@ -351,8 +414,8 @@ function renderAllocateForm(){
           <option value="custom">custom</option>
         </select>
       </label>
-      <label class="asof" id="allocCustomRiskWrap" style="display:none">risk % <input type="number" id="allocRiskPct" value="1.0" min="0.1" step="0.1" style="width:70px"></label>
-      <label class="asof">method
+      <label class="field" id="allocCustomRiskWrap" style="display:none">risk % <input type="number" id="allocRiskPct" value="1.0" min="0.1" step="0.1" style="width:70px"></label>
+      <label class="field">method
         <select id="allocMethod">
           <option value="risk" selected>fixed-fractional risk</option>
           <option value="inverse_vol">inverse-volatility</option>
@@ -360,11 +423,11 @@ function renderAllocateForm(){
         </select>
       </label>
     </div>
-    <div class="row" style="flex-wrap:wrap;gap:10px;margin-top:8px">
-      <label class="asof">max positions <input type="number" id="allocMaxPositions" value="10" min="1" style="width:60px"></label>
-      <label class="asof">max position % <input type="number" id="allocMaxPositionPct" value="15" min="1" style="width:60px"></label>
-      <label class="asof">sector cap % <input type="number" id="allocSectorCapPct" value="30" min="1" style="width:60px"></label>
-      <label class="asof">min ticket &#8377; <input type="number" id="allocMinTicket" value="5000" min="0" style="width:80px"></label>
+    <div class="formrow">
+      <label class="field">max positions <input type="number" id="allocMaxPositions" value="10" min="1" style="width:60px"></label>
+      <label class="field">max position % <input type="number" id="allocMaxPositionPct" value="15" min="1" style="width:60px"></label>
+      <label class="field">sector cap % <input type="number" id="allocSectorCapPct" value="30" min="1" style="width:60px"></label>
+      <label class="field">min ticket &#8377; <input type="number" id="allocMinTicket" value="5000" min="0" style="width:80px"></label>
       <button class="primary btnsm" onclick="runAllocate()" type="button">run allocation</button>
     </div>
     <div id="allocateResults" style="margin-top:12px"></div>`;
@@ -403,24 +466,24 @@ function allocTable(res, title){
     return `<div class="pdesc" style="display:block">${title}: no positions sized (see excluded below).</div>`;
   }
   const rows = res.positions.map(p=>`
-    <tr style="border-bottom:1px dashed var(--line)">
-      <td style="padding:5px 8px"><b>${p.symbol}</b></td>
-      <td style="padding:5px 8px" class="mini">${p.sector}</td>
-      <td style="padding:5px 8px">&#8377;${fmt(p.entry)}</td>
-      <td style="padding:5px 8px">${p.shares}</td>
-      <td style="padding:5px 8px">&#8377;${fmt(p.value)}</td>
-      <td style="padding:5px 8px">${p.pct_of_capital}%</td>
-      <td style="padding:5px 8px">&#8377;${fmt(p.stop_level)}</td>
-      <td style="padding:5px 8px">&#8377;${fmt(p.risk)}</td>
+    <tr>
+      <td><b>${p.symbol}</b></td>
+      <td class="mini">${p.sector}</td>
+      <td>&#8377;${fmt(p.entry)}</td>
+      <td>${p.shares}</td>
+      <td>&#8377;${fmt(p.value)}</td>
+      <td>${p.pct_of_capital}%</td>
+      <td>&#8377;${fmt(p.stop_level)}</td>
+      <td>&#8377;${fmt(p.risk)}</td>
     </tr>`).join("");
   return `
     <div class="eyebrow" style="margin:10px 0 4px">${title}</div>
-    <table style="width:100%;border-collapse:collapse;font-family:var(--sans);font-size:12px">
-      <thead><tr style="border-bottom:1px solid var(--line);text-align:left;color:var(--muted)">
-        <th style="padding:5px 8px">Symbol</th><th style="padding:5px 8px">Sector</th>
-        <th style="padding:5px 8px">Entry</th><th style="padding:5px 8px">Shares</th>
-        <th style="padding:5px 8px">Value</th><th style="padding:5px 8px">% capital</th>
-        <th style="padding:5px 8px">Stop</th><th style="padding:5px 8px">Risk &#8377;</th>
+    <table class="dtable">
+      <thead><tr>
+        <th>Symbol</th><th>Sector</th>
+        <th>Entry</th><th>Shares</th>
+        <th>Value</th><th>% capital</th>
+        <th>Stop</th><th>Risk &#8377;</th>
       </tr></thead>
       <tbody>${rows}</tbody>
     </table>
@@ -486,20 +549,20 @@ function renderBacktestForm(){
         `Bollinger squeeze, or a cross-sectional rank) — expect roughly `+
         `1-2 minutes, more with the sensitivity grid on.</b>`:""}
     </div>
-    <div class="row" style="flex-wrap:wrap;gap:10px">
-      <label class="asof">horizons (bars) <input type="text" id="btHorizons" value="5,20,60" style="width:80px"></label>
-      <label class="asof">cooldown <input type="number" id="btCooldown" value="20" min="1" style="width:60px"></label>
-      <label class="asof">cost % (round trip) <input type="number" id="btCostPct" value="0.30" min="0" step="0.05" style="width:70px"></label>
-      <label class="asof">stride <input type="number" id="btStride" value="20" min="1" style="width:60px"></label>
-      <label class="asof">min events <input type="number" id="btMinEvents" value="30" min="1" style="width:60px"></label>
+    <div class="formrow">
+      <label class="field">horizons (bars) <input type="text" id="btHorizons" value="5,20,60" style="width:80px"></label>
+      <label class="field">cooldown <input type="number" id="btCooldown" value="20" min="1" style="width:60px"></label>
+      <label class="field">cost % (round trip) <input type="number" id="btCostPct" value="0.30" min="0" step="0.05" style="width:70px"></label>
+      <label class="field">stride <input type="number" id="btStride" value="20" min="1" style="width:60px"></label>
+      <label class="field">min events <input type="number" id="btMinEvents" value="30" min="1" style="width:60px"></label>
     </div>
-    <div class="row" style="flex-wrap:wrap;gap:10px;margin-top:8px">
-      <label class="asof" style="flex:1">hypothesis (optional, logged with the run)
+    <div class="formrow">
+      <label class="field" style="flex:1">hypothesis (optional, logged with the run)
         <input type="text" id="btHypothesis" placeholder="e.g. expect +1-2% 20-bar excess, hit rate ~55%" style="width:100%">
       </label>
     </div>
     <div class="row" style="margin-top:8px">
-      <label class="asof"><input type="checkbox" id="btSensitivity" checked> sensitivity grid (one-at-a-time parameter perturbation)</label>
+      <label class="field"><input type="checkbox" id="btSensitivity" checked> sensitivity grid (one-at-a-time parameter perturbation)</label>
       <button class="primary btnsm" onclick="runBacktest()" type="button">run backtest</button>
     </div>
     <div id="backtestResults" style="margin-top:12px"></div>`;
@@ -540,28 +603,28 @@ function btHorizonTable(h, stats){
   const eg=stats.excess_gross, en=stats.excess_net, raw=stats.raw, ci=stats.bootstrap_ci_excess_net_mean;
   return `
     <div class="eyebrow" style="margin:10px 0 4px">${h}-bar horizon — ${stats.count} events across ${stats.event_dates} dates</div>
-    <table style="width:100%;border-collapse:collapse;font-family:var(--sans);font-size:12px">
-      <thead><tr style="border-bottom:1px solid var(--line);text-align:left;color:var(--muted)">
-        <th style="padding:5px 8px"></th><th style="padding:5px 8px">mean</th>
-        <th style="padding:5px 8px">median</th><th style="padding:5px 8px">hit rate</th>
-        <th style="padding:5px 8px">p5 / p95</th><th style="padding:5px 8px">worst 5% mean</th>
+    <table class="dtable">
+      <thead><tr>
+        <th></th><th>mean</th>
+        <th>median</th><th>hit rate</th>
+        <th>p5 / p95</th><th>worst 5% mean</th>
       </tr></thead>
       <tbody>
-        <tr style="border-bottom:1px dashed var(--line)">
-          <td style="padding:5px 8px">excess (gross)</td>
-          <td style="padding:5px 8px">${btSigned(eg.mean)}</td>
-          <td style="padding:5px 8px">${btSigned(eg.median)}</td>
-          <td style="padding:5px 8px">${btPct(eg.hit_rate)}</td>
-          <td style="padding:5px 8px">${btPct(eg.p5)} / ${btPct(eg.p95)}</td>
-          <td style="padding:5px 8px">${btPct(eg.worst5pct_mean)}</td>
+        <tr>
+          <td>excess (gross)</td>
+          <td>${btSigned(eg.mean)}</td>
+          <td>${btSigned(eg.median)}</td>
+          <td>${btPct(eg.hit_rate)}</td>
+          <td>${btPct(eg.p5)} / ${btPct(eg.p95)}</td>
+          <td>${btPct(eg.worst5pct_mean)}</td>
         </tr>
-        <tr style="border-bottom:1px dashed var(--line)">
-          <td style="padding:5px 8px">excess (net)</td>
-          <td style="padding:5px 8px">${btSigned(en.mean)}</td>
-          <td style="padding:5px 8px">${btSigned(en.median)}</td>
-          <td style="padding:5px 8px">${btPct(en.hit_rate)}</td>
-          <td style="padding:5px 8px">${btPct(en.p5)} / ${btPct(en.p95)}</td>
-          <td style="padding:5px 8px">${btPct(en.worst5pct_mean)}</td>
+        <tr>
+          <td>excess (net)</td>
+          <td>${btSigned(en.mean)}</td>
+          <td>${btSigned(en.median)}</td>
+          <td>${btPct(en.hit_rate)}</td>
+          <td>${btPct(en.p5)} / ${btPct(en.p95)}</td>
+          <td>${btPct(en.worst5pct_mean)}</td>
         </tr>
       </tbody>
     </table>
@@ -612,18 +675,18 @@ function btTimeline(timeline){
 function btSensitivityTable(grid){
   if(!grid || !grid.length) return "";
   const rows=grid.map(row=>`
-    <tr style="border-bottom:1px dashed var(--line)">
-      <td style="padding:5px 8px">condition[${row.condition_index}].${row.param}</td>
-      <td style="padding:5px 8px">${row.base_value}</td>
-      <td style="padding:5px 8px" class="mini">${row.cells.map(c=>
+    <tr>
+      <td>condition[${row.condition_index}].${row.param}</td>
+      <td>${row.base_value}</td>
+      <td class="mini">${row.cells.map(c=>
         c.error ? "err" : `${c.value}→${c.count}ev/${btPct(c.mean_excess_net)}`).join("  ")}</td>
-      <td style="padding:5px 8px" class="${row.verdict.startsWith('robust')?'pos':'neg'}">${row.verdict}</td>
+      <td class="${row.verdict.startsWith('robust')?'pos':'neg'}">${row.verdict}</td>
     </tr>`).join("");
   return `<div class="eyebrow" style="margin:12px 0 4px">Sensitivity (one-at-a-time, 20-bar excess net)</div>
-    <table style="width:100%;border-collapse:collapse;font-family:var(--sans);font-size:11.5px">
-      <thead><tr style="border-bottom:1px solid var(--line);text-align:left;color:var(--muted)">
-        <th style="padding:5px 8px">parameter</th><th style="padding:5px 8px">base</th>
-        <th style="padding:5px 8px">±2 steps (value→events/mean excess net)</th><th style="padding:5px 8px">verdict</th>
+    <table class="dtable">
+      <thead><tr>
+        <th>parameter</th><th>base</th>
+        <th>±2 steps (value→events/mean excess net)</th><th>verdict</th>
       </tr></thead>
       <tbody>${rows}</tbody>
     </table>`;
@@ -714,7 +777,9 @@ async function switchUniverse(){
 // instead) — see screener/cohorts.py's module docstring for the full
 // methodology this view surfaces.
 let COHORTS_CACHE=[], COHORTS_VIEW="list", COHORTS_DETAIL_ID=null,
-    COHORTS_SCORECARD_HASH=null, COHORTS_SCORECARD_CACHE={};
+    COHORTS_SCORECARD_HASH=null, COHORTS_SCORECARD_CACHE={},
+    COHORTS_SEARCH="", COHORTS_STATUS_FILTER=null, COHORTS_REPLAY_ONLY=false,
+    COHORTS_SHOW_COUNT=15;
 
 function _trackAsOf(){
   // ROADMAP Item 17: a screen run with an explicit as-of date (not
@@ -758,10 +823,10 @@ async function trackAllocationAsCohort(btnEl){
 }
 
 function toggleCohorts(){
-  const p=$("cohortsPanel"), opening=p.style.display==="none";
-  p.style.display=opening?"block":"none";
-  $("btnCohorts").classList.toggle("active", opening);
-  if(opening){ COHORTS_VIEW="list"; loadCohortsList(); }
+  if(!openOnlyPanel("cohortsPanel","btnCohorts")) return;
+  COHORTS_VIEW="list"; COHORTS_SEARCH=""; COHORTS_STATUS_FILTER=null;
+  COHORTS_REPLAY_ONLY=false; COHORTS_SHOW_COUNT=15;
+  loadCohortsList();
 }
 async function loadCohortsList(){
   const p=$("cohortsPanel");
@@ -914,18 +979,18 @@ function renderPerfMetrics(perf){
 }
 function renderContributorsTable(contributors){
   const rows=contributors.map(c=>`
-    <tr style="border-bottom:1px dashed var(--line)">
-      <td style="padding:5px 8px"><b>${c.symbol}</b></td>
-      <td style="padding:5px 8px" class="mini">${(c.weight*100).toFixed(1)}%</td>
-      <td style="padding:5px 8px">${btSigned(c.return_gross)}</td>
-      <td style="padding:5px 8px">${btSigned(c.contribution_gross)}</td>
-      <td style="padding:5px 8px" class="mini">${btPct(c.max_drawdown_pct)}</td>
+    <tr>
+      <td><b>${c.symbol}</b></td>
+      <td class="mini">${(c.weight*100).toFixed(1)}%</td>
+      <td>${btSigned(c.return_gross)}</td>
+      <td>${btSigned(c.contribution_gross)}</td>
+      <td class="mini">${btPct(c.max_drawdown_pct)}</td>
     </tr>`).join("");
-  return `<table style="width:100%;border-collapse:collapse;font-family:var(--sans);font-size:12px;margin-top:6px">
-    <thead><tr style="border-bottom:1px solid var(--line);text-align:left;color:var(--muted)">
-      <th style="padding:5px 8px">Symbol</th><th style="padding:5px 8px">Weight</th>
-      <th style="padding:5px 8px">Return</th><th style="padding:5px 8px">Contribution</th>
-      <th style="padding:5px 8px">Own max DD</th>
+  return `<table class="dtable" style="margin-top:6px">
+    <thead><tr>
+      <th>Symbol</th><th>Weight</th>
+      <th>Return</th><th>Contribution</th>
+      <th>Own max DD</th>
     </tr></thead><tbody>${rows}</tbody></table>`;
 }
 function renderPerformanceSection(c){
@@ -976,6 +1041,10 @@ function cohortSpecSummary(c){
   const conds=(c.spec.conditions||[]);
   return conds.map(x=>x.type).join(" + ")||"(no conditions)";
 }
+function cohortSpecSummaryShort(c){
+  const full=cohortSpecSummary(c);
+  return full.length>44 ? full.slice(0,43)+"…" : full;
+}
 function cohortLabel(c){
   return c.name || c.cohort_id;
 }
@@ -988,6 +1057,39 @@ function nextMilestoneLabel(c){
   for(const h of [5,20,60]){ if(c.milestones[String(h)]===null) return `${h}-bar pending` }
   return "complete";
 }
+function cohortSearchInput(v){ COHORTS_SEARCH=v.trim().toLowerCase(); COHORTS_SHOW_COUNT=15; renderCohortsPanel(); }
+function toggleCohortStatusChip(status){
+  COHORTS_STATUS_FILTER = (COHORTS_STATUS_FILTER===status) ? null : status;
+  COHORTS_SHOW_COUNT=15; renderCohortsPanel();
+}
+function toggleCohortReplayChip(){
+  COHORTS_REPLAY_ONLY = !COHORTS_REPLAY_ONLY;
+  COHORTS_SHOW_COUNT=15; renderCohortsPanel();
+}
+function showMoreCohorts(){ COHORTS_SHOW_COUNT+=15; renderCohortsPanel(); }
+function filteredCohorts(){
+  let arr=COHORTS_CACHE;
+  if(COHORTS_STATUS_FILTER) arr=arr.filter(c=>c.status===COHORTS_STATUS_FILTER);
+  if(COHORTS_REPLAY_ONLY) arr=arr.filter(c=>c.mode==="replay");
+  if(COHORTS_SEARCH) arr=arr.filter(c=>
+    cohortLabel(c).toLowerCase().includes(COHORTS_SEARCH) ||
+    c.cohort_id.toLowerCase().includes(COHORTS_SEARCH) ||
+    cohortSpecSummary(c).toLowerCase().includes(COHORTS_SEARCH));
+  return arr;
+}
+function renderCohortsToolbar(){
+  const chips = ["pending","active","completed"].map(s=>
+    `<span class="chip ${COHORTS_STATUS_FILTER===s?"active":""}" tabindex="0" role="button" `+
+    `aria-pressed="${COHORTS_STATUS_FILTER===s}" onclick="toggleCohortStatusChip('${s}')" `+
+    `onkeydown="onCardKey(event,'${s}',toggleCohortStatusChip)">${s}</span>`).join("")
+    + `<span class="chip ${COHORTS_REPLAY_ONLY?"active":""}" tabindex="0" role="button" `+
+      `aria-pressed="${COHORTS_REPLAY_ONLY}" onclick="toggleCohortReplayChip()" `+
+      `onkeydown="onCardKey(event,null,toggleCohortReplayChip)">replay only</span>`;
+  return `<div class="panel-toolbar">
+    <input type="search" value="${COHORTS_SEARCH}" placeholder="search name, id, or spec…" oninput="cohortSearchInput(this.value)" aria-label="search cohorts">
+    ${chips}
+  </div>`;
+}
 function renderCohortsPanel(){
   const p=$("cohortsPanel");
   if(COHORTS_VIEW==="detail"){ renderCohortDetail(p); return }
@@ -998,8 +1100,11 @@ function renderCohortsPanel(){
       `portfolio" after allocating.</div>`;
     return;
   }
-  const rows=COHORTS_CACHE.map(c=>{
+  const filtered=filteredCohorts();
+  const shown=filtered.slice(0,COHORTS_SHOW_COUNT);
+  const rows=shown.map(c=>{
     const age=cohortAgeDays(c), cur=c.current;
+    const summaryFull=cohortSpecSummary(c).replace(/"/g,"&quot;");
     return `
     <div class="recent-row" tabindex="0" role="button"
          aria-label="Open cohort ${c.cohort_id}"
@@ -1010,14 +1115,24 @@ function renderCohortsPanel(){
       <span class="mini">${c.symbols.length} symbols</span>
       <span class="mini">${cur && cur.net!==null?`current net ${btSigned(cur.net)}`:"—"}</span>
       <span class="mini">${nextMilestoneLabel(c)}</span>
-      <span class="cname">${cohortSpecSummary(c)}</span>
+      <span class="cname" title="${summaryFull}">${cohortSpecSummaryShort(c)}</span>
       <button class="btnsm" onclick="event.stopPropagation();openCohortScorecard('${c.spec_hash}')" type="button">scorecard</button>
     </div>`;
   }).join("");
+  const countNote = filtered.length!==COHORTS_CACHE.length
+    ? `${filtered.length} of ${COHORTS_CACHE.length} cohorts match the current filter`
+    : `${COHORTS_CACHE.length} cohort${COHORTS_CACHE.length===1?"":"s"}`;
+  const showMore = filtered.length>shown.length
+    ? `<div class="row" style="margin-top:8px"><button class="btnsm" onclick="showMoreCohorts()" type="button">show more (${filtered.length-shown.length} left)</button></div>`
+    : "";
   p.innerHTML=`<div class="pdesc" style="display:block;margin-bottom:8px">Walk-forward `+
     `out-of-sample tracking — every tracked symbol stays in its cohort `+
     `even if later delisted or suspended (survivorship-free by `+
-    `construction).</div>${rows}`;
+    `construction).</div>`
+    + renderCohortsToolbar()
+    + `<div class="mini" style="margin-bottom:6px">${countNote}</div>`
+    + (shown.length ? rows : `<div class="empty">No cohorts match the current search/filter — clear it to see all ${COHORTS_CACHE.length}.</div>`)
+    + showMore;
 }
 function renderCohortDetail(p){
   const c=COHORTS_CACHE.find(x=>x.cohort_id===COHORTS_DETAIL_ID);
@@ -1036,20 +1151,20 @@ function renderCohortDetail(p){
     const cells=[5,20,60].map(h=>{
       const m=c.milestones[String(h)];
       const ps=m && m.per_symbol[sym];
-      if(!ps || ps.return===null) return `<td style="padding:5px 8px" class="mini">—</td>`;
-      return `<td style="padding:5px 8px">${btSigned(ps.return)}${ps.stale?
+      if(!ps || ps.return===null) return `<td class="mini">—</td>`;
+      return `<td>${btSigned(ps.return)}${ps.stale?
         ` <span class="mini" title="stopped trading before this milestone">stale</span>`:""}</td>`;
     }).join("");
     const cur=c.current && c.current.per_symbol[sym];
     const curCell=cur && cur.return!==null ? btSigned(cur.return) : "—";
-    return `<tr style="border-bottom:1px dashed var(--line)">
-      <td style="padding:5px 8px"><b class="sym" style="font-size:inherit;cursor:pointer" tabindex="0" role="button"
+    return `<tr>
+      <td><b class="sym" style="font-size:inherit;cursor:pointer" tabindex="0" role="button"
           aria-label="Chart ${sym} with entry marker"
           onclick="openCohortSymbolChart('${sym}')"
           onkeydown="onCardKey(event,'${sym}',openCohortSymbolChart)">${sym}</b></td>
-      <td style="padding:5px 8px" class="mini">${(w*100).toFixed(1)}%</td>
+      <td class="mini">${(w*100).toFixed(1)}%</td>
       ${cells}
-      <td style="padding:5px 8px">${curCell}</td>
+      <td>${curCell}</td>
     </tr>`;
   }).join("");
   p.innerHTML=`
@@ -1070,11 +1185,11 @@ function renderCohortDetail(p){
     <div class="eyebrow" style="margin-top:14px">Milestones</div>
     ${milestoneSummary}
     <div class="eyebrow" style="margin-top:14px">Symbols (${c.symbols.length}, ${c.weights.method} weighted)</div>
-    <table style="width:100%;border-collapse:collapse;font-family:var(--sans);font-size:12px">
-      <thead><tr style="border-bottom:1px solid var(--line);text-align:left;color:var(--muted)">
-        <th style="padding:5px 8px">Symbol</th><th style="padding:5px 8px">Weight</th>
-        <th style="padding:5px 8px">5-bar</th><th style="padding:5px 8px">20-bar</th>
-        <th style="padding:5px 8px">60-bar</th><th style="padding:5px 8px">Current</th>
+    <table class="dtable">
+      <thead><tr>
+        <th>Symbol</th><th>Weight</th>
+        <th>5-bar</th><th>20-bar</th>
+        <th>60-bar</th><th>Current</th>
       </tr></thead>
       <tbody>${symRows}</tbody>
     </table>
@@ -1102,10 +1217,10 @@ function renderCohortScorecard(p){
       ? `<span class="mini">insufficient sample (${oos.n_names} names)</span>`
       : `${btSigned(oos.mean_excess_net)} mean / ${btSigned(oos.median_excess_net)} median `+
         `/ ${btPct(oos.hit_rate)} hit (${oos.n_names} names, ${oos.n_cohorts} cohorts)`;
-    return `<tr style="border-bottom:1px dashed var(--line)">
-      <td style="padding:5px 8px">${h}-bar</td>
-      <td style="padding:5px 8px">${isCell}</td>
-      <td style="padding:5px 8px">${oosCell}</td>
+    return `<tr>
+      <td>${h}-bar</td>
+      <td>${isCell}</td>
+      <td>${oosCell}</td>
     </tr>`;
   }).join("");
   const ret=j.retirement;
@@ -1119,10 +1234,10 @@ function renderCohortScorecard(p){
   p.innerHTML=`
     <button class="btnsm" onclick="backToCohortsList()" type="button">← back to cohorts</button>
     <div class="eyebrow" style="margin-top:10px">Scorecard — spec ${j.spec_hash}</div>
-    <table style="width:100%;border-collapse:collapse;font-family:var(--sans);font-size:12px;margin-top:6px">
-      <thead><tr style="border-bottom:1px solid var(--line);text-align:left;color:var(--muted)">
-        <th style="padding:5px 8px">Horizon</th><th style="padding:5px 8px">In-sample (backtest)</th>
-        <th style="padding:5px 8px">Out-of-sample (cohorts)</th>
+    <table class="dtable" style="margin-top:6px">
+      <thead><tr>
+        <th>Horizon</th><th>In-sample (backtest)</th>
+        <th>Out-of-sample (cohorts)</th>
       </tr></thead>
       <tbody>${rows}</tbody>
     </table>
@@ -1139,14 +1254,15 @@ function renderCohortScorecard(p){
 // sparkline renderer, which already accepts an arbitrary series+levels
 // shape and needs no pairs-specific changes at all.
 let PAIRS_LIST=[], PAIRS_SIGNALS=[], PAIRS_VIEW="list", PAIRS_METHOD="distance",
-    PAIRS_EXPANDED=null, PAIRS_SPREAD_CACHE={};
+    PAIRS_EXPANDED=null, PAIRS_SPREAD_CACHE={}, PAIRS_SEARCH="", PAIRS_SHOW_COUNT=20;
 
 function togglePairs(){
-  const p=$("pairsPanel"), opening=p.style.display==="none";
-  p.style.display=opening?"block":"none";
-  $("btnPairs").classList.toggle("active", opening);
-  if(opening){ PAIRS_VIEW="list"; loadPairsList(); }
+  if(!openOnlyPanel("pairsPanel","btnPairs")) return;
+  PAIRS_VIEW="list"; PAIRS_SEARCH=""; PAIRS_SHOW_COUNT=20;
+  loadPairsList();
 }
+function pairsSearchInput(v){ PAIRS_SEARCH=v.trim().toLowerCase(); PAIRS_SHOW_COUNT=20; renderPairsPanel(); }
+function showMorePairs(){ PAIRS_SHOW_COUNT+=20; renderPairsPanel(); }
 
 async function loadPairsList(){
   const p=$("pairsPanel");
@@ -1173,6 +1289,7 @@ async function loadPairsScreen(){
 }
 
 function pairsSetView(view){ PAIRS_VIEW=view; PAIRS_EXPANDED=null;
+  PAIRS_SEARCH=""; PAIRS_SHOW_COUNT=20;
   view==="screen" ? loadPairsScreen() : renderPairsPanel(); }
 function pairsSetMethod(method){ PAIRS_METHOD=method; loadPairsScreen(); }
 
@@ -1218,24 +1335,31 @@ function renderPairDetail(row){
 
 function renderPairsPanel(){
   const p=$("pairsPanel");
-  const rows = PAIRS_VIEW==="screen" ? PAIRS_SIGNALS : PAIRS_LIST;
-  const listRows = rows.map(r=>{
+  const all = PAIRS_VIEW==="screen" ? PAIRS_SIGNALS : PAIRS_LIST;
+  const filtered = PAIRS_SEARCH
+    ? all.filter(r=>r.pair.toLowerCase().includes(PAIRS_SEARCH) || (r.sector||"").toLowerCase().includes(PAIRS_SEARCH))
+    : all;
+  const shown = filtered.slice(0, PAIRS_SHOW_COUNT);
+  const listRows = shown.map(r=>{
     const key=r.short_leg+"/"+r.long_leg;
     const sigCols = PAIRS_VIEW==="screen"
-      ? `<td style="padding:5px 8px">${r.z_now>0?"+":""}${r.z_now}</td>`+
-        `<td style="padding:5px 8px">${r.days_in_signal}d</td>`+
-        `<td style="padding:5px 8px">${r.tradeable?"":"<span class=\"mini\" style=\"color:var(--red,#c33)\">UNTRADEABLE-THIS-SIDE</span> "}${r.direction}</td>`
-      : `<td style="padding:5px 8px" colspan="3">${r.half_life?.toFixed?r.half_life.toFixed(1)+"-bar half-life":"—"}  ·  `+
+      ? `<td>${r.z_now>0?"+":""}${r.z_now}</td>`+
+        `<td>${r.days_in_signal}d</td>`+
+        `<td>${r.tradeable?"":"<span class=\"mini\" style=\"color:var(--red,#c33)\">UNTRADEABLE-THIS-SIDE</span> "}${r.direction}</td>`
+      : `<td colspan="3">${r.half_life?.toFixed?r.half_life.toFixed(1)+"-bar half-life":"—"}  ·  `+
         `${r.adf_p<0.05?"cointegrated (p<0.05)":"not cointegrated"}</td>`;
-    return `<tr style="border-bottom:1px dashed var(--line);cursor:pointer" onclick="togglePairDetail('${r.short_leg}','${r.long_leg}')">
-      <td style="padding:5px 8px">${r.pair}</td>
-      <td style="padding:5px 8px">${r.sector}</td>
+    return `<tr style="cursor:pointer" onclick="togglePairDetail('${r.short_leg}','${r.long_leg}')">
+      <td>${r.pair}</td>
+      <td>${r.sector}</td>
       ${sigCols}
     </tr>${PAIRS_EXPANDED===key?`<tr><td colspan="5">${renderPairDetail(r)}</td></tr>`:""}`;
   }).join("");
   const header = PAIRS_VIEW==="screen"
-    ? `<th style="padding:5px 8px">z</th><th style="padding:5px 8px">days</th><th style="padding:5px 8px">direction</th>`
-    : `<th style="padding:5px 8px" colspan="3">half-life / cointegration</th>`;
+    ? `<th>z</th><th>days</th><th>direction</th>`
+    : `<th colspan="3">half-life / cointegration</th>`;
+  const showMore = filtered.length>shown.length
+    ? `<div class="row" style="margin-top:8px"><button class="btnsm" onclick="showMorePairs()" type="button">show more (${filtered.length-shown.length} left)</button></div>`
+    : "";
   p.innerHTML=`
     <div class="pdesc" style="display:block">
       🔗 <b>Pairs</b> — sector-restricted, short-leg-in-F&O constrained. Discovery/monitoring only:
@@ -1250,12 +1374,17 @@ function renderPairsPanel(){
         <option value="cointegration" ${PAIRS_METHOD==="cointegration"?"selected":""}>rank: cointegration (ADF)</option>
       </select>`:""}
     </div>
-    <table style="width:100%;border-collapse:collapse;font-family:var(--sans);font-size:12px;margin-top:8px">
-      <thead><tr style="border-bottom:1px solid var(--line);text-align:left;color:var(--muted)">
-        <th style="padding:5px 8px">pair (short / long)</th><th style="padding:5px 8px">sector</th>${header}
+    <div class="panel-toolbar" style="margin-top:8px">
+      <input type="search" value="${PAIRS_SEARCH}" placeholder="search pair or sector…" oninput="pairsSearchInput(this.value)" aria-label="search pairs">
+    </div>
+    ${all.length?`<div class="mini" style="margin-bottom:4px">${filtered.length} of ${all.length} pairs</div>`:""}
+    <table class="dtable">
+      <thead><tr>
+        <th>pair (short / long)</th><th>sector</th>${header}
       </tr></thead>
-      <tbody>${listRows || `<tr><td colspan="5" class="mini" style="padding:8px">no pairs yet — click "all formed pairs" or check back after the universe has sector data</td></tr>`}</tbody>
-    </table>`;
+      <tbody>${listRows || `<tr><td colspan="5" class="mini" style="padding:8px">${all.length?"no pairs match your search":"no pairs yet — click \"all formed pairs\" or check back after the universe has sector data"}</td></tr>`}</tbody>
+    </table>
+    ${showMore}`;
 }
 
 async function init(){

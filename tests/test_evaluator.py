@@ -2974,10 +2974,16 @@ class TestResetButton:
         assert "function resetAll()" in js
         reset_body = js.split("function resetAll()")[1].split(
             "function toast")[0]
-        # the reset must clear every toggle button's active (open) state
+        # reset delegates panel-closing to the shared ALL_SIDE_PANELS list
+        # (UI revamp — also used by openOnlyPanel for single-open-panel
+        # sidebar navigation) rather than inlining each button id itself;
+        # confirm it's wired in, then confirm that shared list actually
+        # covers every toggle button's active (open) state.
+        assert "ALL_SIDE_PANELS" in reset_body and "active" in reset_body
+        panels_decl = js.split("const ALL_SIDE_PANELS=")[1].split(";")[0]
         for btn_id in ("btnRecent", "btnMyScreens", "btnDashboard",
-                      "btnWatchlist", "btnCohorts"):
-            assert btn_id in reset_body and "active" in reset_body
+                      "btnWatchlist", "btnCohorts", "btnPairs"):
+            assert btn_id in panels_decl
         # and must not touch persisted stores
         assert "watchlist.jsonl" not in reset_body
 

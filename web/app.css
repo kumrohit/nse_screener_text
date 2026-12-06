@@ -211,6 +211,30 @@
   .toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
   @media (prefers-reduced-motion:reduce){.toast{transition:none}}
 
+  /* ============================================================
+     Shared components (UI density/structure revamp) — these
+     generalize patterns that had drifted into near-duplicate inline
+     styles scattered across app.js: data tables redeclaring the same
+     padding/border/font at three slightly different sizes (12px/
+     11.5px/12.5px) with no reason for the difference, form rows
+     repurposing .asof (meant for the one genuine "as of date" input)
+     as a generic labeled-field wrapper, and list panels with no
+     search/filter/pagination affordance at all.
+     ============================================================ */
+  .dtable{width:100%;border-collapse:collapse;font-family:var(--sans);font-size:var(--fs-sans-md2)}
+  .dtable th{padding:var(--sp-1-5) var(--sp-2-5);border-bottom:1px solid var(--line);text-align:left;color:var(--muted);font-weight:500}
+  .dtable td{padding:var(--sp-1-5) var(--sp-2-5);border-bottom:1px dashed var(--line)}
+  .dtable tbody tr:last-child td{border-bottom:none}
+
+  .formrow{display:flex;gap:var(--sp-2-5);margin-top:var(--sp-2);align-items:center;flex-wrap:wrap}
+  .field{font-family:var(--sans);font-size:var(--fs-sans-md);color:var(--muted);display:flex;align-items:center;gap:var(--sp-1-5)}
+  .field input,.field select{background:var(--bg);border:1px solid var(--line);border-radius:var(--radius-md);color:var(--text);font-family:var(--mono);font-size:var(--fs-sans-md2);padding:6px var(--sp-2);color-scheme:dark}
+  .field input:focus-visible,.field select:focus-visible{outline:2px solid var(--focus-ring)}
+
+  .panel-toolbar{display:flex;gap:var(--sp-2-5);align-items:center;flex-wrap:wrap;margin-bottom:var(--sp-3)}
+  .panel-toolbar input[type="search"]{background:var(--bg);border:1px solid var(--line);border-radius:var(--radius-md);color:var(--text);font-family:var(--sans);font-size:var(--fs-sans-md2);padding:6px var(--sp-2-5);min-width:160px;flex:0 1 220px}
+  .panel-toolbar input[type="search"]:focus-visible{outline:2px solid var(--focus-ring)}
+
   /* print / report mode (ROADMAP Item 11) — "the PDF is the audit
      trail": redefining the token palette for print (rather than
      overriding dozens of component selectors individually) means every
