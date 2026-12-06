@@ -200,14 +200,18 @@ plainly in both presets' evidence objects, nothing archived on one
 in-sample result. Item 24's cohort-refresh bullet was already done as
 of Item 22 §A (58ea3b4), before Items 23+24's own patch was drafted.
 
-**Nothing left open from either Claude Code session's queue.**
-**Rohit's five-minute item: §C sign-off** (REVIEW_LOG.md's 08-28
-entry). **Rohit's decisions pending:** cutover execution go-ahead;
+**Nothing left open from either Claude Code session's queue.** §C
+sign-off done 2026-12-06 (REVIEW_LOG.md's 08-28 entry, signed).
+**Rohit's decisions pending:** cutover execution go-ahead;
 comparison-run hypotheses doc; 15-B membership archaeology.
 
-**Clocks:** 60-bar milestones for 07-13 cohorts ~2026-10-06 (counter:
-60 bars); 90-day protocol floor for first combos ~2026-10-11; weekly
-review cadence resumes Sat 2026-09-05.
+**Clocks matured, unread:** both the 60-bar milestone (~2026-10-06)
+and the 90-day protocol floor (~2026-10-11) for the 07-13 cohorts
+passed two months ago with no review since the signed 08-28 entry —
+the weekly cadence that entry committed to resuming 2026-09-05 never
+actually started. A fresh scorecard read is now overdue and may
+surface the first real (non-insufficient_evidence) verdicts, not just
+another "still waiting" entry.
 
 ---
 
@@ -2049,8 +2053,11 @@ discrete jumps fades.
       individually confirmed all 11 forward cohorts' 5-/20-bar
       milestone freezes before this patch was drafted. Recorded here
       so a future read of this checklist doesn't re-do finished work.
-- [ ] **§C sign-off (Rohit, 5 minutes):** read the 08-28 catch-up
-      draft, replace the DRAFT line with the sign line.
+- [x] **§C sign-off — signed 2026-12-06.** The 08-28 catch-up entry's
+      DRAFT line replaced with Rohit's sign line in REVIEW_LOG.md:
+      all 9 combinations' insufficient_evidence verdicts confirmed, no
+      archival action required, the regime-effect caveat accepted
+      as-is.
 - [ ] **Cutover execution session — gated on Rohit's explicit
       go-ahead, per the recorded design (0237934):** PRIMARY_SOURCE
       toggle + load_prices() fallback path + per-call-site identical-

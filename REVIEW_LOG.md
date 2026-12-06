@@ -96,4 +96,6 @@ shared-entry-date data can't actually support.
 Next review: weekly from here, per §4 (cadence resuming with this
 entry).
 
-**DRAFT — pending Rohit confirmation.**
+**Signed — Rohit, 2026-12-06.** Read and confirmed: all 9 combinations
+correctly insufficient_evidence, no archival action required, the
+regime-effect caveat above noted and accepted as-is.
