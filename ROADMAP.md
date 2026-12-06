@@ -2011,6 +2011,35 @@ discrete jumps fades.
       missing 2025-02-01) hand-traced to a real NSE special Saturday
       Budget-Day session, confirming genuine gaps, not false
       positives. See TECHNICAL_DESIGN.md §4a. 456 tests total, green.
+- [x] **nse_etf's residual date-continuity FAIL — investigated
+      2026-08-31, reconfirmed 2026-12-06, documented as an accepted
+      limitation, not an open bug.** `verify --universe nse_etf`
+      correctly FAILs on 5 historical dates (worst: 2025-10-24, 20/27
+      eligible ETFs missing, including NIFTYBEES/BANKBEES). Confirmed
+      via a **direct live yfinance query** (not just the local store)
+      that Yahoo Finance itself has no 2025-10-24 row at all for
+      NIFTYBEES — while the Nifty 50 index (`^NSEI`) traded normally
+      that day with real volume, ruling out a market-wide closure. A
+      full fresh re-backfill (2026-08-31) did not close the gap, and
+      it's still exactly 5 dates on a from-scratch re-verify 3 months
+      later (2026-12-06) — both rule out a transient fetch glitch;
+      this is Yahoo's own historical record lacking the data, not
+      fixable by refetching. Separately, 3 of the 36 originally-
+      curated ETFs (`SETFNIF50`/`SETFNIFBK`/`SETFNN50`, all SBI
+      products) no longer appear in NSE's live listing at all — a
+      genuine delisting/consolidation caught by the same backfill, not
+      a bug. **Structural note, not a defect:** nse_etf's small
+      eligible-symbol count (27-36) makes the check's 5%-of-symbols
+      threshold far more sensitive than for nifty500/nse_full (500+),
+      where the same absolute handful of genuinely-affected names
+      would never cross 5%. The threshold is doing its job correctly;
+      this is an inherent property of applying a percentage threshold
+      to a much smaller denominator. **Decision: document and leave
+      as-is** — the check's behavior/threshold is unchanged, no
+      further remediation is possible via more fetching, and a FAIL on
+      `nse_etf` specifically for these 5 dates should be read as this
+      confirmed, accepted case going forward, not re-investigated from
+      scratch each time it recurs.
 - [x] **Full cohort-store refresh pass** on all three universes —
       **already done** (commit `58ea3b4`, same day as this patch's
       own base commit): this bullet's premise (Item 22 §A left
