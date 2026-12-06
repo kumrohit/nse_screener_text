@@ -2132,6 +2132,55 @@ shipped.
       worth doing if the monthly habit sticks, not built speculatively
       ahead of that.
 
+## 26. Market-cap tier segmentation (v0.22) — done 2026-12-06
+
+**User request:** large/mid/small-cap stocks should get specialized
+filters instead of one common filter set, since cap tiers behave
+differently (liquidity, volatility, momentum persistence).
+
+- [x] **`cap_tier` modelled as a classification field within the
+      existing `nifty500` universe** (confirmed with the user — not
+      three new registered universes; large+mid+small, 100+150+250,
+      is a strict partition of stocks nifty500 already tracks, so new
+      universes would just duplicate price/indicator storage). Exact
+      architectural mirror of `sector`/`industry` end-to-end: see
+      TECHNICAL_DESIGN.md §12q.
+- [x] **Data source**: NSE's own Nifty 100 / Midcap 150 / Smallcap 250
+      constituent CSVs, same archive URL family `NIFTY500_URL` already
+      uses. SEBI circular SEBI/HO/IMD/DF3/CIR/P/2017/114 basis, not an
+      invented threshold.
+- [x] Threaded through `dsl.py`, `evaluator.py` (including
+      `_cross_sectional_context`'s 4-tuple return and every caller —
+      `webapp.py`'s 3 call sites, `backtest.py`'s independent
+      vectorized engine at 2 entry points), `explain.py`, `parser.py`
+      vocabulary, and `presets.py`'s generalized universe-restriction
+      logic.
+- [x] **Three new presets**: `large_cap_quality_trend`,
+      `midcap_momentum_breakout`, `smallcap_momentum_liquid` — each
+      grounded in Hong, Lim & Stein (2000)'s momentum-weakens-with-size
+      finding plus India-specific size-premium evidence (LITERATURE.md
+      §13), with an honest caveat (Vasishth & Sehgal 2021's
+      market-cap-drift sensitivity; no India study combining size and
+      momentum was located).
+- [x] 22 new tests (485 total, green): DSL validation, `cond_cap_tier`
+      hand-computed + NaN-fails-closed, `cap_tier_data_gap_warning`,
+      a universe-level three-CSV-merge test, and a preset-level
+      AND-logic test per new preset (engineered universes where an
+      identical profile differs only in tier). 3 new golden-harness
+      fixtures.
+- [x] **Live-verified against the real nifty500 store**: force-refresh
+      produced exactly the expected 100/150/250 split; RELIANCE, TCS,
+      HDFCBANK, and INFY all correctly land in `large`. The three new
+      presets produced sane, non-degenerate match counts against real
+      data (2026-12-04 as-of): `large_cap_quality_trend` 26/100,
+      `midcap_momentum_breakout` 1/150 (a narrow breakout+volume+RS
+      conjunction, same rarity as this book's other breakout presets),
+      `smallcap_momentum_liquid` 51/250. Confirmed `cap_tier` is
+      all-NaN on both `nse_full` (2,429 symbols) and `nse_etf` (33
+      symbols) after a force-refresh, and that a `cap_tier` screen
+      against `nse_full` prints the loud data-gap warning and an
+      honest 0 matches rather than a silent, confusing zero.
+
 ## 12. Recurring operations (not one-time)
 
 - [ ] Nightly: `update && verify` (cron after 18:30 IST) — set up once,

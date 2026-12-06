@@ -18,7 +18,8 @@ sys.path.insert(0, "/home/claude/nse_screener")
 
 from screener import dsl, indicators                       # noqa: E402
 from screener.evaluator import (evaluate_symbol, run_screen,  # noqa: E402
-                                sector_data_gap_warning)
+                                sector_data_gap_warning,
+                                cap_tier_data_gap_warning)
 
 RNG = np.random.default_rng(42)
 
@@ -188,6 +189,20 @@ class TestDSLValidation:
         with pytest.raises(dsl.DSLValidationError):
             dsl.validate({"conditions": [
                 {"type": "sector_rank", "top": 3, "bottom": 3}]})
+
+    def test_unknown_cap_tier_rejected(self):
+        with pytest.raises(dsl.DSLValidationError):
+            dsl.validate({"conditions": [
+                {"type": "cap_tier", "in": ["mega"]}]})
+
+    def test_valid_cap_tier_accepted(self):
+        spec = dsl.validate({"conditions": [
+            {"type": "cap_tier", "in": ["small"]}]})
+        assert "small" in dsl.describe(spec)
+
+    def test_cap_tier_requires_non_empty_list(self):
+        with pytest.raises(dsl.DSLValidationError):
+            dsl.validate({"conditions": [{"type": "cap_tier", "in": []}]})
 
 
 class TestRunScreen:
@@ -1149,14 +1164,21 @@ class TestPresets:
         """ROADMAP Item 15 follow-up: a preset using sector/sector_rank
         is tagged nifty500-only (the only universe with sector data
         today); everything else is tagged for every registered
-        universe. Computed from the spec, not hand-maintained."""
+        universe. Computed from the spec, not hand-maintained. ROADMAP
+        Item 26 extends the identical reasoning to cap_tier."""
         from screener import evaluator, presets, universes as universes_mod
         sector_ids = {p["id"] for p in presets.PRESETS
                      if any(c.get("type") in evaluator.SECTOR_DEPENDENT_TYPES
                            for c in p["spec"]["conditions"])}
         assert sector_ids == {"sector_leader_pullback", "lagging_sector_bounce"}
+        cap_tier_ids = {p["id"] for p in presets.PRESETS
+                       if any(c.get("type") in evaluator.CAP_TIER_DEPENDENT_TYPES
+                             for c in p["spec"]["conditions"])}
+        assert cap_tier_ids == {"large_cap_quality_trend",
+                                "midcap_momentum_breakout",
+                                "smallcap_momentum_liquid"}
         for p in presets.PRESETS:
-            if p["id"] in sector_ids:
+            if p["id"] in sector_ids or p["id"] in cap_tier_ids:
                 assert p["universes"] == [universes_mod.DEFAULT_UNIVERSE]
             else:
                 assert set(p["universes"]) == set(universes_mod.UNIVERSES)
@@ -1921,6 +1943,43 @@ class TestSectorDataGapWarning:
         assert sector_data_gap_warning(spec, uni) is None
 
 
+class TestCapTierDataGapWarning:
+    """ROADMAP Item 26 — same reasoning as TestSectorDataGapWarning: a
+    universe with no cap_tier classification (nse_full/nse_etf) must
+    warn loudly on a cap_tier condition rather than silently matching
+    nothing."""
+
+    def _uni(self, tiers):
+        return pd.DataFrame({"symbol": [f"S{i}" for i in range(len(tiers))],
+                            "name": [f"S{i}" for i in range(len(tiers))],
+                            "cap_tier": tiers})
+
+    def test_none_when_spec_has_no_cap_tier_conditions(self):
+        spec = {"conditions": [{"type": "trend", "direction": "up"}]}
+        uni = self._uni([None, None])
+        assert cap_tier_data_gap_warning(spec, uni) is None
+
+    def test_none_when_universe_has_some_cap_tier_data(self):
+        spec = {"conditions": [{"type": "cap_tier", "in": ["large"]}]}
+        uni = self._uni(["large", "mid"])
+        assert cap_tier_data_gap_warning(spec, uni) is None
+
+    def test_warns_when_cap_tier_used_and_no_data(self):
+        spec = {"conditions": [{"type": "cap_tier", "in": ["small"]}]}
+        uni = self._uni([None, None, float("nan")])
+        w = cap_tier_data_gap_warning(spec, uni)
+        assert w is not None and "cap" in w.lower()
+
+    def test_none_when_universe_is_none(self):
+        spec = {"conditions": [{"type": "cap_tier", "in": ["large"]}]}
+        assert cap_tier_data_gap_warning(spec, None) is None
+
+    def test_none_when_universe_missing_cap_tier_column(self):
+        spec = {"conditions": [{"type": "cap_tier", "in": ["large"]}]}
+        uni = pd.DataFrame({"symbol": ["S0"], "name": ["S0"]})
+        assert cap_tier_data_gap_warning(spec, uni) is None
+
+
 class TestCrossSection:
     def test_deterministic_pure_function(self):
         panels, uni = _sector_universe()
@@ -2068,6 +2127,69 @@ class TestSectorConditions:
         assert "Sector A" in ev[0]["evidence"]
         assert "percentile" in ev[1]["evidence"]
         assert "ranked" in ev[2]["evidence"]
+
+
+def _cap_tier_universe():
+    """One symbol per tier, plus one unclassified (NaN) symbol — enough
+    to prove membership matching and the NaN-fails-closed posture
+    without needing the full 100/150/250 real split."""
+    n = 60
+    panels = {
+        "BIG": _mk_ohlcv(100 * np.cumprod(1 + np.full(n, 0.001))),
+        "MED": _mk_ohlcv(100 * np.cumprod(1 + np.full(n, 0.001))),
+        "SML": _mk_ohlcv(100 * np.cumprod(1 + np.full(n, 0.001))),
+        "UNCL": _mk_ohlcv(100 * np.cumprod(1 + np.full(n, 0.001))),
+    }
+    uni = pd.DataFrame({
+        "symbol": list(panels), "name": list(panels),
+        "industry": [None] * 4,
+        "cap_tier": ["large", "mid", "small", None],
+    })
+    return panels, uni
+
+
+class TestCapTierConditions:
+    def test_cap_tier_condition_matches(self):
+        panels, uni = _cap_tier_universe()
+        cts = uni.set_index("symbol")["cap_tier"]
+        spec = {"conditions": [{"type": "cap_tier", "in": ["large"]}]}
+        assert evaluate_symbol(panels["BIG"], spec, symbol="BIG",
+                               cap_tier_by_symbol=cts)
+        assert not evaluate_symbol(panels["MED"], spec, symbol="MED",
+                                   cap_tier_by_symbol=cts)
+
+    def test_cap_tier_condition_requires_context(self):
+        panels, _uni = _cap_tier_universe()
+        spec = {"conditions": [{"type": "cap_tier", "in": ["large"]}]}
+        with pytest.raises(RuntimeError):
+            evaluate_symbol(panels["BIG"], spec)
+
+    def test_cap_tier_nan_fails_closed(self):
+        """A symbol with no cap-tier classification never matches any
+        tier — NaN is 'unknown', not an implicit wildcard."""
+        panels, uni = _cap_tier_universe()
+        cts = uni.set_index("symbol")["cap_tier"]
+        spec = {"conditions": [
+            {"type": "cap_tier", "in": ["large", "mid", "small"]}]}
+        assert not evaluate_symbol(panels["UNCL"], spec, symbol="UNCL",
+                                   cap_tier_by_symbol=cts)
+
+    def test_via_run_screen_end_to_end(self):
+        panels, uni = _cap_tier_universe()
+        spec = dsl.validate({"conditions": [
+            {"type": "cap_tier", "in": ["small"]}]})
+        res = run_screen(panels, spec, universe=uni)
+        assert set(res["symbol"]) == {"SML"}
+
+    def test_explainer(self):
+        from screener import explain
+        panels, uni = _cap_tier_universe()
+        cts = uni.set_index("symbol")["cap_tier"]
+        spec = {"conditions": [{"type": "cap_tier", "in": ["small"]}]}
+        ev = explain.explain_symbol(panels["SML"], spec, symbol="SML",
+                                    cap_tier_by_symbol=cts)
+        assert ev[0]["passed"]
+        assert "small" in ev[0]["evidence"]
 
 
 class TestCrossSectionCache:
@@ -2667,6 +2789,129 @@ class TestNewStrategyPresets:
         res = run_screen(panels, spec, universe=uni)
         assert "STAGE2" in set(res["symbol"])
         assert "SIDEWAYS" not in set(res["symbol"])
+
+
+class TestCapTierPresets:
+    """ROADMAP Item 26 — each new cap-tier preset against an engineered
+    universe proving the cap_tier gate is doing real AND-logic work: a
+    symbol that satisfies every other condition still gets excluded
+    when it's in the wrong tier."""
+
+    def _trend_vol_universe(self, good_tier):
+        """3 symbols, same steady uptrend, deliberately different ATR%
+        band so the lowest-vol one cleanly lands at the 33rd percentile
+        (<=40 threshold) — GOOD is tagged `good_tier`, the two fillers
+        are always small-cap so they can never match
+        large_cap_quality_trend regardless of their own volatility."""
+        n = 300
+        drift = np.full(n, 0.0008)
+        panels = {
+            "GOOD": _mk_ohlcv(100 * np.cumprod(1 + drift), band=0.002),
+            "FILLER_MID": _mk_ohlcv(100 * np.cumprod(1 + drift), band=0.010),
+            "FILLER_HIGH": _mk_ohlcv(100 * np.cumprod(1 + drift), band=0.030),
+        }
+        uni = pd.DataFrame({
+            "symbol": list(panels), "name": list(panels),
+            "industry": [None] * 3,
+            "cap_tier": [good_tier, "small", "small"],
+        })
+        return panels, uni
+
+    def test_large_cap_quality_trend_matches_large_tier(self):
+        from screener import presets
+        panels, uni = self._trend_vol_universe(good_tier="large")
+        spec = presets.get("large_cap_quality_trend")["spec"]
+        res = run_screen(panels, spec, universe=uni)
+        assert set(res["symbol"]) == {"GOOD"}
+
+    def test_large_cap_quality_trend_excludes_same_profile_wrong_tier(self):
+        """Identical trend+volatility profile, only the tier changes —
+        proves cap_tier is actually gating, not a no-op."""
+        from screener import presets
+        panels, uni = self._trend_vol_universe(good_tier="mid")
+        spec = presets.get("large_cap_quality_trend")["spec"]
+        res = run_screen(panels, spec, universe=uni)
+        assert res.empty
+
+    def _breakout_volume_universe(self, breakout_tier):
+        seg = np.concatenate([
+            np.linspace(100, 110, 25), np.linspace(110, 100, 25)])
+        breakout_closes = np.concatenate([
+            np.tile(seg, 6), np.linspace(100, 130, 8)])  # blast through 110
+        flat_closes = np.tile(seg, 7)[:len(breakout_closes)]
+        panels = {
+            "BREAKOUT": _mk_ohlcv(breakout_closes, vol_last_ratio=2.0),
+            "FLAT": _mk_ohlcv(flat_closes),
+        }
+        uni = pd.DataFrame({
+            "symbol": list(panels), "name": list(panels),
+            "industry": [None] * 2,
+            "cap_tier": [breakout_tier, "mid"],
+        })
+        return panels, uni
+
+    def test_midcap_momentum_breakout_matches_mid_tier(self):
+        from screener import presets
+        panels, uni = self._breakout_volume_universe(breakout_tier="mid")
+        spec = presets.get("midcap_momentum_breakout")["spec"]
+        res = run_screen(panels, spec, universe=uni)
+        assert set(res["symbol"]) == {"BREAKOUT"}
+
+    def test_midcap_momentum_breakout_excludes_same_setup_wrong_tier(self):
+        """Identical breakout + volume spike + RS profile, only the tier
+        changes — proves cap_tier is actually gating, not a no-op."""
+        from screener import presets
+        panels, uni = self._breakout_volume_universe(breakout_tier="large")
+        spec = presets.get("midcap_momentum_breakout")["spec"]
+        res = run_screen(panels, spec, universe=uni)
+        assert res.empty
+
+    def _momentum_vs_laggard_universe(self, symbol, cap_tier,
+                                      turnover_cr=None):
+        n = 300
+        strong = 100 * np.cumprod(1 + np.full(n, 0.0035))
+        flat = np.full(n, 100.0)
+        panels = {symbol: _mk_ohlcv(strong), "LAGGARD": _mk_ohlcv(flat)}
+        if turnover_cr is not None:
+            close = panels[symbol]["close"]
+            panels[symbol]["volume"] = (turnover_cr * 1e7) / close
+            panels[symbol]["turnover_cr"] = (
+                close * panels[symbol]["volume"] / 1e7)
+        uni = pd.DataFrame({
+            "symbol": [symbol, "LAGGARD"], "name": [symbol, "LAGGARD"],
+            "industry": [None, None],
+            "cap_tier": [cap_tier, "small"],
+        })
+        return panels, uni
+
+    def test_smallcap_momentum_liquid_matches_small_tier(self):
+        from screener import presets
+        panels, uni = self._momentum_vs_laggard_universe(
+            "SMALLGOOD", cap_tier="small")
+        spec = presets.get("smallcap_momentum_liquid")["spec"]
+        res = run_screen(panels, spec, universe=uni)
+        assert set(res["symbol"]) == {"SMALLGOOD"}
+
+    def test_smallcap_momentum_liquid_excludes_same_momentum_wrong_tier(self):
+        """Identical 12-1 momentum + liquidity profile, only the tier
+        changes — proves cap_tier is actually gating, not a no-op."""
+        from screener import presets
+        panels, uni = self._momentum_vs_laggard_universe(
+            "LARGEGOOD", cap_tier="large")
+        spec = presets.get("smallcap_momentum_liquid")["spec"]
+        res = run_screen(panels, spec, universe=uni)
+        assert res.empty
+
+    def test_smallcap_momentum_liquid_excludes_thin_liquidity(self):
+        """Same tier and momentum, but turnover_cr sits below the
+        stricter >=10 floor — proves the liquidity gate (not just the
+        tier gate) is doing real work too."""
+        from screener import presets
+        panels, uni = self._momentum_vs_laggard_universe(
+            "SMALLTHIN", cap_tier="small", turnover_cr=3.0)
+        spec = presets.get("smallcap_momentum_liquid")["spec"]
+        res = run_screen(panels, spec, universe=uni)
+        assert res.empty
 
 
 class TestResetButton:

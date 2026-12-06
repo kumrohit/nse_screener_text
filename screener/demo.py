@@ -101,6 +101,9 @@ def build_demo() -> tuple[dict[str, pd.DataFrame], pd.DataFrame, pd.Series]:
         "industry": ["Capital Goods", "IT", "Metals", "Retail",
                      "Chemicals", "Textiles", "Financials", "Media",
                      "Realty", "Services", "Power"],
+        "cap_tier": ["large", "large", "mid", "mid",
+                    "small", "small", "large", "mid",
+                    "small", "small", "mid"],
     })
     idx = panels["STEADY"].index
     bench = pd.Series(100 * np.cumprod(1 + np.full(len(idx), 0.0007)),

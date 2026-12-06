@@ -201,6 +201,15 @@ def _ex_sector(panel, c, i, symbol, sector_by_symbol):
     return ev, {"sector": sec}
 
 
+def _ex_cap_tier(panel, c, i, symbol, cap_tier_by_symbol):
+    tier = (cap_tier_by_symbol.get(symbol)
+           if cap_tier_by_symbol is not None else None)
+    if tier is None or pd.isna(tier):
+        return "market-cap tier unknown for this symbol", {}
+    ev = f"cap tier: {tier} (target: {', '.join(c['in'])})"
+    return ev, {"cap_tier": tier}
+
+
 def _ex_rs_percentile(panel, c, i, symbol, cross_section):
     if cross_section is None or symbol not in cross_section.index:
         return "cross-sectional data unavailable", {}
@@ -347,7 +356,8 @@ def explain_symbol(panel: pd.DataFrame, screen: dict,
                    symbol: str | None = None,
                    sector_by_symbol: pd.Series | None = None,
                    cross_section: dict[int, pd.DataFrame] | None = None,
-                   breadth: dict | None = None
+                   breadth: dict | None = None,
+                   cap_tier_by_symbol: pd.Series | None = None
                    ) -> list[dict]:
     """One evidence dict per condition, in screen order."""
     weekly = None
@@ -382,6 +392,11 @@ def explain_symbol(panel: pd.DataFrame, screen: dict,
             passed = evaluator.cond_sector(
                 panel, c, i, symbol=symbol, sector_by_symbol=sector_by_symbol)
             ev, vals = _ex_sector(panel, c, i, symbol, sector_by_symbol)
+        elif c["type"] == "cap_tier":
+            passed = evaluator.cond_cap_tier(
+                panel, c, i, symbol=symbol,
+                cap_tier_by_symbol=cap_tier_by_symbol)
+            ev, vals = _ex_cap_tier(panel, c, i, symbol, cap_tier_by_symbol)
         elif c["type"] == "breadth":
             passed = evaluator.cond_breadth(panel, c, i, breadth=breadth)
             ev, vals = _ex_breadth(panel, c, i, breadth)

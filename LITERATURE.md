@@ -658,6 +658,69 @@ during a sharp reversal.
 
 ---
 
+## 13. Size effect and cap-tier segmentation (ROADMAP Item 26)
+
+**Basis:** academic, two separately evidenced effects synthesized into
+one preset family — not a replication of a joint study, stated plainly
+below.
+
+**The size effect itself.** Banz (1981) is the foundational finding:
+smaller-market-cap firms earn higher average returns than the CAPM
+predicts, with the effect concentrated in the smallest firms. This is
+the motivation for treating large/mid/small cap as a segmentation axis
+at all, rather than screening the whole universe with one filter set.
+
+**Size × momentum interaction — the design driver for the three
+presets.** Hong, Lim & Stein (2000, "Bad News Travels Slowly") find
+that momentum profitability declines sharply with firm size and is
+strongest among smaller, low-analyst-coverage stocks — asymmetrically
+so for past losers (bad news travels slowly in names few analysts
+cover). This is the direct basis for this codebase's three cap-tier
+presets' differing designs:
+
+- `large_cap_quality_trend` (large cap): leans into trend/quality and
+  lower volatility rather than a momentum gate, since momentum itself
+  is weakest here.
+- `midcap_momentum_breakout` (mid cap): a moderate momentum/breakout
+  gate, reflecting mid cap's position between the other two tiers on
+  Hong-Lim-Stein's size gradient.
+- `smallcap_momentum_liquid` (small cap): a strong 12-1 momentum gate
+  (where the effect is strongest), paired with a stricter liquidity
+  floor than this preset family otherwise uses — small-cap momentum
+  comes with real thin-trading risk, not hypothetical.
+
+**India-specific evidence for the size effect.** Sehgal & Tripathi
+(2005, *Vision* 9(4), 27-42) find a strong size premium across six
+measures of company size in the top ~482 Indian firms, 1990-2003.
+Sobti (2018, *Vision* 22(1), 11-21) independently finds both size and
+value effects in a Fama-French-style decile sort of the Nifty 500
+universe, 1996-2016.
+
+**Caveat, stated plainly, not suppressed.** Vasishth & Sehgal (2021,
+*Asia-Pacific Financial Markets* 28(1), 101-119) revisit the Indian
+size effect on Nifty 200, 2005-2018, and find it significant — but
+**sensitive to market-cap drift**: firms once classed as mid/large
+later fall into the small-cap bucket, and the effect weakens
+considerably once size portfolios are rebuilt using the *changing*
+index membership each period rather than a fixed snapshot (it remains
+significant on a stable F&O-traded universe). The size premium is real
+in Indian data but not a fixed, universe-membership-independent
+constant — this codebase's own `cap_tier` classification is itself
+drawn from NSE's periodically-reconstituted Nifty 100/Midcap
+150/Smallcap 250 lists, so the same membership-drift sensitivity
+applies directly to these three presets, not just to the papers.
+
+**No India-specific study was located combining size and momentum
+together.** Hong-Lim-Stein is a US study; the India size-effect papers
+above (Sehgal & Tripathi 2005, Sobti 2018, Vasishth & Sehgal 2021) do
+not test momentum jointly with size. Stated plainly: the three presets'
+differing designs are this project's own synthesis of two separately
+evidenced effects (US size×momentum interaction + India-specific size
+premium), not a replication of one study that tested both together on
+Indian data. That is exactly what this project's cohort tracking is for.
+
+---
+
 ## Annotation policy for the 11 remaining existing presets
 
 Not every existing preset maps to one of the eight families above by
@@ -722,6 +785,17 @@ the source they cite back to.
   Composite Momentum Measures." *Journal of Banking & Finance* — reviewed
   and declined for family #12 (see the honest-decline note there); its
   own results independently confirm information discreteness.
+- Banz, R. W. (1981). "The Relationship Between Return and Market Value
+  of Common Stocks." *Journal of Financial Economics* 9(1), 3-18.
+- Hong, H., Lim, T. & Stein, J. C. (2000). "Bad News Travels Slowly: Size,
+  Analyst Coverage, and the Profitability of Momentum Strategies."
+  *Journal of Finance* 55(1), 265-295.
+- Sehgal, S. & Tripathi, V. (2005). "Size Effect in Indian Stock Market:
+  Some Empirical Evidence." *Vision* 9(4), 27-42.
+- Sobti, N. (2018). "Does Size, Value and Seasonal Effects Still Persist
+  in Indian Equity Markets?" *Vision* 22(1), 11-21.
+- Vasishth, V. & Sehgal, S. (2021). "Size Effect in Indian Equity Market:
+  Myth or Reality?" *Asia-Pacific Financial Markets* 28(1), 101-119.
 
 ## Non-goals stated plainly
 

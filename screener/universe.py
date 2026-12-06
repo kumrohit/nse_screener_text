@@ -58,6 +58,44 @@ def _fetch_csv(url: str, ufile, timeout: int = 30) -> pd.DataFrame:
     return pd.read_csv(io.StringIO(resp.text))
 
 
+def _fetch_cap_tier_map(force_refresh: bool) -> dict[str, str]:
+    """{symbol: "large"|"mid"|"small"} from NSE's own Nifty 100/Midcap
+    150/Smallcap 250 constituent lists (see config.CAP_TIER_URLS for the
+    SEBI-circular basis). Each tier's raw CSV is cached separately, same
+    offline-fallback convention as every other fetch here — a single
+    tier's fetch failing (with a cached copy available) doesn't take
+    down the whole map, it just serves that tier's last-known list.
+    Symbols not found in any of the three lists get no entry (the
+    caller treats that as NaN — fail-safe, not guessed, same posture as
+    every other optional classification in this codebase)."""
+    tier_map: dict[str, str] = {}
+    for tier, url in config.CAP_TIER_URLS.items():
+        ufile = config.cap_tier_cache_file(tier)
+        if ufile.exists() and not force_refresh:
+            raw = pd.read_csv(ufile)
+        else:
+            try:
+                raw = _fetch_csv(url, ufile)
+            except Exception as exc:  # noqa: BLE001
+                if ufile.exists():
+                    print(f"[universe] {tier}-cap list refresh failed "
+                         f"({exc}); using cached list", file=sys.stderr)
+                    raw = pd.read_csv(ufile)
+                else:
+                    print(f"[universe] {tier}-cap list fetch failed "
+                         f"({exc}) and no cached copy exists; cap_tier "
+                         f"will be NaN for this tier", file=sys.stderr)
+                    continue
+            else:
+                raw.columns = [c.strip() for c in raw.columns]
+                ufile.parent.mkdir(parents=True, exist_ok=True)
+                raw.to_csv(ufile, index=False)
+        raw.columns = [c.strip() for c in raw.columns]
+        for sym in raw["Symbol"].astype(str).str.strip():
+            tier_map[sym] = tier
+    return tier_map
+
+
 def _fetch_nifty500(force_refresh: bool, ufile) -> pd.DataFrame:
     if ufile.exists() and not force_refresh:
         return pd.read_csv(ufile)
@@ -75,10 +113,13 @@ def _fetch_nifty500(force_refresh: bool, ufile) -> pd.DataFrame:
         ) from exc
 
     raw.columns = [c.strip().lower().replace(" ", "_") for c in raw.columns]
+    cap_tier_map = _fetch_cap_tier_map(force_refresh)
+    symbols = raw["symbol"].str.strip()
     df = pd.DataFrame({
-        "symbol": raw["symbol"].str.strip(),
+        "symbol": symbols,
         "name": raw["company_name"].str.strip(),
         "industry": raw.get("industry", pd.Series(dtype=str)),
+        "cap_tier": symbols.map(cap_tier_map),
     })
     df["yf_ticker"] = df["symbol"] + config.YF_SUFFIX
     ufile.parent.mkdir(parents=True, exist_ok=True)
@@ -114,6 +155,7 @@ def _fetch_nse_full(force_refresh: bool, ufile) -> pd.DataFrame:
         "symbol": eq["SYMBOL"].astype(str).str.strip(),
         "name": eq["NAME OF COMPANY"].astype(str).str.strip(),
         "industry": pd.Series(dtype=str, index=eq.index),
+        "cap_tier": pd.Series(dtype=str, index=eq.index),
     })
     df["yf_ticker"] = df["symbol"] + config.YF_SUFFIX
     ufile.parent.mkdir(parents=True, exist_ok=True)
@@ -148,6 +190,7 @@ def _fetch_nse_etf(force_refresh: bool, ufile) -> pd.DataFrame:
         "symbol": sub["Symbol"],
         "name": sub["SecurityName"].astype(str).str.strip(),
         "industry": pd.Series(dtype=str, index=sub.index),
+        "cap_tier": pd.Series(dtype=str, index=sub.index),
     })
     df["yf_ticker"] = df["symbol"] + config.YF_SUFFIX
     ufile.parent.mkdir(parents=True, exist_ok=True)

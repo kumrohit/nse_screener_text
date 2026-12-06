@@ -358,6 +358,15 @@ def _vec_sector(panel, c, symbol, sector_by_symbol):
     return pd.Series(val, index=panel.index)
 
 
+def _vec_cap_tier(panel, c, symbol, cap_tier_by_symbol):
+    if cap_tier_by_symbol is None or symbol is None:
+        raise RuntimeError(
+            "cap_tier condition requires universe metadata.")
+    tier = cap_tier_by_symbol.get(symbol)
+    val = bool(tier is not None and pd.notna(tier) and tier in c["in"])
+    return pd.Series(val, index=panel.index)
+
+
 _CHEAP_DISPATCH = {
     "compare": _vec_compare, "range": _vec_range, "change": _vec_change,
     "trend": _vec_trend, "cross": _vec_cross, "proximity": _vec_proximity,
@@ -408,7 +417,8 @@ def _stride_cross_section_series(panel: pd.DataFrame, c: dict, ctype: str,
 
 
 # ------------------------------------------------------------ per-symbol signal
-def _condition_series(panel, c, *, symbol, sector_by_symbol, benchmark,
+def _condition_series(panel, c, *, symbol, sector_by_symbol,
+                      cap_tier_by_symbol, benchmark,
                       weekly_cache, stride, dates_grid, cs_grid,
                       breadth_df=None) -> pd.Series:
     ctype = c["type"]
@@ -423,6 +433,8 @@ def _condition_series(panel, c, *, symbol, sector_by_symbol, benchmark,
         return _vec_rel_strength(panel, c, benchmark)
     if ctype == "sector":
         return _vec_sector(panel, c, symbol, sector_by_symbol)
+    if ctype == "cap_tier":
+        return _vec_cap_tier(panel, c, symbol, cap_tier_by_symbol)
     if ctype == "breadth":
         return _vec_breadth(panel, c, breadth_df)
     if ctype in EXPENSIVE_SYMBOL_TYPES:
@@ -433,12 +445,14 @@ def _condition_series(panel, c, *, symbol, sector_by_symbol, benchmark,
     return _CHEAP_DISPATCH[ctype](panel, c)
 
 
-def _symbol_signal(panel, screen, *, symbol, sector_by_symbol, benchmark,
+def _symbol_signal(panel, screen, *, symbol, sector_by_symbol,
+                  cap_tier_by_symbol=None, benchmark,
                   stride, dates_grid, cs_grid, breadth_df=None) -> pd.Series:
     weekly_cache: dict = {}
     series_list = [
         _condition_series(panel, c, symbol=symbol,
                           sector_by_symbol=sector_by_symbol,
+                          cap_tier_by_symbol=cap_tier_by_symbol,
                           benchmark=benchmark, weekly_cache=weekly_cache,
                           stride=stride, dates_grid=dates_grid,
                           cs_grid=cs_grid, breadth_df=breadth_df)
@@ -717,6 +731,9 @@ def backtest_spec(panels: dict[str, pd.DataFrame],
     screen = dsl.validate(_copy.deepcopy(screen))
     sector_by_symbol = (universe.set_index("symbol")["industry"]
                         if universe is not None else pd.Series(dtype=str))
+    cap_tier_by_symbol = (universe.set_index("symbol")["cap_tier"]
+                          if universe is not None
+                          and "cap_tier" in universe.columns else None)
     symbols = list(panels.keys())
 
     windows_needed = {int(c.get("window", 63))
@@ -744,6 +761,7 @@ def backtest_spec(panels: dict[str, pd.DataFrame],
         try:
             sig = _symbol_signal(panel, screen, symbol=sym,
                                 sector_by_symbol=sector_by_symbol,
+                                cap_tier_by_symbol=cap_tier_by_symbol,
                                 benchmark=benchmark, stride=stride,
                                 dates_grid=dates_grid, cs_grid=cs_grid,
                                 breadth_df=breadth_df)
@@ -844,6 +862,9 @@ def verify_vectorizer_consistency(panels: dict[str, pd.DataFrame],
     screen = dsl.validate(_copy.deepcopy(screen))
     sector_by_symbol = (universe.set_index("symbol")["industry"]
                         if universe is not None else pd.Series(dtype=str))
+    cap_tier_by_symbol = (universe.set_index("symbol")["cap_tier"]
+                          if universe is not None
+                          and "cap_tier" in universe.columns else None)
     has_expensive = any(
         c["type"] in EXPENSIVE_SYMBOL_TYPES | EXPENSIVE_CROSS_TYPES
         for c in screen["conditions"])
@@ -884,16 +905,19 @@ def verify_vectorizer_consistency(panels: dict[str, pd.DataFrame],
 
         sig = _symbol_signal(panel, screen, symbol=sym,
                             sector_by_symbol=sector_by_symbol,
+                            cap_tier_by_symbol=cap_tier_by_symbol,
                             benchmark=benchmark, stride=stride,
                             dates_grid=dates_grid, cs_grid=cs_grid,
                             breadth_df=breadth_df)
         vec_val = bool(sig.loc[date])
         as_of = str(date.date())
-        _sec_ctx, cross_ctx, breadth_ctx = evaluator._cross_sectional_context(
-            screen, panels, universe, as_of)
+        _sec_ctx, _cap_ctx, cross_ctx, breadth_ctx = (
+            evaluator._cross_sectional_context(
+                screen, panels, universe, as_of))
         eval_val = evaluator.evaluate_symbol(
             panel, screen, as_of, benchmark=benchmark, symbol=sym,
-            sector_by_symbol=sector_by_symbol, cross_section=cross_ctx,
+            sector_by_symbol=sector_by_symbol,
+            cap_tier_by_symbol=cap_tier_by_symbol, cross_section=cross_ctx,
             breadth=breadth_ctx)
         checked += 1
         if vec_val != eval_val:

@@ -50,6 +50,10 @@ Additional condition types:
 - {"type":"rel_strength","window":N,"op":OP,"value_pct":N}
 - {"type":"sector","in":[SECTOR,...]} — SECTOR must be one of the exact
   strings below; never invent one.
+- {"type":"cap_tier","in":[TIER,...]} — TIER must be one of: large, mid,
+  small (market-cap tier: large = NSE Nifty 100 constituents, mid = Nifty
+  Midcap 150, small = Nifty Smallcap 250). Only meaningful on the nifty500
+  universe; never invent other tier names.
 - {"type":"rs_percentile","window":N,"basis":"return"|"mom_12_1","op":OP,
   "value":N} — the stock ranked as a percentile (0-100) across the whole
   universe on the as-of date. basis "return" (default): the stock's own
@@ -124,6 +128,13 @@ Canonical vocabulary (ALWAYS use these mappings):
   "banks"/"financials"/"NBFC" -> "Financial Services") ->
   {"type":"sector","in":[SECTOR]}. If the sector adjective does not
   clearly match one of the allowed strings, refuse — do not guess.
+- "large cap stocks" / "large-cap" / "bluechip" / "blue-chip" ->
+  {"type":"cap_tier","in":["large"]}
+- "mid cap stocks" / "midcap" / "mid-cap" -> {"type":"cap_tier","in":["mid"]}
+- "small cap stocks" / "smallcap" / "small-cap" ->
+  {"type":"cap_tier","in":["small"]}
+  (these combine freely with any other condition, e.g. "small cap momentum
+  stocks" -> cap_tier small AND whatever momentum condition applies)
 - "RS above N" / "relative strength percentile above N" / "outranking
   N% of the market" -> {"type":"rs_percentile","window":63,"op":">=",
   "value":N}

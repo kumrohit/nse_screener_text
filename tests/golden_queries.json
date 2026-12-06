@@ -608,5 +608,57 @@
       "as_of": "latest"
     },
     "note": "same construction as \"steady gainers\" - phrasing variant, must map identically"
+  },
+  {
+    "query": "large cap stocks",
+    "expected": {
+      "logic": "AND",
+      "conditions": [
+        {
+          "type": "cap_tier",
+          "in": ["large"]
+        }
+      ],
+      "as_of": "latest"
+    },
+    "note": "ROADMAP Item 26 - cap-tier segmentation vocabulary"
+  },
+  {
+    "query": "mid cap stocks in an uptrend",
+    "expected": {
+      "logic": "AND",
+      "conditions": [
+        {
+          "type": "cap_tier",
+          "in": ["mid"]
+        },
+        {
+          "type": "trend",
+          "direction": "up"
+        }
+      ],
+      "as_of": "latest"
+    },
+    "note": "ROADMAP Item 26 - cap_tier combines freely with any other condition"
+  },
+  {
+    "query": "small cap momentum stocks",
+    "expected": {
+      "logic": "AND",
+      "conditions": [
+        {
+          "type": "cap_tier",
+          "in": ["small"]
+        },
+        {
+          "type": "rs_percentile",
+          "basis": "mom_12_1",
+          "op": ">=",
+          "value": 80
+        }
+      ],
+      "as_of": "latest"
+    },
+    "note": "ROADMAP Item 26 - \"momentum stocks\" maps to the 12-1 momentum-leaders vocabulary"
   }
 ]

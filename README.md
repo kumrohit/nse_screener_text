@@ -217,7 +217,9 @@ the ETF universe carries sector/industry data (NSE's raw listings don't
 have a classification the way the Nifty 500 index does), so a
 sector-based screen on either warns loudly instead of silently matching
 nothing, and the two sector-dependent presets hide themselves from the
-dropdown when either is active. The universe dropdown itself is hidden
+dropdown when either is active. The same applies to market-cap tier
+(`cap_tier`) — large/mid/small classification only exists on Nifty 500,
+so the three cap-tier presets are likewise Nifty-500-only. The universe dropdown itself is hidden
 until a second universe is actually backfilled (`--universe nse_full`
 or `--universe nse_etf` on `backfill`, see below). Switching resets any
 in-progress screen; the first switch to a universe in a given server
@@ -317,6 +319,7 @@ python -m screener.cli pairs export --method cointegration --out pairs_signals.c
 | "flat base" | 20-bar range ≤ 12% within 15% of the 52-week high |
 | "gapped up" / "gapped down" | open ≥2% away from the prior close, within last 3 bars |
 | "IT stocks" / "in the Healthcare sector" | exact Nifty 500 industry classification match |
+| "large cap stocks" / "mid cap stocks" / "small cap stocks" | SEBI-circular market-cap tier (Nifty 100 / Midcap 150 / Smallcap 250 constituent lists) — nifty500 only, see [LITERATURE.md §13](LITERATURE.md) |
 | "RS above 80" | stock's 3-month return ranks in the 80th percentile of the universe |
 | "market leaders" / "top sector" | stock's sector is in the top 3 by 3-month equal-weight momentum |
 | "lagging sector" | stock's sector is in the bottom 3 by 3-month equal-weight momentum |

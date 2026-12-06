@@ -217,6 +217,9 @@ def cmd_screen(args) -> None:
     warning = evaluator.sector_data_gap_warning(spec, uni)
     if warning:
         print(f"WARNING: {warning}")
+    cap_tier_warning = evaluator.cap_tier_data_gap_warning(spec, uni)
+    if cap_tier_warning:
+        print(f"WARNING: {cap_tier_warning}")
     panels = _panels(universe_id)
     latest = data_ingest.assert_fresh_panels(panels)
     result = evaluator.run_screen(
@@ -267,6 +270,9 @@ def cmd_backtest(args) -> None:
     warning = evaluator.sector_data_gap_warning(spec, uni)
     if warning:
         print(f"WARNING: {warning}")
+    cap_tier_warning = evaluator.cap_tier_data_gap_warning(spec, uni)
+    if cap_tier_warning:
+        print(f"WARNING: {cap_tier_warning}")
     panels = _panels(universe_id)
     data_ingest.assert_fresh_panels(panels)
     result = bt.backtest_spec(

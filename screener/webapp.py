@@ -278,8 +278,9 @@ def _run_screen(spec: dict) -> dict:
     spec_h = dsl.spec_hash(spec)
     prior_run = _find_prior_run(spec_h)
 
-    sector_by_symbol, cross_section, breadth = evaluator._cross_sectional_context(
-        spec, st["panels"], st["universe"], as_of)
+    sector_by_symbol, cap_tier_by_symbol, cross_section, breadth = (
+        evaluator._cross_sectional_context(
+            spec, st["panels"], st["universe"], as_of))
 
     for sym, panel in st["panels"].items():
         i = evaluator._row_at(panel, as_of)
@@ -297,7 +298,7 @@ def _run_screen(spec: dict) -> dict:
         evidence = explain.explain_symbol(
             panel, spec, as_of, benchmark=st["benchmark"], symbol=sym,
             sector_by_symbol=sector_by_symbol, cross_section=cross_section,
-            breadth=breadth)
+            breadth=breadth, cap_tier_by_symbol=cap_tier_by_symbol)
         n_passed = sum(e["passed"] for e in evidence)
         matched = (n_passed == len(evidence) if logic == "AND"
                    else n_passed > 0)
@@ -340,18 +341,20 @@ def _run_screen(spec: dict) -> dict:
     near_misses.sort(key=lambda r: -r["conditions_passed"])
 
     diff = _compute_diff(prior_run, matches, st, spec, as_of,
-                         sector_by_symbol, cross_section, breadth)
+                         sector_by_symbol, cross_section, breadth,
+                         cap_tier_by_symbol)
 
     _log_run(spec, st["as_of"] if as_of == "latest" else as_of,
              {"matched": len(matches), "evaluated": evaluated}, matches,
              spec_h, st["universe_id"])
     sector_warning = evaluator.sector_data_gap_warning(spec, st["universe"])
+    cap_tier_warning = evaluator.cap_tier_data_gap_warning(spec, st["universe"])
     return {
         "english": dsl.describe(spec),
         "spec": spec,
         "as_of": st["as_of"] if as_of == "latest" else as_of,
         "mode": st["mode"],
-        "warnings": [sector_warning] if sector_warning else [],
+        "warnings": [w for w in (sector_warning, cap_tier_warning) if w],
         "stats": {"universe": len(st["panels"]),
                   "liquidity_excluded": liquidity_excluded,
                   "evaluated": evaluated,
@@ -588,7 +591,8 @@ def backtest_endpoint(body: BacktestIn):
     result["horizons"] = {str(h): v for h, v in result["horizons"].items()}
     result["mode"] = st["mode"]
     sector_warning = evaluator.sector_data_gap_warning(spec, st["universe"])
-    result["warnings"] = [sector_warning] if sector_warning else []
+    cap_tier_warning = evaluator.cap_tier_data_gap_warning(spec, st["universe"])
+    result["warnings"] = [w for w in (sector_warning, cap_tier_warning) if w]
     _log_backtest(body, result, st["universe_id"])
     return result
 
@@ -838,12 +842,13 @@ def chart(body: ChartIn):
         return JSONResponse(
             {"error": "no data as of this date"}, status_code=422)
 
-    sector_by_symbol, cross_section, breadth = evaluator._cross_sectional_context(
-        spec, st["panels"], st["universe"], as_of)
+    sector_by_symbol, cap_tier_by_symbol, cross_section, breadth = (
+        evaluator._cross_sectional_context(
+            spec, st["panels"], st["universe"], as_of))
     evidence = explain.explain_symbol(
         panel, spec, as_of, benchmark=st["benchmark"], symbol=body.symbol,
-        sector_by_symbol=sector_by_symbol, cross_section=cross_section,
-        breadth=breadth)
+        sector_by_symbol=sector_by_symbol, cap_tier_by_symbol=cap_tier_by_symbol,
+        cross_section=cross_section, breadth=breadth)
     return _chart_payload(panel, spec, evidence, i)
 
 
@@ -965,7 +970,7 @@ def _data_quality_flags(panel: pd.DataFrame, i: int, store_as_of: str
 
 def _compute_diff(prior_run: dict | None, matches: list, st: dict,
                   spec: dict, as_of: str, sector_by_symbol, cross_section,
-                  breadth=None) -> dict | None:
+                  breadth=None, cap_tier_by_symbol=None) -> dict | None:
     """"What changed since last run" (ROADMAP Item 5): symbols new to
     the match set, and symbols that dropped out — re-explained against
     *current* data so the UI can show exactly which condition now
@@ -992,7 +997,7 @@ def _compute_diff(prior_run: dict | None, matches: list, st: dict,
         ev = explain.explain_symbol(
             panel, spec, as_of, benchmark=st["benchmark"], symbol=sym,
             sector_by_symbol=sector_by_symbol, cross_section=cross_section,
-            breadth=breadth)
+            breadth=breadth, cap_tier_by_symbol=cap_tier_by_symbol)
         failing = [e["description"] for e in ev if not e["passed"]]
         dropped_detail.append({
             "symbol": sym,
@@ -1213,11 +1218,13 @@ def watchlist_list():
         i = evaluator._row_at(panel, "latest")
         current_close = float(panel["close"].iloc[i])
         fresh_spec = {**entry["spec"], "as_of": "latest"}
-        sector_by_symbol, cross_section, breadth = evaluator._cross_sectional_context(
-            fresh_spec, st["panels"], st["universe"], "latest")
+        sector_by_symbol, cap_tier_by_symbol, cross_section, breadth = (
+            evaluator._cross_sectional_context(
+                fresh_spec, st["panels"], st["universe"], "latest"))
         still_holds = evaluator.evaluate_symbol(
             panel, fresh_spec, "latest", benchmark=st["benchmark"],
             symbol=entry["symbol"], sector_by_symbol=sector_by_symbol,
+            cap_tier_by_symbol=cap_tier_by_symbol,
             cross_section=cross_section, breadth=breadth)
         row.update(
             current_close=round(current_close, 2),

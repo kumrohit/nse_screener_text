@@ -180,6 +180,22 @@ def cond_sector(panel, c, i, symbol: str | None = None,
     return sec in c["in"]
 
 
+def cond_cap_tier(panel, c, i, symbol: str | None = None,
+                 cap_tier_by_symbol: pd.Series | None = None) -> bool:
+    """Market-cap tier (large/mid/small, SEBI-circular basis — see
+    dsl.KNOWN_CAP_TIERS) — nifty500-only, NaN (fails closed) for any
+    universe without the classification, same posture as cond_sector."""
+    if cap_tier_by_symbol is None or symbol is None:
+        raise RuntimeError(
+            "cap_tier condition requires universe metadata. Run "
+            "`python -m screener.cli backfill` (or pass universe=... to "
+            "run_screen) so cap-tier classifications are available.")
+    tier = cap_tier_by_symbol.get(symbol)
+    if tier is None or pd.isna(tier):
+        return False
+    return tier in c["in"]
+
+
 def cond_rs_percentile(panel, c, i, symbol: str | None = None,
                        cross_section: pd.DataFrame | None = None) -> bool:
     if cross_section is None:
@@ -352,6 +368,12 @@ _CROSS_SECTION_WINDOWED_TYPES = ("rs_percentile", "sector_rank",
 # `sector_data_gap_warning`.
 SECTOR_DEPENDENT_TYPES = {"sector", "sector_rank"}
 
+# Market-cap tier (large/mid/small, SEBI-circular basis) — nifty500-only,
+# same reasoning as SECTOR_DEPENDENT_TYPES above: nse_full/nse_etf carry
+# no cap-tier classification at all (a strict partition of the official
+# Nifty 500 index, not derivable from NSE's raw equity/ETF listings).
+CAP_TIER_DEPENDENT_TYPES = {"cap_tier"}
+
 
 def sector_data_gap_warning(screen: dict,
                             universe: pd.DataFrame | None) -> str | None:
@@ -371,6 +393,20 @@ def sector_data_gap_warning(screen: dict,
     return ("This universe has no sector/industry classification data, "
            "so sector-based conditions in this screen can never match "
            "(not because nothing currently qualifies).")
+
+
+def cap_tier_data_gap_warning(screen: dict,
+                              universe: pd.DataFrame | None) -> str | None:
+    """Same reasoning as `sector_data_gap_warning`, for `cap_tier`."""
+    if universe is None or "cap_tier" not in universe.columns:
+        return None
+    uses_cap_tier = any(c.get("type") in CAP_TIER_DEPENDENT_TYPES
+                        for c in screen.get("conditions", []))
+    if not uses_cap_tier or universe["cap_tier"].notna().any():
+        return None
+    return ("This universe has no market-cap-tier classification data, "
+           "so cap_tier conditions in this screen can never match (not "
+           "because nothing currently qualifies).")
 
 # weekly trend uses the weekly panel's own EMA set
 def _weekly_trend(wpanel, c, i) -> bool:
@@ -402,7 +438,8 @@ def evaluate_symbol(panel: pd.DataFrame, screen: dict,
                     symbol: str | None = None,
                     sector_by_symbol: pd.Series | None = None,
                     cross_section: dict[int, pd.DataFrame] | None = None,
-                    breadth: dict | None = None
+                    breadth: dict | None = None,
+                    cap_tier_by_symbol: pd.Series | None = None
                     ) -> bool:
     from . import indicators
 
@@ -426,6 +463,9 @@ def evaluate_symbol(panel: pd.DataFrame, screen: dict,
         if c["type"] == "sector":
             return cond_sector(panel, c, i, symbol=symbol,
                                sector_by_symbol=sector_by_symbol)
+        if c["type"] == "cap_tier":
+            return cond_cap_tier(panel, c, i, symbol=symbol,
+                                 cap_tier_by_symbol=cap_tier_by_symbol)
         if c["type"] == "breadth":
             return cond_breadth(panel, c, i, breadth=breadth)
         if c["type"] in _CROSS_SECTION_WINDOWED_TYPES:
@@ -443,19 +483,23 @@ def evaluate_symbol(panel: pd.DataFrame, screen: dict,
 
 def _cross_sectional_context(screen: dict, panels: dict[str, pd.DataFrame],
                              universe: pd.DataFrame | None, as_of):
-    """Sector lookup + the cross-sectional pre-pass + market breadth,
-    computed once per screen (not per symbol) — the structural change
-    that makes `sector`/`rs_percentile`/`sector_rank`/`breadth`
-    conditions affordable. Returns (sector_by_symbol, cross_section,
-    breadth) — breadth is a single dict (a screen-wide scalar, not
-    per-symbol/per-window like `cross_section`), None unless a
-    `breadth` condition is actually present."""
+    """Sector lookup + cap-tier lookup + the cross-sectional pre-pass +
+    market breadth, computed once per screen (not per symbol) — the
+    structural change that makes `sector`/`cap_tier`/`rs_percentile`/
+    `sector_rank`/`breadth` conditions affordable. Returns
+    (sector_by_symbol, cap_tier_by_symbol, cross_section, breadth) —
+    breadth is a single dict (a screen-wide scalar, not per-symbol/
+    per-window like `cross_section`), None unless a `breadth` condition
+    is actually present."""
     breadth = None
     if any(c["type"] == "breadth" for c in screen["conditions"]):
         from . import cross_section as cs_mod
         breadth = cs_mod.compute_breadth(panels, as_of)
     sector_by_symbol = (universe.set_index("symbol")["industry"]
                         if universe is not None else None)
+    cap_tier_by_symbol = (universe.set_index("symbol")["cap_tier"]
+                          if universe is not None
+                          and "cap_tier" in universe.columns else None)
     windows = {int(c.get("window", 63)) for c in screen["conditions"]
               if c["type"] in _CROSS_SECTION_WINDOWED_TYPES}
     cross_section = {}
@@ -464,7 +508,7 @@ def _cross_sectional_context(screen: dict, panels: dict[str, pd.DataFrame],
         cross_section = {w: cs_mod.build_cross_section(panels, universe,
                                                         as_of, w)
                          for w in windows}
-    return sector_by_symbol, cross_section, breadth
+    return sector_by_symbol, cap_tier_by_symbol, cross_section, breadth
 
 
 def run_screen(panels: dict[str, pd.DataFrame], screen: dict,
@@ -472,8 +516,8 @@ def run_screen(panels: dict[str, pd.DataFrame], screen: dict,
                min_turnover_cr: float = 0.0,
                benchmark: pd.Series | None = None) -> pd.DataFrame:
     as_of = screen.get("as_of", "latest")
-    sector_by_symbol, cross_section, breadth = _cross_sectional_context(
-        screen, panels, universe, as_of)
+    sector_by_symbol, cap_tier_by_symbol, cross_section, breadth = (
+        _cross_sectional_context(screen, panels, universe, as_of))
     rows = []
     for sym, panel in panels.items():
         last = panel.iloc[-1]
@@ -484,7 +528,8 @@ def run_screen(panels: dict[str, pd.DataFrame], screen: dict,
             continue
         if evaluate_symbol(panel, screen, as_of, benchmark=benchmark,
                            symbol=sym, sector_by_symbol=sector_by_symbol,
-                           cross_section=cross_section, breadth=breadth):
+                           cross_section=cross_section, breadth=breadth,
+                           cap_tier_by_symbol=cap_tier_by_symbol):
             rows.append({
                 "symbol": sym,
                 "close": round(last["close"], 2),

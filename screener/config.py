@@ -79,6 +79,17 @@ def fno_list_file() -> Path:
     return DATA_DIR / "fno_eligible.csv"
 
 
+def cap_tier_cache_file(tier: str) -> Path:
+    """Market-cap tier segmentation (large/mid/small — SEBI's rank-based
+    classification via NSE's own Nifty 100/Midcap 150/Smallcap 250
+    constituent lists). nifty500-specific, not a registered universe of
+    its own (large+mid+small is a partition of the stocks nifty500
+    already tracks) — cached alongside nifty500's own universe file,
+    one raw CSV per tier, same offline-fallback convention as every
+    other NSE fetch in this module."""
+    return universe_dir(DEFAULT_UNIVERSE) / f"cap_tier_{tier}.csv"
+
+
 # Kept as plain attributes (not just the functions above) so existing
 # `monkeypatch.setattr(config, "PRICE_STORE", ...)`-style test fixtures
 # keep working unchanged — the functions defer to these for the default
@@ -120,6 +131,18 @@ YF_SUFFIX = ".NS"
 NIFTY500_URL = (
     "https://archives.nseindia.com/content/indices/ind_nifty500list.csv"
 )
+# Market-cap tier segmentation (large/mid/small) — SEBI circular
+# SEBI/HO/IMD/DF3/CIR/P/2017/114 (6 Oct 2017): large cap = top 100
+# companies by full market capitalization, mid cap = next 150 (rank
+# 101-250), small cap = next 250 (rank 251-500), AMFI-ranked
+# semi-annually. NSE's own Nifty 100 / Nifty Midcap 150 / Nifty
+# Smallcap 250 indices directly implement this scheme — same archive
+# URL family as NIFTY500_URL above.
+CAP_TIER_URLS = {
+    "large": "https://archives.nseindia.com/content/indices/ind_nifty100list.csv",
+    "mid": "https://archives.nseindia.com/content/indices/ind_niftymidcap150list.csv",
+    "small": "https://archives.nseindia.com/content/indices/ind_niftysmallcap250list.csv",
+}
 # Liquidity gate: 20-day median turnover (crores INR). Nifty 500 is already
 # liquid, but this guards against data glitches producing near-zero volume.
 MIN_MEDIAN_TURNOVER_CR = 0.5

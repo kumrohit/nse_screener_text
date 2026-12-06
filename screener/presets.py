@@ -28,7 +28,7 @@ same fail-fast posture as `dsl.validate()` on the spec).
 from __future__ import annotations
 
 from . import dsl, universes
-from .evaluator import SECTOR_DEPENDENT_TYPES
+from .evaluator import CAP_TIER_DEPENDENT_TYPES, SECTOR_DEPENDENT_TYPES
 
 STATUS_ACTIVE = "active"
 STATUS_ARCHIVED = "archived"
@@ -871,6 +871,116 @@ PRESETS: list[dict] = [
                       "presets already carry.",
         },
     },
+
+    # ------------------------------------------------------ cap-tier family
+    # ROADMAP Item 26 — see LITERATURE.md §13. nifty500-only (cap_tier is
+    # NaN elsewhere, see evaluator.cap_tier_data_gap_warning).
+    {
+        "id": "large_cap_quality_trend",
+        "name": "Large-cap quality trend",
+        "group": "Cap-tier specialized",
+        "description": "Large-cap (Nifty 100) names in a confirmed "
+                       "uptrend with calmer-than-typical volatility — "
+                       "trend/quality over aggressive momentum, since "
+                       "momentum itself is weakest among large caps.",
+        "spec": {"logic": "AND", "conditions": [
+            {"type": "cap_tier", "in": ["large"]},
+            {"type": "compare", "left": "close", "op": ">",
+             "right": "sma_50"},
+            {"type": "compare", "left": "sma_50", "op": ">",
+             "right": "sma_200"},
+            {"type": "atr_pct_percentile", "op": "<=", "value": 40}]},
+        "evidence": {
+            "basis": "academic",
+            "sources": ["Banz (1981)", "Hong, Lim & Stein (2000)"],
+            "finding": "Hong-Lim-Stein find momentum profitability "
+                       "declines sharply with firm size and is weakest "
+                       "among large, well-covered stocks (LITERATURE.md "
+                       "§13) — this preset leans into trend confirmation "
+                       "and lower volatility instead of a momentum gate, "
+                       "matching where the evidence says large caps "
+                       "actually behave differently from smaller ones.",
+            "caveat": "This is a trend/quality construction, not a "
+                      "backtested large-cap-specific strategy — the "
+                      "sma_50>sma_200 + low-ATR%-percentile combination "
+                      "is not itself independently evidenced, only the "
+                      "size-momentum relationship motivating the design "
+                      "choice is. No India study was located combining "
+                      "size and momentum together — see LITERATURE.md "
+                      "§13 for that gap stated plainly.",
+        },
+    },
+    {
+        "id": "midcap_momentum_breakout",
+        "name": "Mid-cap momentum breakout",
+        "group": "Cap-tier specialized",
+        "description": "Mid-cap (Nifty Midcap 150) names breaking out on "
+                       "volume with a relative-strength floor — a middle "
+                       "ground between the large-cap trend preset and "
+                       "the small-cap momentum preset.",
+        "spec": {"logic": "AND", "conditions": [
+            {"type": "cap_tier", "in": ["mid"]},
+            {"type": "breakout_resistance", "lookback": 5, "buffer_pct": 0},
+            {"type": "volume_spike", "min_ratio": 1.5},
+            {"type": "rs_percentile", "window": 63, "basis": "return",
+             "op": ">=", "value": 60}]},
+        "evidence": {
+            "basis": "academic",
+            "sources": ["Banz (1981)", "Hong, Lim & Stein (2000)"],
+            "finding": "Mid caps sit between the weak-momentum large-cap "
+                       "end and the strong-momentum small-cap end of "
+                       "Hong-Lim-Stein's size gradient (LITERATURE.md "
+                       "§13) — a moderate momentum/breakout gate reflects "
+                       "that middle position rather than either extreme.",
+            "caveat": "No dedicated academic study of this exact "
+                      "breakout+volume+RS combination on Indian mid-caps "
+                      "specifically — the size-momentum gradient motivating "
+                      "the design is US evidence; the India size-premium "
+                      "studies cited in LITERATURE.md §13 don't isolate a "
+                      "mid-cap tier the way NSE's own Nifty Midcap 150 does.",
+        },
+    },
+    {
+        "id": "smallcap_momentum_liquid",
+        "name": "Small-cap momentum (liquidity-screened)",
+        "group": "Cap-tier specialized",
+        "description": "Small-cap (Nifty Smallcap 250) names with "
+                       "top-quintile 12-1 momentum, gated by a stricter "
+                       "liquidity floor than this preset family would "
+                       "otherwise use — small-cap momentum is the "
+                       "strongest of the three tiers but also the most "
+                       "exposed to thin-trading risk.",
+        "spec": {"logic": "AND", "conditions": [
+            {"type": "cap_tier", "in": ["small"]},
+            {"type": "rs_percentile", "basis": "mom_12_1", "op": ">=",
+             "value": 80},
+            {"type": "range", "field": "turnover_cr", "min": 10}]},
+        "evidence": {
+            "basis": "academic",
+            "sources": ["Banz (1981)", "Hong, Lim & Stein (2000)",
+                       "Sehgal & Tripathi (2005)", "Sobti (2018)",
+                       "Vasishth & Sehgal (2021)"],
+            "finding": "Hong-Lim-Stein find momentum profitability "
+                       "strongest among smaller, low-analyst-coverage "
+                       "stocks, asymmetrically so for past losers "
+                       "(LITERATURE.md §13); Sehgal & Tripathi (2005) and "
+                       "Sobti (2018) separately find a size premium in "
+                       "Indian equities. The turnover_cr>=10 floor is "
+                       "stricter than momentum_12_1_leaders' own >=5 — "
+                       "small-cap thin-trading risk is real, not "
+                       "hypothetical, same reasoning nse_full's own "
+                       "stricter liquidity gate already documents.",
+            "caveat": "Vasishth & Sehgal (2021) find the Indian size "
+                      "premium sensitive to market-cap drift and not "
+                      "uniformly persistent once universe membership "
+                      "churns — stated plainly, not suppressed. No India "
+                      "study was located combining size and momentum "
+                      "together (LITERATURE.md §13); this preset's "
+                      "specific construction is this project's own "
+                      "synthesis of two separately evidenced effects, "
+                      "not a replication of a joint study.",
+        },
+    },
 ]
 
 # Which universes a preset is meaningful on (ROADMAP Item 15 follow-up).
@@ -879,14 +989,22 @@ PRESETS: list[dict] = [
 # actually carries sector/industry data (today: nifty500 only — nse_full's
 # raw NSE listing has none, see evaluator.sector_data_gap_warning). This
 # way a newly-added preset is tagged correctly automatically instead of
-# relying on someone remembering to set a field by hand.
+# relying on someone remembering to set a field by hand. `cap_tier`
+# follows the identical reasoning and restriction (nifty500-only — see
+# evaluator.cap_tier_data_gap_warning), so both checks are folded into
+# one generalized function rather than duplicated independently.
 _SECTOR_ONLY_UNIVERSES = (universes.DEFAULT_UNIVERSE,)
+_CAP_TIER_ONLY_UNIVERSES = (universes.DEFAULT_UNIVERSE,)
 
 
 def _preset_universes(spec: dict) -> list[str]:
-    uses_sector = any(c.get("type") in SECTOR_DEPENDENT_TYPES
-                      for c in spec.get("conditions", []))
-    ids = _SECTOR_ONLY_UNIVERSES if uses_sector else tuple(universes.UNIVERSES)
+    types_used = {c.get("type") for c in spec.get("conditions", [])}
+    uses_sector = bool(types_used & SECTOR_DEPENDENT_TYPES)
+    uses_cap_tier = bool(types_used & CAP_TIER_DEPENDENT_TYPES)
+    if uses_sector or uses_cap_tier:
+        ids = _SECTOR_ONLY_UNIVERSES if uses_sector else _CAP_TIER_ONLY_UNIVERSES
+    else:
+        ids = tuple(universes.UNIVERSES)
     return list(ids)
 
 

@@ -70,6 +70,7 @@ CONDITION_TYPES = {
     "sector", "rs_percentile", "sector_rank", "gap",
     "atr_pct_percentile", "breadth",
     "threshold_cross", "persistence", "divergence",
+    "cap_tier",
 }
 
 # divergence.oscillator — the oscillators a divergence check can compare
@@ -96,6 +97,13 @@ KNOWN_SECTORS = {
     "Oil Gas & Consumable Fuels", "Power", "Realty", "Services",
     "Telecommunication", "Textiles",
 }
+
+# Market-cap tier (SEBI circular SEBI/HO/IMD/DF3/CIR/P/2017/114, 6 Oct
+# 2017): large = top 100 by full market cap, mid = next 150 (rank
+# 101-250), small = next 250 (rank 251-500) — NSE's own Nifty 100/Midcap
+# 150/Smallcap 250 indices directly implement this. nifty500-only, same
+# posture as KNOWN_SECTORS (nse_full/nse_etf carry no classification).
+KNOWN_CAP_TIERS = {"large", "mid", "small"}
 
 CANDLE_PATTERNS = {
     "inside_bar", "nr7", "bullish_engulfing", "bearish_engulfing",
@@ -277,6 +285,16 @@ def validate(screen: dict) -> dict:
                 raise DSLValidationError(
                     f"divergence.oscillator must be one of "
                     f"{sorted(DIVERGENCE_OSCILLATORS)}")
+        elif ctype == "cap_tier":
+            _require(c, ["in"])
+            tiers = c["in"]
+            if not isinstance(tiers, list) or not tiers:
+                raise DSLValidationError("cap_tier.in must be a non-empty list")
+            unknown = [t for t in tiers if t not in KNOWN_CAP_TIERS]
+            if unknown:
+                raise DSLValidationError(
+                    f"cap_tier.in: unknown tier(s) {unknown}. "
+                    f"Must be one of {sorted(KNOWN_CAP_TIERS)}")
     return screen
 
 
@@ -421,6 +439,8 @@ def _append_condition(parts: list, c: dict) -> None:
             parts.append(
                 f"{c['kind']} divergence ({c['oscillator']}, confirmed "
                 f"pivots within last {c.get('lookback', 40)} bars)")
+        elif t == "cap_tier":
+            parts.append("market-cap tier in " + ", ".join(c["in"]))
         if c.get("timeframe") == "weekly" and parts:
             parts[-1] += " [weekly]"
 

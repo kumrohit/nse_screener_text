@@ -258,6 +258,83 @@ class TestNseFullUniverse:
         assert list(df["symbol"]) == ["CACHED"]
 
 
+class TestCapTierFetch:
+    """ROADMAP Item 26 — nifty500's cap_tier column is merged from NSE's
+    own Nifty 100/Midcap 150/Smallcap 250 constituent lists (see
+    config.CAP_TIER_URLS). A symbol in none of the three lists gets NaN,
+    not a guessed tier."""
+
+    def _fake_requests_get(self, nifty500_csv, large_csv, mid_csv,
+                           small_csv):
+        from screener import config as cfg
+
+        def _get(url, *a, **k):
+            class _Resp:
+                status_code = 200
+                def raise_for_status(self): pass
+            body = {
+                cfg.NIFTY500_URL: nifty500_csv,
+                cfg.CAP_TIER_URLS["large"]: large_csv,
+                cfg.CAP_TIER_URLS["mid"]: mid_csv,
+                cfg.CAP_TIER_URLS["small"]: small_csv,
+            }[url]
+            r = _Resp()
+            r.text = body
+            return r
+        return _get
+
+    def test_cap_tier_merged_from_three_index_lists(self, tmp_path,
+                                                     monkeypatch):
+        from screener import universe as uni_mod
+
+        nifty500_csv = (
+            "Symbol,Company Name,Industry\n"
+            "BIGCO,Big Company Ltd,IT\n"
+            "MEDCO,Mid Company Ltd,Metals\n"
+            "SMLCO,Small Company Ltd,Textiles\n"
+            "UNKCO,Unknown-Tier Company Ltd,Services\n"
+        )
+        large_csv = "Symbol,Company Name\nBIGCO,Big Company Ltd\n"
+        mid_csv = "Symbol,Company Name\nMEDCO,Mid Company Ltd\n"
+        small_csv = "Symbol,Company Name\nSMLCO,Small Company Ltd\n"
+
+        monkeypatch.setattr(
+            uni_mod.requests, "get",
+            self._fake_requests_get(nifty500_csv, large_csv, mid_csv,
+                                    small_csv))
+        monkeypatch.setattr(config, "DATA_DIR", tmp_path / "data")
+
+        ufile = tmp_path / "data" / "nifty500" / "universe.csv"
+        df = uni_mod._fetch_nifty500(force_refresh=True, ufile=ufile)
+        tiers = df.set_index("symbol")["cap_tier"]
+        assert tiers["BIGCO"] == "large"
+        assert tiers["MEDCO"] == "mid"
+        assert tiers["SMLCO"] == "small"
+        assert pd.isna(tiers["UNKCO"])
+
+    def test_nse_full_and_nse_etf_cap_tier_always_nan(self, tmp_path,
+                                                       monkeypatch):
+        from screener import universe as uni_mod
+
+        raw_csv = (
+            "SYMBOL,NAME OF COMPANY, SERIES, DATE OF LISTING, "
+            "PAID UP VALUE, MARKET LOT, ISIN NUMBER, FACE VALUE\n"
+            "FOO,Foo Limited,EQ,01-JAN-2000,10,1,INE000000001,10\n"
+        )
+
+        class _FakeResp:
+            status_code = 200
+            text = raw_csv
+            def raise_for_status(self): pass
+
+        monkeypatch.setattr(uni_mod.requests, "get",
+                            lambda *a, **k: _FakeResp())
+        df = uni_mod._fetch_nse_full(force_refresh=True,
+                                     ufile=tmp_path / "universe.csv")
+        assert "cap_tier" in df.columns
+        assert df["cap_tier"].isna().all()
+
+
 class TestNseEtfUniverse:
     def test_registered_as_an_equity_index_universe(self):
         u = universes.get("nse_etf")
