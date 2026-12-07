@@ -627,6 +627,97 @@ class TestHealthEndpoint:
         assert "config_hash" in j
 
 
+class TestDataUpdateEndpoint:
+    """ROADMAP Item 29 — the UI's own "update data" button: the same
+    incremental refresh `python -m screener.cli update` runs, started
+    and polled from the webapp instead of a terminal."""
+    client = TestClient(app)
+
+    def _reset(self):
+        from screener import universes, webapp
+        webapp._ACTIVE_UNIVERSE = universes.DEFAULT_UNIVERSE
+        webapp._state.clear()
+        with webapp._update_lock:
+            webapp._update_state.update(running=False, started_at=None,
+                                        finished_at=None, result=None,
+                                        error=None)
+
+    def test_refused_in_demo_mode(self, monkeypatch):
+        monkeypatch.setenv("SCREENER_FORCE_DEMO", "1")
+        r = self.client.post("/api/data/update")
+        assert r.status_code == 409
+        assert "demo mode" in r.json()["error"]
+
+    def test_refused_without_a_price_store(self):
+        # the session-wide fixture already points config.PRICE_STORE at
+        # a nonexistent path, and SCREENER_FORCE_DEMO is unset here.
+        r = self.client.post("/api/data/update")
+        assert r.status_code == 409
+        assert "backfill" in r.json()["error"]
+
+    def test_runs_in_background_and_reports_result(self, tmp_path, monkeypatch):
+        import time
+        from screener import config, data_ingest, panel_store, universe
+        store = tmp_path / "prices.parquet"
+        store.write_bytes(b"")  # only existence is checked before starting
+        monkeypatch.setattr(config, "PRICE_STORE", store)
+
+        fake_prices = pd.DataFrame({
+            "symbol": ["AAA", "AAA"],
+            "date": pd.to_datetime(["2026-01-01", "2026-01-02"]),
+            "open": [1.0, 1.0], "high": [1.0, 1.0], "low": [1.0, 1.0],
+            "close": [1.0, 1.0], "volume": [1, 1]})
+        monkeypatch.setattr(universe, "fetch_universe", lambda **k: pd.DataFrame())
+        monkeypatch.setattr(data_ingest, "incremental_update",
+                            lambda *a, **k: fake_prices)
+        monkeypatch.setattr(data_ingest, "fetch_benchmark", lambda **k: None)
+        monkeypatch.setattr(panel_store, "write_through", lambda *a, **k: None)
+        try:
+            r = self.client.post("/api/data/update")
+            assert r.status_code == 200
+            assert r.json() == {"started": True}
+
+            deadline = time.time() + 5
+            status = {"running": True}
+            while time.time() < deadline and status["running"]:
+                status = self.client.get("/api/data/update").json()
+                if status["running"]:
+                    time.sleep(0.05)
+            assert status["running"] is False
+            assert status["error"] is None
+            assert status["result"] == {"as_of": "2026-01-02", "symbols": 1}
+        finally:
+            self._reset()
+
+    def test_rejects_concurrent_start(self, tmp_path, monkeypatch):
+        import threading
+        import time
+        from screener import config, data_ingest, universe, webapp
+        store = tmp_path / "prices.parquet"
+        store.write_bytes(b"")
+        monkeypatch.setattr(config, "PRICE_STORE", store)
+
+        release = threading.Event()
+
+        def _slow_update(*a, **k):
+            release.wait(timeout=5)
+            raise RuntimeError("boom")
+        monkeypatch.setattr(universe, "fetch_universe", lambda **k: None)
+        monkeypatch.setattr(data_ingest, "incremental_update", _slow_update)
+        try:
+            r1 = self.client.post("/api/data/update")
+            assert r1.status_code == 200
+            r2 = self.client.post("/api/data/update")
+            assert r2.status_code == 409
+            assert "already running" in r2.json()["error"]
+        finally:
+            release.set()
+            deadline = time.time() + 5
+            while time.time() < deadline and webapp._update_state["running"]:
+                time.sleep(0.05)
+            self._reset()
+
+
 class TestUniverseEndpoints:
     """ROADMAP Item 15 Phase A: the webapp universe selector."""
     client = TestClient(app)
@@ -1522,6 +1613,9 @@ class TestCohortEndpoints:
         assert j["n_cohorts_total"] == 1
         for h in ("5", "20", "60"):
             assert j["horizons"][h]["insufficient"] is True
+        # ROADMAP Item 29 — the to-date row (same shape, same below-20-
+        # names suppression), independent of the fixed-horizon rows.
+        assert j["current"]["insufficient"] is True
         assert "survivorship_free_note" in j and \
             "survivorship-free" in j["survivorship_free_note"].lower()
         assert "replay" in j and j["replay"]["n_cohorts"] == 0

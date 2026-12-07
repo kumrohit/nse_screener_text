@@ -2280,6 +2280,156 @@ instead of single page on top of each other."
       returns to `/`. Zero console errors throughout. Test artifacts
       cleaned up afterward.
 
+## 29. Cohort scorecard — a bar-count-independent "current" row (2026-12-07)
+
+**User question:** "In the cohorts, currently it fills only 5, 20 and 60
+bars. Lets add one more column where it fill to the date doesnt matter
+how many bars" — clarified via AskUserQuestion to the IS-vs-OOS
+scorecard table specifically (not the per-cohort detail view, which
+already had a per-symbol "Current" column).
+
+- [x] `screener/cohort_perf.py` gained `aggregate_current_scorecard()`:
+      same mean/median/hit-rate-on-excess-net shape as
+      `cohorts._aggregate_scorecard_horizons()`, but computed from each
+      forward cohort's live entry-to-latest-bar window
+      (`evaluate_performance(..., end_date=None)`) instead of a frozen
+      5/20/60-bar milestone — a cohort contributes the moment it has
+      any bar past entry, not only once it ages into a fixed horizon.
+- [x] `cohorts.scorecard()` wires this in as a new `current` field
+      (lazy-imports `cohort_perf` to avoid a circular import, since
+      `cohort_perf` already imports `cohorts`) — explicitly **not**
+      folded into `_retirement_verdict`, which stays keyed on the
+      signed T1 60-bar milestone (a live, still-drifting number would
+      make a retirement verdict flap).
+- [x] Scorecard UI (`web/app.js`) and CLI (`cli.cmd_scorecard`) both
+      gained a 4th row ("current (to date)") alongside the three
+      horizon rows — IS column shows "no fixed-horizon equivalent"
+      since backtests don't have a to-date analogue.
+- [x] 500 tests green: 2 new cohort-level tests (aggregate correctness
+      with ≥20 names; a young-cohort case where all three horizons are
+      still "insufficient"/pending but the to-date row already
+      populates), plus an API-shape assertion.
+
+## 30. UI-triggered data update (2026-12-07)
+
+**User question:** after being told data freshness requires manually
+running `python -m screener.cli update` (ROADMAP §12's nightly-cron
+item is still unchecked — not yet automated), "Could you add this
+functionality in UI itself?"
+
+- [x] `screener/panel_store.py` gained a public `write_through()`
+      (the write-through-panel-cache logic `cli.py` had as a private
+      `_write_through_panel_cache`, now shared — `cli.py` delegates to
+      it instead of keeping its own copy).
+- [x] `POST /api/data/update` (`screener/webapp.py`) runs the same
+      incremental refresh `cli.cmd_update` does
+      (`universe.fetch_universe` → `data_ingest.incremental_update` →
+      `fetch_benchmark` → `panel_store.write_through`) in a background
+      thread — an incremental update can take ~30s (nifty500) to
+      several minutes (nse_full), far too long to hold open inside one
+      HTTP request. `GET /api/data/update` reports `{running, result,
+      error}` for the UI to poll. Refuses with 409 in demo mode, if no
+      price store exists yet (points at `backfill` instead — a much
+      longer one-time job deliberately left to the CLI), or if an
+      update is already running.
+      `_load_state()`'s existing mtime-based self-invalidation (§6)
+      means nothing here needs to manually bust the webapp's own
+      cache — the next read after the background thread finishes just
+      sees a new mtime and rebuilds.
+- [x] Header gained a "⟳ update data" button next to reset
+      (`web/index.html`/`app.js`) — hidden in demo mode (nothing real
+      to update), starts the job and polls every 2s, toasts the result
+      or error, and re-resolves `/api/status` on success so the as-of
+      date updates without a page reload. A page load/refresh mid-update
+      resumes polling (and will still toast on completion) without
+      ever re-showing a stale past result.
+- [x] 500 tests green: `TestDataUpdateEndpoint` (demo-mode refusal,
+      no-store refusal, a mocked successful run polled to completion,
+      and a concurrent-start rejection using a `threading.Event` to
+      hold the background thread open deterministically).
+- [x] **Live-verified** via Playwright: confirmed the button is hidden
+      on a demo-mode instance and correctly visible (read-only — no
+      click, since that would trigger a real fetch against the user's
+      real data) on the user's own already-running live server. A real
+      end-to-end NSE/Yahoo fetch could not be exercised from this dev
+      session (this environment has no outbound access to either,
+      consistent with README's own "NSE and Yahoo block datacenter
+      IPs" note) — the button's success path is otherwise covered by
+      the mocked backend test above.
+
+## 31. Cohort loading performance fix (2026-12-07)
+
+**User report:** "Cohort loading now takes a lot of time. Can we make
+it faster and efficient?" — a regression introduced by Item 29's
+"current" row, which gave every active cohort its own universe-wide
+baseline scan on top of the ones already done per-milestone.
+
+Three fixes, found in sequence as each one's own measurement exposed
+the next real bottleneck underneath it — no change to methodology
+anywhere (forward returns, liquidity filter, baseline averaging, the
+trading calendar itself are all byte-for-byte unchanged; nothing here
+touches the frozen 60-bar milestone or the T1 retirement verdict):
+
+- [x] **Dedup within one pass.** `backtest.compute_baseline()` scans
+      every symbol in the universe (forward returns + liquidity, per
+      horizon) and was being called once per active cohort with an
+      unfrozen milestone — 32 redundant calls for one `list_cohorts()`
+      pass on the real `data/nifty500` store (55 cohorts). `cohorts.
+      refresh_cohort()` gained an optional `_baseline_cache` dict;
+      `list_cohorts()` creates one and shares it across every cohort it
+      refreshes, cutting this to 1 call per pass.
+      `cohort_perf.evaluate_performance()` gained the matching optional
+      `daily_baseline` parameter, and `aggregate_current_scorecard()`
+      (the Item 29 "current" row) computes it once up front instead of
+      once per cohort. Every existing direct single-cohort caller
+      (including the whole prior test suite) omits the new parameters
+      and is unaffected — they default to `None` and reproduce prior
+      behavior exactly.
+- [x] **Process-wide memoization of the two baseline functions.**
+      Fixing the call count alone wasn't enough — the 1 remaining
+      `compute_baseline` call still measured 223.66s standalone on a
+      cold run. `backtest.compute_baseline()` and `daily_baseline_returns()`
+      gained a bounded FIFO cache (`_BASELINE_CACHE`/`_DAILY_BASELINE_CACHE`),
+      keyed like the existing `cross_section._CACHE` precedent
+      (`id(panels)` combined with `frozenset(panels)`, since `id()`
+      alone can collide with an unrelated, GC-reused dict address) plus
+      the symbol set / horizons / `min_turnover_cr`.
+- [x] **The real dominant cost: `common_dates()`, not `compute_baseline`.**
+      Re-measuring end-to-end `list_cohorts()` after both fixes above
+      still showed 274.80s cold / 145.55s on an immediate repeat call —
+      nowhere near free, even though `compute_baseline` itself now hit
+      its cache in 0.000s. cProfile pointed at the real cause:
+      `backtest.common_dates()` (`set().union(*(p.index for p in
+      panels.values()))`) iterates every symbol's `DatetimeIndex`
+      element-by-element — slow per element in pandas — and
+      `cohorts._milestone_reached()`/`_signal_date()` call it on the
+      *full universe* `panels` dict once per horizon per active cohort,
+      not once per pass. 56.5 million `DatetimeIndex.__iter__` calls,
+      ~200s of a ~206s profiled `list_cohorts()` run — the actual
+      bottleneck this whole item was chasing. Gave `common_dates()` the
+      same FIFO-cache treatment (`_COMMON_DATES_CACHE`, same
+      `id(panels)`+`frozenset(panels)` key); safe to share the cached
+      object across callers since `pd.DatetimeIndex` is immutable.
+      **Measured fix**: cold `list_cohorts()` 274.80s → 11.94s, warm
+      (repeat) 145.55s → 0.12s.
+- [x] `webapp._load_state()` clears all three new caches
+      (`_BASELINE_CACHE`, `_DAILY_BASELINE_CACHE`, `_COMMON_DATES_CACHE`)
+      on rebuild, mirroring its existing `cross_section._CACHE.clear()`
+      — belt-and-suspenders on top of the `frozenset` key, which alone
+      already rules out a collision.
+- [x] Tests: `TestListCohortsPerformance` (`test_cohorts.py`),
+      `TestAggregateCurrentScorecardPerformance` (`test_cohort_perf.py`)
+      — spy-based call-count assertions proving the dedup.
+      `TestBaselineCaching` (`test_backtest.py`, 4 tests) and
+      `TestCommonDatesCaching` (`test_backtest.py`, 3 tests) —
+      cache-hit, distinct-`panels`-object non-collision, and
+      distinct-key (`min_turnover_cr` / symbol set) non-collision.
+- [x] Full suite green after all three fixes landed: 515 passed, 2
+      deselected.
+- [x] Re-measured end-to-end against the real nifty500 store at each
+      stage, not just asserted — the numbers above are what actually
+      moved, not a projection.
+
 ## 12. Recurring operations (not one-time)
 
 - [ ] Nightly: `update && verify` (cron after 18:30 IST) — set up once,

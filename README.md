@@ -50,6 +50,11 @@ Keep it fresh with a nightly job (after 18:30 IST, once NSE close data settles):
 python -m screener.cli update && python -m screener.cli bhavcopy-update && python -m screener.cli verify && python -m screener.cli backup
 ```
 
+The web UI also has a **"⟳ update data"** button in the header (hidden in demo mode) that runs the same
+incremental `update` step in the background and reports the new as-of date when it finishes — handy for an
+ad hoc refresh without a terminal, though it doesn't replace the nightly `bhavcopy-update && verify && backup`
+pass above.
+
 `update` also refreshes the indicator-panel cache (`data/{universe}/indicators.parquet`) it
 writes through to, so every interactive `screen`/`backtest`/`cohort` command afterward only
 ever loads it — never rebuilds from raw prices. `verify` still reads the raw price store

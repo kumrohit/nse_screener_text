@@ -33,6 +33,15 @@ matters for the OOS-scorecard wall in `cohorts.py`, not here.
                     shorter windows return `None` with an explicit
                     reason rather than an annualised number nobody
                     should trust on a fortnight of data.
+
+`aggregate_current_scorecard()` (ROADMAP Item 29) reuses this same
+entry_date -> latest-bar window to give the scorecard a to-date row
+alongside its fixed 5/20/60-bar ones — a young cohort that hasn't
+reached even the 5-bar milestone yet still contributes here, since
+"how far has this one aged" isn't the question it answers. It is
+deliberately NOT part of the T1 retirement rule (EVIDENCE_PROTOCOL.md
+§2), which stays keyed on the frozen, point-in-time 60-bar milestone —
+a live, still-drifting number would make a retirement verdict flap.
 """
 from __future__ import annotations
 
@@ -103,7 +112,8 @@ def evaluate_performance(cohort: dict, panels: dict[str, pd.DataFrame],
                          min_turnover_cr: float,
                          end_date: str | None = None,
                          benchmark: pd.Series | None = None,
-                         cost_pct: float = backtest.DEFAULT_COST_PCT
+                         cost_pct: float = backtest.DEFAULT_COST_PCT,
+                         daily_baseline: pd.Series | None = None
                          ) -> dict | None:
     """The locked metric set (ROADMAP Item 17): cumulative return g/n,
     excess vs. the same-entry-date universe baseline and vs. Nifty,
@@ -111,7 +121,17 @@ def evaluate_performance(cohort: dict, panels: dict[str, pd.DataFrame],
     contributors, and an equity curve — computed identically for a
     forward cohort (default end = latest bar) or a replay cohort
     (any end up to data availability). Returns None if the cohort is
-    still pending, or if `end_date` resolves to no evaluable window."""
+    still pending, or if `end_date` resolves to no evaluable window.
+
+    `daily_baseline` lets a caller evaluating many cohorts back-to-back
+    (e.g. `aggregate_current_scorecard`) pass in one already-computed
+    `backtest.daily_baseline_returns(...)` instead of this function
+    recomputing it from scratch every call — that scan is O(universe
+    size) (a liquidity series per symbol over its full history), so
+    redoing it per cohort was the measured cost of ROADMAP Item 29's
+    scorecard row on a spec with many cohorts. Single-cohort callers
+    (the webapp/CLI performance panel) are unaffected: omitting it
+    computes it internally exactly as before."""
     if cohort["status"] == cohorts_mod.STATUS_PENDING or cohort["entry_date"] is None:
         return None
     symbols = list(cohort["symbols"])
@@ -167,8 +187,9 @@ def evaluate_performance(cohort: dict, panels: dict[str, pd.DataFrame],
     gross = float(cohort_curve.iloc[-1] / 100 - 1)
     net = gross - cost_pct / 100
 
-    baseline_ret = backtest.daily_baseline_returns(
-        panels, universe_symbols, min_turnover_cr)
+    baseline_ret = (daily_baseline if daily_baseline is not None else
+                   backtest.daily_baseline_returns(
+                       panels, universe_symbols, min_turnover_cr))
     base_window = baseline_ret.reindex(window_dates).fillna(0.0)
     base_window.iloc[0] = 0.0  # entry_date is the "100" point, not a move
     baseline_curve = 100 * (1 + base_window).cumprod()
@@ -245,3 +266,49 @@ def evaluate_performance(cohort: dict, panels: dict[str, pd.DataFrame],
                      if nifty_curve is not None else None),
         },
     }
+
+
+def aggregate_current_scorecard(cohorts: list[dict],
+                                panels: dict[str, pd.DataFrame],
+                                universe_symbols: list[str],
+                                min_turnover_cr: float) -> dict:
+    """Mean/median/hit-rate on excess net, "to date" — same shape as
+    `cohorts._aggregate_scorecard_horizons()`'s per-horizon dict, but
+    computed from each forward cohort's live entry_date -> latest-bar
+    window (`evaluate_performance`, `end_date=None`) instead of a frozen
+    5/20/60-bar milestone. A cohort contributes the moment it has any
+    bar past entry — it doesn't wait to age into a fixed horizon, so
+    this fills in sooner (and keeps moving) where the horizon rows
+    would show "insufficient"/pending for a while. Pending cohorts
+    (no entry bar yet) are skipped, same as the horizon aggregation.
+
+    Computes the universe-wide daily baseline ONCE and hands it to
+    every `evaluate_performance` call (its own `daily_baseline` param)
+    instead of letting each cohort recompute it independently — on a
+    spec with many cohorts that O(universe size) scan repeated per
+    cohort was the measured cost of this row (ROADMAP Item 29)."""
+    results = []
+    n_names = 0
+    active = [c for c in cohorts
+             if c.get("status") != cohorts_mod.STATUS_PENDING
+             and c["entry_date"] is not None]
+    daily_baseline = (backtest.daily_baseline_returns(
+        panels, universe_symbols, min_turnover_cr) if active else None)
+    for c in active:
+        perf = evaluate_performance(c, panels, universe_symbols, min_turnover_cr,
+                                    daily_baseline=daily_baseline)
+        if perf is None:
+            continue
+        results.append(perf)
+        n_names += len(c["symbols"])
+    excess_vals = [r["excess_net_baseline"] for r in results]
+    if n_names < cohorts_mod.MIN_SCORECARD_NAMES or not excess_vals:
+        return {"n_cohorts": len(results), "n_names": n_names,
+               "insufficient": True, "mean_excess_net": None,
+               "median_excess_net": None, "hit_rate": None}
+    arr = np.array(excess_vals)
+    return {"n_cohorts": len(results), "n_names": n_names,
+           "insufficient": False,
+           "mean_excess_net": round(float(arr.mean()), 4),
+           "median_excess_net": round(float(np.median(arr)), 4),
+           "hit_rate": round(float((arr > 0).mean()), 4)}

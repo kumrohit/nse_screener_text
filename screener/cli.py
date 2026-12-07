@@ -30,7 +30,7 @@ import sys
 
 import pandas as pd
 
-from . import config, data_ingest, dsl, evaluator, indicators, universe, universes
+from . import config, data_ingest, dsl, evaluator, universe, universes
 
 
 def _load_prices(universe_id: str = universes.DEFAULT_UNIVERSE
@@ -58,15 +58,13 @@ def _panels(universe_id: str = universes.DEFAULT_UNIVERSE,
 
 
 def _write_through_panel_cache(universe_id: str, prices: pd.DataFrame) -> None:
-    """Rebuild and cache panels right after prices change (ROADMAP Item
-    20 P1's write-through design: the nightly `update`/`backfill` pays
-    the build_panels cost once, so every interactive command after it
-    only ever loads)."""
+    """ROADMAP Item 20 P1's write-through design (the nightly/manual
+    `update`/`backfill` pays the `build_panels` cost once, so every
+    interactive command after it only ever loads) — shared with the
+    webapp's `POST /api/data/update` (ROADMAP Item 30) via
+    `panel_store.write_through`, not reimplemented here."""
     from . import panel_store
-    bhavcopy = (pd.read_parquet(config.BHAVCOPY_STORE)
-               if config.BHAVCOPY_STORE.exists() else None)
-    panel_store.save(universe_id,
-                     indicators.build_panels(prices, bhavcopy=bhavcopy))
+    panel_store.write_through(universe_id, prices)
 
 
 def cmd_backfill(args) -> None:
@@ -546,6 +544,15 @@ def cmd_scorecard(args) -> None:
         if is_h and not is_h.get("insufficient", True):
             print(f"  {h}-bar IS:  mean excess net "
                  f"{is_h['excess_net']['mean']*100:+.2f}%")
+    cur = sc["current"]
+    if cur["insufficient"]:
+        print(f"  current (to date) OOS: insufficient sample "
+             f"({cur['n_names']} names, {cur['n_cohorts']} cohorts)")
+    else:
+        print(f"  current (to date) OOS: mean excess net "
+             f"{cur['mean_excess_net']*100:+.2f}%  hit-rate "
+             f"{cur['hit_rate']*100:.0f}%  ({cur['n_cohorts']} cohorts, "
+             f"{cur['n_names']} names) — not bar-count-gated, no IS equivalent")
     if sc["replay"]["n_cohorts"]:
         print(f"\n{sc['replay']['label']} ({sc['replay']['n_cohorts']} cohorts):")
         for h in ("5", "20", "60"):

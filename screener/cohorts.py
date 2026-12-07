@@ -372,12 +372,24 @@ def _aggregate_milestone(panels: dict[str, pd.DataFrame], symbols: list[str],
 # ------------------------------------------------------------ lifecycle
 def refresh_cohort(cohort: dict, panels: dict[str, pd.DataFrame],
                    min_turnover_cr: float,
-                   cost_pct: float = backtest.DEFAULT_COST_PCT) -> dict:
+                   cost_pct: float = backtest.DEFAULT_COST_PCT,
+                   _baseline_cache: dict | None = None) -> dict:
     """Advance a cohort in place: resolve entry_date if still pending,
     freeze any newly-reached milestone, complete at 60 bars. This IS
     the "nightly refresh" — there's no separate cron state, milestones
     are computed lazily from frozen dates whenever a cohort is read
-    (ROADMAP Item 16's explicit design), so viewing is refreshing."""
+    (ROADMAP Item 16's explicit design), so viewing is refreshing.
+
+    `_baseline_cache` lets `list_cohorts` share one `compute_baseline()`
+    call across every cohort in a single list/refresh pass instead of
+    each active-with-an-unfrozen-milestone cohort recomputing it from
+    scratch — that scan is O(universe size) (liquidity + forward
+    returns per symbol, for all 3 horizons), so on a universe with many
+    cohorts (ROADMAP Item 25's full-coverage seeding) redoing it per
+    cohort was the measured cost of loading the cohorts list. A direct
+    `refresh_cohort()` call (every test in this suite, any other
+    single-cohort caller) omits it and keeps computing its own, exactly
+    as before."""
     symbols = list(cohort["symbols"])
 
     if cohort.get("status") == STATUS_DELETED:
@@ -401,14 +413,17 @@ def refresh_cohort(cohort: dict, panels: dict[str, pd.DataFrame],
 
     if cohort["status"] == STATUS_ACTIVE:
         weights = cohort["weights"]["by_symbol"]
-        baseline = None
+        baseline = _baseline_cache.get("v") if _baseline_cache is not None else None
         for h in HORIZONS:
             key = str(h)
             if cohort["milestones"].get(key) is not None:
                 continue
             if baseline is None:  # computed at most once per refresh call
+                # (or once per list_cohorts() pass — see _baseline_cache above)
                 baseline = backtest.compute_baseline(
                     panels, list(panels.keys()), HORIZONS, min_turnover_cr)
+                if _baseline_cache is not None:
+                    _baseline_cache["v"] = baseline
             snap = _aggregate_milestone(
                 panels, symbols, weights, cohort["entry_date"], h,
                 cost_pct, baseline[h])
@@ -498,12 +513,18 @@ def list_cohorts(universe_id: str, panels: dict[str, pd.DataFrame],
     """Every cohort for this universe, refreshed against current data
     (lazy — see `refresh_cohort`) before returning. Persists any
     lifecycle change (pending->active, a newly-frozen milestone,
-    active->completed) so the next read doesn't recompute it."""
+    active->completed) so the next read doesn't recompute it.
+
+    Shares one `compute_baseline()` call (via `_baseline_cache`) across
+    every cohort refreshed in this pass, rather than each active cohort
+    with an unfrozen milestone recomputing the same universe-wide scan
+    — see `refresh_cohort`'s docstring."""
     cohorts = _load_all(universe_id)
     changed = False
+    baseline_cache: dict = {}
     for c in cohorts:
         before = _json.dumps(c, sort_keys=True)
-        refresh_cohort(c, panels, min_turnover_cr)
+        refresh_cohort(c, panels, min_turnover_cr, _baseline_cache=baseline_cache)
         if _json.dumps(c, sort_keys=True) != before:
             changed = True
     if changed:
@@ -709,12 +730,26 @@ def scorecard(universe_id: str, spec_hash: str,
     time) are in-sample by construction and NEVER enter `horizons` —
     they get their own clearly-labelled `replay` block, using the same
     aggregation helper, so they're visible without being able to
-    silently inflate the out-of-sample numbers."""
+    silently inflate the out-of-sample numbers.
+
+    `current` (ROADMAP Item 29) is a 4th, bar-count-independent row:
+    the same mean/median/hit-rate-on-excess-net shape as `horizons`,
+    but from each forward cohort's live entry-to-latest-bar window
+    instead of a frozen 5/20/60-bar milestone — a cohort contributes
+    as soon as it has any bar past entry, not only once it ages into a
+    fixed horizon. Deliberately excluded from `_retirement_verdict`,
+    which stays keyed on the frozen 60-bar milestone (a live, still-
+    drifting number would make a retirement verdict flap)."""
     cohorts = list_cohorts(universe_id, panels, min_turnover_cr,
                            spec_hash=spec_hash)
     forward_cohorts = [c for c in cohorts if c["mode"] == MODE_FORWARD]
     replay_cohorts = [c for c in cohorts if c["mode"] == MODE_REPLAY]
     per_horizon = _aggregate_scorecard_horizons(forward_cohorts)
+    # lazy import: cohort_perf imports this module at top level, so a
+    # module-level import here would be circular.
+    from . import cohort_perf
+    current = cohort_perf.aggregate_current_scorecard(
+        forward_cohorts, panels, list(panels.keys()), min_turnover_cr)
 
     in_sample = None
     if backtest_log_entries:
@@ -733,6 +768,7 @@ def scorecard(universe_id: str, spec_hash: str,
         "n_cohorts_total": len(forward_cohorts),
         "deleted_forward": deleted_forward_summary(universe_id, spec_hash),
         "horizons": per_horizon,
+        "current": current,
         "retirement": _retirement_verdict(forward_cohorts, per_horizon),
         "replay": {
             "label": "replay (in-sample) — NOT part of the OOS scorecard",

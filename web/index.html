@@ -33,6 +33,8 @@
     </a>
     <div class="header-controls">
       <select id="universeSel" style="display:none;min-width:0" onchange="switchUniverse()" title="active screening universe" aria-label="active screening universe"></select>
+      <button class="btnsm" id="btnUpdateData" onclick="startDataUpdate()" type="button"
+        title="fetch the latest NSE/Yahoo bars into the local store — same as `python -m screener.cli update`">⟳ update data</button>
       <button class="btnsm" id="btnReset" onclick="resetAll()" type="button"
         title="clear the view — inputs, results, panels. Does not touch saved data (watchlist, cohorts, my screens, logs)">↺ reset</button>
       <div class="status" id="status">connecting…</div>

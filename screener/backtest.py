@@ -128,9 +128,42 @@ def _asof_map(dst_index: pd.DatetimeIndex, src_index: pd.DatetimeIndex,
     return pd.Series(out, index=dst_index)
 
 
+# Bounded FIFO caches shared by `common_dates` and the baseline functions
+# further down — same keying discipline as `cross_section._CACHE`
+# (id(panels) alone isn't safe: a short-lived panels dict can be GC'd and
+# its address reused by an unrelated one; combining it with
+# frozenset(panels) makes an accidental collision require both the
+# address AND the exact symbol set to match).
+_CACHE_MAX = 16
+_COMMON_DATES_CACHE: dict[tuple, pd.DatetimeIndex] = {}
+
+
+def _fifo_evict(cache: dict, max_size: int) -> None:
+    if len(cache) >= max_size:
+        cache.pop(next(iter(cache)))
+
+
 def common_dates(panels: dict[str, pd.DataFrame]) -> pd.DatetimeIndex:
+    """Union of every symbol's trading dates, sorted. Cached in-process
+    (see `_COMMON_DATES_CACHE` above) — measured need (ROADMAP Item 31,
+    user-reported "cohort loading now takes a lot of time" 2026-12-07):
+    `set().union(...)` over every symbol's `DatetimeIndex` iterates each
+    one element-by-element (pandas' `DatetimeIndex.__iter__` is slow per
+    element), and `cohorts._milestone_reached`/`_signal_date` call this
+    on the FULL universe `panels` dict once per horizon per active
+    cohort — the actual dominant cost of loading the cohorts list, far
+    larger than the `compute_baseline` cost fixed alongside it. A
+    `pd.DatetimeIndex` is immutable, so sharing the cached object across
+    callers carries no mutation risk."""
+    key = (id(panels), frozenset(panels))
+    cached = _COMMON_DATES_CACHE.get(key)
+    if cached is not None:
+        return cached
     all_dates = sorted(set().union(*(p.index for p in panels.values())))
-    return pd.DatetimeIndex(all_dates)
+    result = pd.DatetimeIndex(all_dates)
+    _fifo_evict(_COMMON_DATES_CACHE, _CACHE_MAX)
+    _COMMON_DATES_CACHE[key] = result
+    return result
 
 
 # ------------------------------------------------------------ cheap vectorizers
@@ -467,6 +500,19 @@ def _symbol_signal(panel, screen, *, symbol, sector_by_symbol,
 
 
 # ------------------------------------------------------------ returns / baseline
+# Bounded FIFO caches for the two baseline functions below — same keying
+# discipline (and the same `_fifo_evict`/`_CACHE_MAX`) as
+# `_COMMON_DATES_CACHE` above. Measured need (ROADMAP Item 29 follow-up,
+# user-reported "cohort loading now takes a lot of time" 2026-12-07):
+# `compute_baseline` scans every symbol in the universe (liquidity +
+# forward returns per symbol, per horizon). That result only changes
+# when the price store does (an `update` run), so caching it here makes
+# every repeat call in the same process free until then, instead of
+# recomputed on every single page load.
+_BASELINE_CACHE: dict[tuple, dict[int, pd.Series]] = {}
+_DAILY_BASELINE_CACHE: dict[tuple, pd.Series] = {}
+
+
 def fwd_return_series(panel: pd.DataFrame, h: int) -> pd.Series:
     entry = panel["open"].shift(-1)
     exit_ = panel["close"].shift(-h)
@@ -492,7 +538,16 @@ def compute_baseline(panels: dict[str, pd.DataFrame], symbols: list[str],
     This is THE baseline every event/cohort return in this codebase is
     measured against (ROADMAP Item 14's backtester and Item 16's cohort
     tracker share this one computation, not two independent
-    reimplementations, per Item 16's explicit requirement)."""
+    reimplementations, per Item 16's explicit requirement).
+
+    Cached in-process (see `_BASELINE_CACHE` above) — callers must treat
+    the returned per-horizon Series as read-only (no in-place mutation),
+    since the same object is handed back to every caller sharing the key."""
+    key = (id(panels), frozenset(panels), frozenset(symbols),
+          tuple(sorted(horizons)), min_turnover_cr)
+    cached = _BASELINE_CACHE.get(key)
+    if cached is not None:
+        return cached
     fwd = {h: {sym: fwd_return_series(panels[sym], h) for sym in symbols}
           for h in horizons}
     liq_all = {sym: liquidity_series(panels[sym], min_turnover_cr)
@@ -502,6 +557,8 @@ def compute_baseline(panels: dict[str, pd.DataFrame], symbols: list[str],
         cols = {sym: fwd[h][sym].where(liq_all[sym]) for sym in symbols}
         baseline[h] = pd.concat(cols, axis=1, sort=True).mean(
             axis=1, skipna=True)
+    _fifo_evict(_BASELINE_CACHE, _CACHE_MAX)
+    _BASELINE_CACHE[key] = baseline
     return baseline
 
 
@@ -517,12 +574,22 @@ def daily_baseline_returns(panels: dict[str, pd.DataFrame],
     arbitrary-length window (ROADMAP Item 17's cohort performance
     engine). Same liquidity-filtering machinery (`liquidity_series`),
     so the two functions stay siblings rather than diverging on what
-    counts as "the universe" for one but not the other."""
+    counts as "the universe" for one but not the other.
+
+    Cached the same way as `compute_baseline` above, and for the same
+    measured reason — see `_BASELINE_CACHE`'s docstring."""
+    key = (id(panels), frozenset(panels), frozenset(symbols), min_turnover_cr)
+    cached = _DAILY_BASELINE_CACHE.get(key)
+    if cached is not None:
+        return cached
     liq_all = {sym: liquidity_series(panels[sym], min_turnover_cr)
               for sym in symbols}
     rets = {sym: panels[sym]["close"].pct_change().where(liq_all[sym])
            for sym in symbols}
-    return pd.concat(rets, axis=1, sort=True).mean(axis=1, skipna=True)
+    result = pd.concat(rets, axis=1, sort=True).mean(axis=1, skipna=True)
+    _fifo_evict(_DAILY_BASELINE_CACHE, _CACHE_MAX)
+    _DAILY_BASELINE_CACHE[key] = result
+    return result
 
 
 def compute_breadth_series(panels: dict[str, pd.DataFrame],

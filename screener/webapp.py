@@ -93,7 +93,7 @@ def _load_state(universe_id: str = universes.DEFAULT_UNIVERSE) -> dict:
         entry: dict = {}
         store = config.price_store(universe_id)
         if store.exists() and not _demo_forced():
-            from . import cross_section, data_ingest, universe as uni_mod
+            from . import backtest, cross_section, data_ingest, universe as uni_mod
             prices = pd.read_parquet(store)
             latest = data_ingest.assert_fresh(prices)
             entry.update(
@@ -104,9 +104,12 @@ def _load_state(universe_id: str = universes.DEFAULT_UNIVERSE) -> dict:
                 as_of=str(latest.date()),
                 _mtime=mtime,
             )
-            cross_section._CACHE.clear()  # keyed by id(panels) — a GC-reused
-                                          # id could otherwise serve stale
-                                          # ranks after a rebuild
+            # All keyed by id(panels) — a GC-reused id could otherwise serve
+            # stale ranks/baselines/dates after a rebuild.
+            cross_section._CACHE.clear()
+            backtest._BASELINE_CACHE.clear()
+            backtest._DAILY_BASELINE_CACHE.clear()
+            backtest._COMMON_DATES_CACHE.clear()
         else:
             from . import demo
             panels, uni, bench = demo.build_demo()
@@ -236,6 +239,76 @@ def health():
         "version": _git_version(),
         "config_hash": config.config_hash(),
     }
+
+
+# ---------------------------------------------------------------- data update (ROADMAP Item 30)
+# Before this, keeping the store fresh meant shelling out to `python -m
+# screener.cli update` yourself — easy to forget on a day you only
+# wanted to open the UI. An incremental update can take anywhere from
+# ~30s (nifty500) to several minutes (nse_full) depending on yfinance
+# throughput: far too long to hold open inside one HTTP request, so it
+# runs in a background thread with its own lock/state dict that
+# `GET /api/data/update` polls — `_load_state`'s own mtime check (see
+# its docstring) picks up the fresh store automatically on the next
+# read once the thread finishes, with nothing here needing to
+# invalidate the webapp's own cache.
+_update_lock = threading.Lock()
+_update_state: dict = {"running": False, "started_at": None,
+                      "finished_at": None, "result": None, "error": None}
+
+
+def _run_data_update(universe_id: str) -> None:
+    import datetime as _dt
+    from . import data_ingest, panel_store, universe as uni_mod
+    try:
+        uni = uni_mod.fetch_universe(universe_id=universe_id)
+        prices = data_ingest.incremental_update(uni, universe_id=universe_id)
+        data_ingest.fetch_benchmark(universe_id=universe_id)
+        panel_store.write_through(universe_id, prices)
+        with _update_lock:
+            _update_state.update(
+                running=False, error=None,
+                finished_at=_dt.datetime.now().isoformat(),
+                result={"as_of": str(prices["date"].max().date()),
+                       "symbols": int(prices["symbol"].nunique())})
+    except Exception as exc:  # noqa: BLE001 — surfaced to the UI, never raised here
+        with _update_lock:
+            _update_state.update(running=False, error=str(exc),
+                                 finished_at=_dt.datetime.now().isoformat())
+
+
+@app.post("/api/data/update")
+def start_data_update():
+    """Same incremental refresh `python -m screener.cli update` runs,
+    triggered from the UI. Demo mode has no real store to refresh, and
+    a universe that's never been backfilled needs the one-time, much
+    longer `backfill` instead — left to the CLI per README, not wired
+    up here."""
+    if _demo_forced():
+        return JSONResponse(
+            {"error": "demo mode has no real price store to update"},
+            status_code=409)
+    if not config.price_store(_ACTIVE_UNIVERSE).exists():
+        return JSONResponse(
+            {"error": "no price store yet for this universe — run "
+                      "`python -m screener.cli backfill` first"},
+            status_code=409)
+    with _update_lock:
+        if _update_state["running"]:
+            return JSONResponse({"error": "an update is already running"},
+                               status_code=409)
+        import datetime as _dt
+        _update_state.update(running=True, error=None, result=None,
+                            started_at=_dt.datetime.now().isoformat())
+    threading.Thread(target=_run_data_update, args=(_ACTIVE_UNIVERSE,),
+                     daemon=True).start()
+    return {"started": True}
+
+
+@app.get("/api/data/update")
+def data_update_status():
+    with _update_lock:
+        return dict(_update_state)
 
 
 @app.get("/api/presets")

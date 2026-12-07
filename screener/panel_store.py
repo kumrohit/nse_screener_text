@@ -67,6 +67,19 @@ def save(universe_id: str, panels: dict[str, pd.DataFrame]) -> None:
     }))
 
 
+def write_through(universe_id: str, prices: pd.DataFrame) -> None:
+    """Rebuild and cache panels right after prices change — the
+    nightly/manual `update`/`backfill` pays the `build_panels` cost
+    once, so every interactive command (or webapp read via
+    `_load_state`'s mtime check) after it only ever loads the cache.
+    Shared by the CLI (`cli.cmd_update`/`cmd_backfill`) and the webapp's
+    `POST /api/data/update` (ROADMAP Item 30) — one write-through path,
+    not two."""
+    bhavcopy = (pd.read_parquet(config.BHAVCOPY_STORE)
+               if config.BHAVCOPY_STORE.exists() else None)
+    save(universe_id, indicators.build_panels(prices, bhavcopy=bhavcopy))
+
+
 def _load_cached(universe_id: str) -> dict[str, pd.DataFrame] | None:
     """The cache, reshaped back into build_panels()'s exact {symbol:
     date-indexed DataFrame} shape — or None if missing, schema-stale,

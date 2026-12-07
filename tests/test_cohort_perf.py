@@ -274,6 +274,61 @@ class TestScorecardWall:
         assert "mode" not in sig.parameters
 
 
+class TestAggregateCurrentScorecardPerformance:
+    """ROADMAP Item 29 follow-up perf fix: `daily_baseline_returns()`
+    scans the whole universe — `aggregate_current_scorecard()` (and
+    therefore `cohorts.scorecard()`'s "current" row) must compute it
+    once and hand it to every cohort's `evaluate_performance()` call,
+    not let each cohort recompute it independently."""
+
+    def test_baseline_computed_once_across_several_cohorts(
+            self, tmp_data_dir, monkeypatch):
+        from unittest import mock
+        panels = _universe(n_symbols=9, n_bars=300, seed=37)
+        created = str(panels["SYM0"].index[-70].date())
+        made = []
+        for i in range(3):
+            syms = [f"SYM{i}"]
+            c = cohorts.create_cohort(
+                universe_id="u", spec=SPEC, symbols=syms,
+                weights=cohorts.weights_from_symbols(syms),
+                created_ts=created)
+            cohorts.refresh_cohort(c, panels, 0)
+            made.append(c)
+        cohorts._save_all("u", made)
+
+        with mock.patch.object(backtest, "daily_baseline_returns",
+                               wraps=backtest.daily_baseline_returns) as spy:
+            result = cohort_perf.aggregate_current_scorecard(
+                made, panels, list(panels.keys()), 0)
+            assert spy.call_count == 1
+        assert result["n_cohorts"] == 3
+
+    def test_scorecard_current_row_matches_direct_aggregate(
+            self, tmp_data_dir):
+        """cohorts.scorecard()'s `current` field is exactly
+        aggregate_current_scorecard()'s output for the same forward
+        cohorts — the lazy `cohort_perf` import inside scorecard() is
+        plumbing, not a second implementation."""
+        panels = _universe(n_symbols=9, n_bars=300, seed=41)
+        created = str(panels["SYM0"].index[-70].date())
+        made = []
+        for i in range(3):
+            syms = [f"SYM{i}"]
+            c = cohorts.create_cohort(
+                universe_id="u", spec=SPEC, symbols=syms,
+                weights=cohorts.weights_from_symbols(syms),
+                created_ts=created)
+            cohorts.refresh_cohort(c, panels, 0)
+            made.append(c)
+        cohorts._save_all("u", made)
+
+        sc = cohorts.scorecard("u", made[0]["spec_hash"], panels, 0)
+        direct = cohort_perf.aggregate_current_scorecard(
+            made, panels, list(panels.keys()), 0)
+        assert sc["current"] == direct
+
+
 # ---------------------------------------------------------------- perf engine
 def _entry_perf(panels, cohort_symbols, weights, created_ts,
                 universe_symbols=None, min_turnover_cr=0, end_date=None,

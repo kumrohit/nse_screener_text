@@ -725,8 +725,54 @@ async function refreshStatus(){
     $("status").innerHTML=`data as of <b>${s.as_of}</b> · <b>${s.universe_size}</b> symbols · ${s.history_years}y daily`+
       (s.mode==="demo"?`<span class="badge">DEMO DATA</span>`:``);
     ACTIVE_UNIVERSE_ID = s.universe_id || "nifty500";
+    // demo mode has no real store to update — hide rather than let the
+    // click round-trip to a 409 every time.
+    $("btnUpdateData").style.display = s.mode==="demo" ? "none" : "";
     return s;
   }catch(e){$("status").textContent="backend unreachable"; return null}
+}
+
+// ---------------------------------------------------------------- data update (ROADMAP Item 30)
+// Runs in a background thread server-side (can take ~30s-several
+// minutes) — this just starts it and polls until it's done, instead of
+// holding one request open that long.
+let DATA_UPDATE_TIMER=null;
+async function startDataUpdate(){
+  const btn=$("btnUpdateData");
+  try{
+    await api("/api/data/update", {});
+    btn.disabled=true; btn.textContent="⟳ updating…";
+    toast("Data update started — this can take a few minutes");
+    pollDataUpdate();
+  }catch(e){ toast("Could not start update: "+e.message) }
+}
+function pollDataUpdate(){
+  clearTimeout(DATA_UPDATE_TIMER);
+  DATA_UPDATE_TIMER=setTimeout(checkDataUpdateStatus, 2000);
+}
+async function checkDataUpdateStatus(){
+  let s;
+  try{ s=await api("/api/data/update") }
+  catch(e){ pollDataUpdate(); return }  // transient — keep polling
+  if(s.running){ pollDataUpdate(); return }
+  const btn=$("btnUpdateData");
+  btn.disabled=false; btn.textContent="⟳ update data";
+  if(s.error){ toast("Update failed: "+s.error) }
+  else if(s.result){
+    toast(`Data updated — as of ${s.result.as_of} (${s.result.symbols} symbols)`);
+    refreshStatus();
+  }
+}
+async function resumeDataUpdateIfInFlight(){
+  // only resumes polling (and later toasts) for an update already
+  // running when the page loads — never re-toasts a stale past result.
+  try{
+    const s=await api("/api/data/update");
+    if(s.running){
+      $("btnUpdateData").disabled=true; $("btnUpdateData").textContent="⟳ updating…";
+      pollDataUpdate();
+    }
+  }catch(e){ /* endpoint not reachable yet — refreshStatus will report it */ }
 }
 
 // ---------------------------------------------------------------- universe selector (ROADMAP Item 15 Phase A)
@@ -1222,6 +1268,15 @@ function renderCohortScorecard(p){
       <td>${oosCell}</td>
     </tr>`;
   }).join("");
+  const cur=j.current;
+  const curRow = !cur ? "" : `<tr>
+      <td>current <span class="mini" title="Entry-to-latest-bar, regardless of how many bars have elapsed — a cohort contributes as soon as it has any bar past entry, not only once it ages into a fixed horizon. Not part of the signed T1 retirement rule below, which stays on the frozen 60-bar milestone.">(to date)</span></td>
+      <td><span class="mini">no fixed-horizon equivalent</span></td>
+      <td>${cur.insufficient
+        ? `<span class="mini">insufficient sample (${cur.n_names} names)</span>`
+        : `${btSigned(cur.mean_excess_net)} mean / ${btSigned(cur.median_excess_net)} median `+
+          `/ ${btPct(cur.hit_rate)} hit (${cur.n_names} names, ${cur.n_cohorts} cohorts)`}</td>
+    </tr>`;
   const ret=j.retirement;
   const retHtml = !ret ? "" : ret.verdict==="insufficient_evidence"
     ? `<div class="mini" style="margin-top:8px">T1 retirement check: insufficient evidence `+
@@ -1238,7 +1293,7 @@ function renderCohortScorecard(p){
         <th>Horizon</th><th>In-sample (backtest)</th>
         <th>Out-of-sample (cohorts)</th>
       </tr></thead>
-      <tbody>${rows}</tbody>
+      <tbody>${rows}${curRow}</tbody>
     </table>
     <div class="capnote" style="margin-top:6px">${j.footnote}</div>
     <div class="evcaveat" style="margin-top:6px;opacity:.85">${j.survivorship_free_note}</div>
@@ -1392,6 +1447,7 @@ async function init(){
   await refreshStatus();  // sets ACTIVE_UNIVERSE_ID before presets filter on it
   await loadUserPresets();
   await loadUniverses();
+  resumeDataUpdateIfInFlight();
   navigate(location.pathname, {push:false});
 }
 

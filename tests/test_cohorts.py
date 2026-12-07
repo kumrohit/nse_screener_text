@@ -371,6 +371,46 @@ class TestScorecard:
         assert h20["n_names"] == 20
         assert h20["insufficient"] is False
         assert h20["mean_excess_net"] is not None
+        # ROADMAP Item 29: the to-date row aggregates the same way, from
+        # each cohort's live window rather than a frozen milestone.
+        cur = sc["current"]
+        assert cur["n_names"] == 20
+        assert cur["insufficient"] is False
+        assert cur["mean_excess_net"] is not None
+
+    def test_current_row_populates_before_any_milestone(self, tmp_data_dir):
+        # Entered only 2 bars ago — no 5/20/60-bar milestone has been
+        # reached yet (all three horizons stay "pending"/insufficient),
+        # but the to-date "current" row doesn't wait on bar count: one
+        # bar past entry is already enough for it to report.
+        panels = _universe(n_symbols=8, seed=23)
+        created = str(panels["SYM0"].index[-3].date())
+        symbols_a = [f"SYM{i}" for i in range(10)]
+        symbols_b = [f"SYM{i}" for i in range(10, 20)]
+        wide_panels = dict(panels)
+        for i in range(20):
+            wide_panels.setdefault(f"SYM{i}", panels[f"SYM{i % 8}"])
+
+        c1 = cohorts.create_cohort(universe_id="u", spec=SPEC,
+                                   symbols=symbols_a,
+                                   weights=cohorts.weights_from_symbols(
+                                       symbols_a),
+                                   created_ts=created)
+        c2 = cohorts.create_cohort(universe_id="u", spec=SPEC,
+                                   symbols=symbols_b,
+                                   weights=cohorts.weights_from_symbols(
+                                       symbols_b),
+                                   created_ts=created)
+        cohorts.refresh_cohort(c1, wide_panels, 0)
+        cohorts.refresh_cohort(c2, wide_panels, 0)
+        cohorts._save_all("u", [c1, c2])
+
+        sc = cohorts.scorecard("u", c1["spec_hash"], wide_panels, 0)
+        for h in ("5", "20", "60"):
+            assert sc["horizons"][h]["insufficient"] is True
+        assert sc["current"]["insufficient"] is False
+        assert sc["current"]["mean_excess_net"] is not None
+        assert sc["current"]["n_cohorts"] == 2
 
     def test_suppresses_mean_below_20_names(self, tmp_data_dir):
         panels = _universe(n_symbols=3, seed=13)
@@ -421,6 +461,55 @@ class TestScorecard:
         cohorts._save_all("u", [c])
         sc = cohorts.scorecard("u", c["spec_hash"], panels, 0)
         assert sc["n_cohorts_total"] == 1
+
+
+class TestListCohortsPerformance:
+    """ROADMAP Item 29 follow-up perf fix: `compute_baseline()` scans
+    the whole universe (liquidity + forward returns per symbol, per
+    horizon) — `list_cohorts()` must share one call across every
+    cohort it refreshes in a single pass, not recompute it per cohort
+    ("cohort loading now takes a lot of time" — user-reported
+    2026-12-07, root-caused to this)."""
+
+    def test_baseline_computed_once_for_many_active_cohorts(
+            self, tmp_data_dir):
+        panels = _universe(n_symbols=6, seed=29)
+        created = str(panels["SYM0"].index[-70].date())
+        made = []
+        for i in range(3):
+            syms = [f"SYM{i}"]
+            c = cohorts.create_cohort(
+                universe_id="u", spec=SPEC, symbols=syms,
+                weights=cohorts.weights_from_symbols(syms),
+                created_ts=created)
+            made.append(c)
+        cohorts._save_all("u", made)
+
+        with mock.patch.object(backtest, "compute_baseline",
+                               wraps=backtest.compute_baseline) as spy:
+            refreshed = cohorts.list_cohorts("u", panels, 0)
+            assert spy.call_count == 1
+        # sanity: all three really did get their milestones frozen from
+        # that one shared call, not left stale
+        assert all(c["milestones"]["5"] is not None for c in refreshed)
+
+    def test_direct_refresh_cohort_still_computes_its_own(
+            self, tmp_data_dir):
+        """A lone `refresh_cohort()` call (every other call site: tests,
+        any future single-cohort caller) has no cache to share and must
+        keep computing its own baseline, exactly as before this fix."""
+        panels = _universe(n_symbols=3, seed=31)
+        created = str(panels["SYM0"].index[-70].date())
+        c = cohorts.create_cohort(universe_id="u", spec=SPEC,
+                                  symbols=["SYM0"],
+                                  weights=cohorts.weights_from_symbols(
+                                      ["SYM0"]),
+                                  created_ts=created)
+        with mock.patch.object(backtest, "compute_baseline",
+                               wraps=backtest.compute_baseline) as spy:
+            cohorts.refresh_cohort(c, panels, 0)
+            assert spy.call_count == 1
+        assert c["milestones"]["5"] is not None
 
 
 def _mixed_universe(n_bars=300, seed=0):

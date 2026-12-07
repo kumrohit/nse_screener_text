@@ -153,6 +153,89 @@ class TestBaseline:
         assert ev["excess_gross_5"] == pytest.approx(a_fwd - expected_baseline)
 
 
+class TestBaselineCaching:
+    """ROADMAP Item 29 follow-up perf fix: `compute_baseline`/
+    `daily_baseline_returns` scan every symbol in the universe — on the
+    real 500-symbol nifty500 store this measured ~220s per call, so a
+    repeat call with the exact same `panels` object must hit an
+    in-process cache instead of redoing that work (user-reported
+    "cohort loading now takes a lot of time" 2026-12-07)."""
+
+    def test_compute_baseline_is_cached_for_same_panels_object(self):
+        from unittest import mock
+        panels = _random_walk_panels(n_symbols=5, seed=3)
+        with mock.patch.object(backtest, "liquidity_series",
+                               wraps=backtest.liquidity_series) as spy:
+            r1 = backtest.compute_baseline(panels, list(panels.keys()),
+                                           (5, 20, 60), 0)
+            calls_after_first = spy.call_count
+            r2 = backtest.compute_baseline(panels, list(panels.keys()),
+                                           (5, 20, 60), 0)
+            assert spy.call_count == calls_after_first  # no new work done
+        assert r2 is r1
+        pd.testing.assert_series_equal(r1[5], r2[5])
+
+    def test_daily_baseline_returns_is_cached_for_same_panels_object(self):
+        from unittest import mock
+        panels = _random_walk_panels(n_symbols=5, seed=5)
+        with mock.patch.object(backtest, "liquidity_series",
+                               wraps=backtest.liquidity_series) as spy:
+            r1 = backtest.daily_baseline_returns(panels, list(panels.keys()), 0)
+            calls_after_first = spy.call_count
+            r2 = backtest.daily_baseline_returns(panels, list(panels.keys()), 0)
+            assert spy.call_count == calls_after_first
+        assert r2 is r1
+
+    def test_different_panels_object_does_not_share_cache(self):
+        """A different (even if value-equal) panels dict must not hit
+        the first one's cache entry — distinct universe snapshots never
+        silently share a stale baseline."""
+        panels1 = _random_walk_panels(n_symbols=5, seed=11)
+        panels2 = _random_walk_panels(n_symbols=5, seed=11)  # same seed, new objects
+        r1 = backtest.compute_baseline(panels1, list(panels1.keys()), (5,), 0)
+        r2 = backtest.compute_baseline(panels2, list(panels2.keys()), (5,), 0)
+        assert r1 is not r2
+        pd.testing.assert_series_equal(r1[5], r2[5])  # same values, different objects
+
+    def test_different_min_turnover_not_shared(self):
+        panels = _random_walk_panels(n_symbols=5, seed=13)
+        r1 = backtest.compute_baseline(panels, list(panels.keys()), (5,), 0)
+        r2 = backtest.compute_baseline(panels, list(panels.keys()), (5,), 999999)
+        assert r1 is not r2
+
+
+class TestCommonDatesCaching:
+    """ROADMAP Item 31: profiling the user's real nifty500 cohort store
+    found `common_dates()` — not `compute_baseline` — was the actual
+    dominant cost of loading the cohorts list. `cohorts._milestone_reached`/
+    `_signal_date` call it on the full universe `panels` dict once per
+    horizon per active cohort; `set().union(*(p.index for p in ...))`
+    iterates every symbol's DatetimeIndex element-by-element, which is
+    slow per element in pandas — ~200s of a ~206s `list_cohorts()` call
+    on the real store, cProfile-confirmed."""
+
+    def test_is_cached_for_same_panels_object(self):
+        panels = _random_walk_panels(n_symbols=5, seed=17)
+        r1 = backtest.common_dates(panels)
+        r2 = backtest.common_dates(panels)
+        assert r2 is r1
+
+    def test_different_panels_object_does_not_share_cache(self):
+        panels1 = _random_walk_panels(n_symbols=5, seed=19)
+        panels2 = _random_walk_panels(n_symbols=5, seed=19)  # same seed, new objects
+        r1 = backtest.common_dates(panels1)
+        r2 = backtest.common_dates(panels2)
+        assert r1 is not r2
+        pd.testing.assert_index_equal(r1, r2)  # same values, different objects
+
+    def test_different_symbol_set_does_not_share_cache(self):
+        panels = _random_walk_panels(n_symbols=5, seed=23)
+        subset = {k: v for k, v in panels.items() if k != "SYM4"}
+        r_full = backtest.common_dates(panels)
+        r_subset = backtest.common_dates(subset)
+        assert r_full is not r_subset
+
+
 # ============================================================ costs
 class TestCosts:
     def test_net_equals_gross_minus_round_trip_cost(self):
