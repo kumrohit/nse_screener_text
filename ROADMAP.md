@@ -2237,6 +2237,49 @@ while keeping the existing dark "ledger" visual language (no reskin).
       rendered correctly with the new shared classes. Zero browser
       console errors throughout. Test artifacts cleaned up afterward.
 
+## 28. Visual polish + client-side routing (v0.24) — done 2026-12-06
+
+**User requests:** "Make it professional website" (visual-polish pass,
+scoped to "polished trading terminal" — keep the dark/dense/monospace
+identity, elevate type hierarchy/spacing/micro-interactions, no reskin),
+followed by "Could you make each section opening in separate page
+instead of single page on top of each other."
+
+- [x] **Brand + typography polish**: new SVG brand mark, tagline, and
+      restructured header (`web/index.html`/`app.css`); a `.sectitle`
+      section-heading class distinct from `.eyebrow` field labels;
+      hover/focus transitions and a `panelFadeIn` keyframe for
+      panel/page entrances — all `prefers-reduced-motion`-safe. No new
+      shadows/elevation added (the ledger-style UI stays flat by design).
+- [x] **Client-side routing** (History API): the six sidebar sections
+      (recent screens, watchlist, my screens, dashboard, cohorts, pairs)
+      are now genuinely separate `.page` views with their own URLs
+      (`/recent`, `/watchlist`, `/my-screens`, `/dashboard`, `/cohorts`,
+      `/pairs`) instead of toggled `<div>`s stacked inside the
+      "Define the screen" query box — this was the root cause of an
+      earlier bug report ("it just loads on top of search"). A small
+      `ROUTES` table + `navigate(path, {push})` in `web/app.js` swaps
+      which `.page` is `.active`; `openOnlyPanel()` is gone, replaced by
+      the router's "exactly one active page" model. No new framework,
+      no build step, no full reloads — back/forward/refresh/bookmarks
+      all work via `popstate` + 6 FastAPI fallback routes in
+      `screener/webapp.py` that serve `index.html` for direct navigation.
+- [x] 499 tests green, including new `TestClientSideRouting` coverage
+      (all 6 routes 200 + serve the SPA shell; router/page markup wired
+      up). Visual-regression baseline regenerated for `dashboard` and
+      `watchlist` (now full-width, having moved out of the padded
+      `.qbox`) — reviewed each diff before accepting; `define`/`results`/
+      `modal`/`allocate` already reflected the polish pass and were
+      unchanged by routing.
+- [x] **Live-verified** via Playwright against a separate demo-mode
+      instance (the user's own live server was occupied on :8501, left
+      untouched): clicking every sidebar item changes the URL and shows
+      only that page; back/forward navigate between visited pages;
+      direct navigation to `/pairs` (simulating a refresh or shared
+      link) renders the pairs page, not home; clicking the brand/logo
+      returns to `/`. Zero console errors throughout. Test artifacts
+      cleaned up afterward.
+
 ## 12. Recurring operations (not one-time)
 
 - [ ] Nightly: `update && verify` (cron after 18:30 IST) — set up once,

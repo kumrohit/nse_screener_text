@@ -34,9 +34,10 @@
        load-bearing across ~10 UI surfaces, so this pass names and
        centralizes them rather than force-reducing the count. */
     --fs-mono-sm:12.5px; --fs-mono-md:14px; --fs-mono-lg:16px; --fs-mono-xl:17px;
+    --fs-mono-2xl:22px;
     --fs-sans-3xs:9.5px; --fs-sans-2xs:10px; --fs-sans-xs:10.5px;
     --fs-sans-sm:11px; --fs-sans-sm2:11.5px; --fs-sans-md:12px;
-    --fs-sans-md2:12.5px; --fs-sans-lg:13px; --fs-sans-xl:14.5px;
+    --fs-sans-md2:12.5px; --fs-sans-lg:13px; --fs-sans-xl:14.5px; --fs-sans-2xl:16px;
 
     /* --- radii --- */
     --radius-sm:3px; --radius-md:4px; --radius-lg:6px; --radius-pill:12px;
@@ -65,6 +66,12 @@
   .appshell{display:flex;align-items:flex-start;min-height:100vh}
   .wrap{max-width:1060px;flex:1;min-width:0;margin:0 auto;padding:var(--sp-7) var(--sp-5) 80px}
 
+  /* client-side routed pages (ROADMAP Item 28) — exactly one `.page` is
+     `.active` at a time; the router (app.js) swaps the class, never
+     the DOM, so in-memory state (LAST_SPEC etc.) survives navigation. */
+  .page{display:none}
+  .page.active{display:block}
+
   /* sidebar nav */
   .sidebar{width:var(--sidebar-w);flex:0 0 var(--sidebar-w);position:sticky;top:0;
     height:100vh;overflow-y:auto;display:flex;flex-direction:column;gap:2px;
@@ -75,25 +82,38 @@
   .sidebar-brand .tick{color:var(--amber)}
   .navitem{display:flex;align-items:center;gap:var(--sp-2-5);width:100%;
     font-family:var(--sans);font-size:var(--fs-sans-md2);font-weight:500;
-    letter-spacing:.01em;text-align:left;padding:var(--sp-2) var(--sp-2-5);
+    letter-spacing:.01em;text-align:left;text-decoration:none;
+    padding:var(--sp-2) var(--sp-2-5);
     border:1px solid transparent;border-radius:var(--radius-md);
-    background:transparent;color:var(--muted);cursor:pointer}
+    background:transparent;color:var(--muted);cursor:pointer;box-sizing:border-box}
   .navitem:hover{color:var(--text);background:var(--panel)}
   .navitem:focus-visible{outline:2px solid var(--focus-ring);outline-offset:1px}
   .navitem.active{color:var(--amber);background:var(--panel);border-color:var(--amber-dim)}
   .navicon{flex:0 0 auto;font-size:var(--fs-mono-md)}
   .navlabel{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 
-  /* header */
-  header{display:flex;justify-content:space-between;align-items:baseline;border-bottom:1px solid var(--line);padding-bottom:var(--sp-3-5);margin-bottom:var(--sp-6-5);flex-wrap:wrap;gap:var(--sp-2)}
-  h1{font-size:var(--fs-mono-xl);font-weight:600;letter-spacing:.04em}
-  h1 .tick{color:var(--amber)}
+  /* header — brand block (mark + wordmark + tagline) on the left,
+     universe/reset/status controls on the right. The gradient hairline
+     (::after) is the one deliberate decorative flourish in an
+     otherwise flat, ledger-style UI — a brand accent, not a reskin. */
+  header{display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid var(--line);padding-bottom:var(--sp-4-5);margin-bottom:var(--sp-7);flex-wrap:wrap;gap:var(--sp-3);position:relative}
+  header::after{content:"";position:absolute;left:0;bottom:-1px;width:220px;max-width:100%;height:2px;background:linear-gradient(90deg,var(--amber),transparent);opacity:.75}
+  .brand{display:flex;align-items:center;gap:var(--sp-3);text-decoration:none;color:inherit}
+  .brand-mark{color:var(--amber);flex:0 0 auto}
+  .brand-text{display:flex;flex-direction:column;gap:3px}
+  h1{font-size:var(--fs-mono-2xl);font-weight:700;letter-spacing:.03em;line-height:1.1}
+  .tagline{font-family:var(--sans);font-size:var(--fs-sans-sm2);color:var(--muted);letter-spacing:.015em}
+  .header-controls{display:flex;align-items:center;gap:var(--sp-3);flex-wrap:wrap}
   .status{font-family:var(--sans);font-size:var(--fs-sans-sm2);color:var(--muted);letter-spacing:.06em;text-transform:uppercase}
   .status b{color:var(--text);font-weight:600}
   .badge{display:inline-block;padding:1px var(--sp-2);border:1px solid var(--amber-dim);color:var(--amber);border-radius:var(--radius-sm);margin-left:var(--sp-2)}
 
-  /* eyebrow labels */
+  /* eyebrow labels — small inline field-group labels (e.g. "Preset
+     screens"), distinct from .sectitle below, which is a real section
+     heading ("Define the screen"). Keeping these separate preserves a
+     hierarchy that used to be flattened by sharing one class. */
   .eyebrow{font-family:var(--sans);font-size:var(--fs-sans-xs);letter-spacing:.14em;text-transform:uppercase;color:var(--muted);margin-bottom:var(--sp-2)}
+  .sectitle{font-family:var(--sans);font-size:var(--fs-sans-2xl);font-weight:700;color:var(--text);letter-spacing:.005em;margin-bottom:var(--sp-3)}
 
   /* query area */
   .tabs{display:flex;gap:0;margin-bottom:-1px}
@@ -234,6 +254,20 @@
   .panel-toolbar{display:flex;gap:var(--sp-2-5);align-items:center;flex-wrap:wrap;margin-bottom:var(--sp-3)}
   .panel-toolbar input[type="search"]{background:var(--bg);border:1px solid var(--line);border-radius:var(--radius-md);color:var(--text);font-family:var(--sans);font-size:var(--fs-sans-md2);padding:6px var(--sp-2-5);min-width:160px;flex:0 1 220px}
   .panel-toolbar input[type="search"]:focus-visible{outline:2px solid var(--focus-ring)}
+
+  /* micro-interactions ("professional" pass) — smooths state changes
+     that were previously instant; the flat, dense "trading terminal"
+     identity itself is unchanged, this only polishes the transitions
+     between its states. Respects prefers-reduced-motion throughout. */
+  @media (prefers-reduced-motion:no-preference){
+    button,select,textarea,input,.navitem,.tab,.chip,.recent-row,.mhead,
+    .sechead .toggle{
+      transition:background-color .15s ease,border-color .15s ease,
+        color .15s ease,filter .15s ease,transform .1s ease}
+    button.primary:hover{transform:translateY(-1px)}
+    .panel-fade-in,.page.active{animation:panelFadeIn .18s ease}
+  }
+  @keyframes panelFadeIn{from{opacity:0;transform:translateY(-4px)}to{opacity:1;transform:translateY(0)}}
 
   /* print / report mode (ROADMAP Item 11) — "the PDF is the audit
      trail": redefining the token palette for print (rather than

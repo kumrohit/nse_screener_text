@@ -137,6 +137,20 @@ def index():
     return FileResponse(config.ROOT / "web" / "index.html")
 
 
+@app.get("/recent")
+@app.get("/watchlist")
+@app.get("/my-screens")
+@app.get("/dashboard")
+@app.get("/cohorts")
+@app.get("/pairs")
+def spa_routes():
+    """Server-side fallback for the client-side router (ROADMAP Item 28)
+    — a direct link or refresh on e.g. /cohorts must still serve the
+    SPA shell, not 404; app.js's own router then renders the right page
+    client-side from location.pathname."""
+    return FileResponse(config.ROOT / "web" / "index.html")
+
+
 @app.get("/app.css")
 def app_css():
     """Served as a static file (ROADMAP Item 11 monolith split) rather

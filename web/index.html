@@ -10,24 +10,37 @@
 <div class="appshell">
   <nav class="sidebar" id="sidebar" aria-label="Screener sections">
     <div class="sidebar-brand"><span class="tick">▮</span> <span class="sidebar-brand-text">NSE SCREENER</span></div>
-    <button class="navitem" id="btnRecent" onclick="toggleRecent()" type="button" title="recent screens"><span class="navicon">🕘</span><span class="navlabel">recent screens</span></button>
-    <button class="navitem" id="btnWatchlist" onclick="toggleWatchlist()" type="button" title="watchlist"><span class="navicon">☆</span><span class="navlabel">watchlist</span></button>
+    <a class="navitem" id="btnRecent" href="/recent" onclick="return navClick(event)" title="recent screens"><span class="navicon">🕘</span><span class="navlabel">recent screens</span></a>
+    <a class="navitem" id="btnWatchlist" href="/watchlist" onclick="return navClick(event)" title="watchlist"><span class="navicon">☆</span><span class="navlabel">watchlist</span></a>
     <button class="navitem" onclick="saveCurrentAsPreset()" type="button" title="save as my screen"><span class="navicon">💾</span><span class="navlabel">save as my screen</span></button>
-    <button class="navitem" id="btnMyScreens" onclick="toggleMyScreens()" type="button" title="manage my screens"><span class="navicon">🗂</span><span class="navlabel">manage my screens</span></button>
-    <button class="navitem" id="btnDashboard" onclick="toggleDashboard()" type="button" title="dashboard"><span class="navicon">📊</span><span class="navlabel">dashboard</span></button>
-    <button class="navitem" id="btnCohorts" onclick="toggleCohorts()" type="button" title="cohorts"><span class="navicon">📈</span><span class="navlabel">cohorts</span></button>
-    <button class="navitem" id="btnPairs" onclick="togglePairs()" type="button" title="pairs"><span class="navicon">🔗</span><span class="navlabel">pairs</span></button>
+    <a class="navitem" id="btnMyScreens" href="/my-screens" onclick="return navClick(event)" title="manage my screens"><span class="navicon">🗂</span><span class="navlabel">manage my screens</span></a>
+    <a class="navitem" id="btnDashboard" href="/dashboard" onclick="return navClick(event)" title="dashboard"><span class="navicon">📊</span><span class="navlabel">dashboard</span></a>
+    <a class="navitem" id="btnCohorts" href="/cohorts" onclick="return navClick(event)" title="cohorts"><span class="navicon">📈</span><span class="navlabel">cohorts</span></a>
+    <a class="navitem" id="btnPairs" href="/pairs" onclick="return navClick(event)" title="pairs"><span class="navicon">🔗</span><span class="navlabel">pairs</span></a>
   </nav>
   <div class="wrap">
   <header>
-    <h1><span class="tick">▮</span> NSE TEXT SCREENER</h1>
-    <select id="universeSel" style="display:none;min-width:0" onchange="switchUniverse()" title="active screening universe" aria-label="active screening universe"></select>
-    <button class="btnsm" id="btnReset" onclick="resetAll()" type="button"
-      title="clear the view — inputs, results, panels. Does not touch saved data (watchlist, cohorts, my screens, logs)">↺ reset</button>
-    <div class="status" id="status">connecting…</div>
+    <a class="brand" href="/" onclick="return navClick(event)">
+      <svg class="brand-mark" viewBox="0 0 24 24" width="28" height="28" aria-hidden="true">
+        <rect x="2" y="14" width="4" height="8" rx="1" fill="currentColor" opacity=".55"/>
+        <rect x="10" y="8" width="4" height="14" rx="1" fill="currentColor" opacity=".8"/>
+        <rect x="18" y="2" width="4" height="20" rx="1" fill="currentColor"/>
+      </svg>
+      <div class="brand-text">
+        <h1>NSE TEXT SCREENER</h1>
+        <div class="tagline">Evidence-grounded screening &amp; walk-forward validation — Nifty 500</div>
+      </div>
+    </a>
+    <div class="header-controls">
+      <select id="universeSel" style="display:none;min-width:0" onchange="switchUniverse()" title="active screening universe" aria-label="active screening universe"></select>
+      <button class="btnsm" id="btnReset" onclick="resetAll()" type="button"
+        title="clear the view — inputs, results, panels. Does not touch saved data (watchlist, cohorts, my screens, logs)">↺ reset</button>
+      <div class="status" id="status">connecting…</div>
+    </div>
   </header>
 
-  <div class="eyebrow">Define the screen</div>
+  <div class="page" id="page-home">
+  <h2 class="sectitle">Define the screen</h2>
   <div class="tabs">
     <button class="tab active" id="tabEn" onclick="setTab('en')">Plain English</button>
     <button class="tab" id="tabJs" onclick="setTab('js')">JSON spec</button>
@@ -48,12 +61,6 @@
       </select>
     </div>
     <div class="pdesc" id="pdesc"></div>
-    <div id="recentPanel" style="display:none;margin-top:12px"></div>
-    <div id="myScreensPanel" style="display:none;margin-top:12px"></div>
-    <div id="dashboardPanel" style="display:none;margin-top:12px"></div>
-    <div id="watchlistPanel" style="display:none;margin-top:12px"></div>
-    <div id="cohortsPanel" style="display:none;margin-top:12px"></div>
-    <div id="pairsPanel" style="display:none;margin-top:12px"></div>
   </div>
 
   <div class="err" id="err"></div>
@@ -82,6 +89,37 @@
 
   <div class="results" id="results"></div>
   <div class="foot" id="foot"></div>
+  </div>
+
+  <div class="page" id="page-recent">
+    <h2 class="sectitle">Recent screens</h2>
+    <div id="recentPanel"></div>
+  </div>
+
+  <div class="page" id="page-watchlist">
+    <h2 class="sectitle">Watchlist</h2>
+    <div id="watchlistPanel"></div>
+  </div>
+
+  <div class="page" id="page-myscreens">
+    <h2 class="sectitle">My screens</h2>
+    <div id="myScreensPanel"></div>
+  </div>
+
+  <div class="page" id="page-dashboard">
+    <h2 class="sectitle">Dashboard</h2>
+    <div id="dashboardPanel"></div>
+  </div>
+
+  <div class="page" id="page-cohorts">
+    <h2 class="sectitle">Cohorts</h2>
+    <div id="cohortsPanel"></div>
+  </div>
+
+  <div class="page" id="page-pairs">
+    <h2 class="sectitle">Pairs</h2>
+    <div id="pairsPanel"></div>
+  </div>
   </div>
 </div>
 

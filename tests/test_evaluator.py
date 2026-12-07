@@ -2974,18 +2974,44 @@ class TestResetButton:
         assert "function resetAll()" in js
         reset_body = js.split("function resetAll()")[1].split(
             "function toast")[0]
-        # reset delegates panel-closing to the shared ALL_SIDE_PANELS list
-        # (UI revamp — also used by openOnlyPanel for single-open-panel
-        # sidebar navigation) rather than inlining each button id itself;
-        # confirm it's wired in, then confirm that shared list actually
-        # covers every toggle button's active (open) state.
-        assert "ALL_SIDE_PANELS" in reset_body and "active" in reset_body
-        panels_decl = js.split("const ALL_SIDE_PANELS=")[1].split(";")[0]
-        for btn_id in ("btnRecent", "btnMyScreens", "btnDashboard",
-                      "btnWatchlist", "btnCohorts", "btnPairs"):
-            assert btn_id in panels_decl
+        # reset clears every side panel's content and returns to the
+        # home page via the client-side router (ROADMAP Item 28).
+        assert 'navigate("/")' in reset_body
+        for panel_id in ("recentPanel", "watchlistPanel", "myScreensPanel",
+                         "dashboardPanel", "cohortsPanel", "pairsPanel"):
+            assert panel_id in reset_body
         # and must not touch persisted stores
         assert "watchlist.jsonl" not in reset_body
+
+
+class TestClientSideRouting:
+    """ROADMAP Item 28 — each sidebar section is a real page with its own
+    URL via History API routing. The server must serve the SPA shell for
+    a direct link/refresh on any of these paths (never a 404), and the
+    router/page markup must be wired up client-side."""
+    client = TestClient(app)
+
+    def test_spa_routes_serve_index_html(self):
+        index_html = self.client.get("/").text
+        for path in ("/recent", "/watchlist", "/my-screens", "/dashboard",
+                    "/cohorts", "/pairs"):
+            r = self.client.get(path)
+            assert r.status_code == 200
+            assert r.text == index_html
+
+    def test_router_wired_in_html_and_js(self):
+        html = self.client.get("/").text
+        for page_id in ("page-home", "page-recent", "page-watchlist",
+                        "page-myscreens", "page-dashboard", "page-cohorts",
+                        "page-pairs"):
+            assert f'id="{page_id}"' in html
+        js = self.client.get("/app.js").text
+        assert "const ROUTES" in js
+        for path in ('"/recent"', '"/watchlist"', '"/my-screens"',
+                    '"/dashboard"', '"/cohorts"', '"/pairs"'):
+            assert path in js
+        assert "function navigate(" in js
+        assert "popstate" in js
 
 
 # ============================================================ ROADMAP Item 19

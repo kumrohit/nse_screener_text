@@ -22,32 +22,41 @@ function pickPreset(){
   d.style.display = "block";
 }
 
-// ---------------------------------------------------------------- sidebar panel orchestration (UI revamp)
-// Only one of the six sidebar-triggered panels is ever open at a time —
-// before this, each toggle*() worked independently, so several long
-// panels could stack open simultaneously even though the sidebar reads
-// as single-select navigation. Returns true if the panel just opened,
-// false if it just closed, so callers can skip their load-on-open work.
-const ALL_SIDE_PANELS=[["recentPanel","btnRecent"],["watchlistPanel","btnWatchlist"],
-  ["myScreensPanel","btnMyScreens"],["dashboardPanel","btnDashboard"],
-  ["cohortsPanel","btnCohorts"],["pairsPanel","btnPairs"]];
-function openOnlyPanel(panelId, btnId){
-  const opening = $(panelId).style.display==="none";
-  ALL_SIDE_PANELS.forEach(([pid,bid])=>{ $(pid).style.display="none"; $(bid).classList.remove("active") });
-  if(opening){
-    $(panelId).style.display="block"; $(btnId).classList.add("active");
-    // running a query scrolls down to the results (render(), near the
-    // bottom of this file) — without this, opening a panel from the
-    // sidebar afterward renders it back up inside the query box, off
-    // the top of the viewport, looking like the click did nothing.
-    window.scrollTo({top:$(panelId).offsetTop-16,behavior:"smooth"});
-  }
-  return opening;
+// ---------------------------------------------------------------- client-side router
+// Each sidebar section is a real page with its own URL (History API) —
+// exactly one `.page` is `.active` at a time; navigating only swaps the
+// class, never reloads, so in-memory state (LAST_SPEC, caches, etc.)
+// survives moving between sections.
+const ROUTES = {
+  "/":            {page:"page-home"},
+  "/recent":      {page:"page-recent",    btn:"btnRecent",     load:loadRecentPanel},
+  "/watchlist":   {page:"page-watchlist", btn:"btnWatchlist",  load:loadWatchlistPanel},
+  "/my-screens":  {page:"page-myscreens", btn:"btnMyScreens",  load:loadMyScreensPanel},
+  "/dashboard":   {page:"page-dashboard", btn:"btnDashboard",  load:renderDashboardPicker},
+  "/cohorts":     {page:"page-cohorts",   btn:"btnCohorts",    load:loadCohortsPanel},
+  "/pairs":       {page:"page-pairs",     btn:"btnPairs",      load:loadPairsPanel},
+};
+const ALL_NAV_BTNS=["btnRecent","btnWatchlist","btnMyScreens","btnDashboard","btnCohorts","btnPairs"];
+function navigate(path, {push=true}={}){
+  const route = ROUTES[path] || ROUTES["/"];
+  document.querySelectorAll(".page").forEach(p=>p.classList.remove("active"));
+  $(route.page).classList.add("active");
+  ALL_NAV_BTNS.forEach(b=>$(b).classList.remove("active"));
+  if(route.btn) $(route.btn).classList.add("active");
+  if(push) history.pushState({path}, "", path);
+  if(route.load) route.load();
+  window.scrollTo({top:0});
+}
+window.addEventListener("popstate", ()=>navigate(location.pathname, {push:false}));
+function navClick(e){
+  if(e.metaKey||e.ctrlKey||e.shiftKey||e.altKey||e.button===1) return true; // open-in-new-tab etc.
+  e.preventDefault();
+  navigate(e.currentTarget.getAttribute("href"));
+  return false;
 }
 
 let RECENT_LOADED=false, RECENT_LOG=[], RECENT_SEARCH="", RECENT_SHOW_COUNT=20;
-async function toggleRecent(){
-  if(!openOnlyPanel("recentPanel","btnRecent")) return;
+async function loadRecentPanel(){
   RECENT_SEARCH=""; RECENT_SHOW_COUNT=20;
   if(RECENT_LOADED){ renderRecentPanel(); return }
   const p=$("recentPanel");
@@ -100,8 +109,7 @@ function replayRecent(i){
   $("asOf").value = (e.as_of && e.as_of!=="latest") ? e.as_of : "";
   $("pdesc").innerHTML=`<b style="color:var(--text)">Replaying logged screen.</b> ${e.english||""}`;
   $("pdesc").style.display="block";
-  toggleRecent();
-  window.scrollTo({top:0,behavior:"smooth"});
+  navigate("/");
 }
 
 // ---------------------------------------------------------------- watchlist (ROADMAP Item 5)
@@ -115,8 +123,7 @@ async function addToWatchlist(symbol,btnEl){
     toast(`${symbol} added to watchlist`);
   }catch(e){err("Could not add to watchlist: "+e.message)}
 }
-async function toggleWatchlist(){
-  if(!openOnlyPanel("watchlistPanel","btnWatchlist")) return;
+async function loadWatchlistPanel(){
   WATCHLIST_SEARCH="";
   if(WATCHLIST_LOADED){ renderWatchlistPanel(); return }
   await loadWatchlist();
@@ -195,13 +202,12 @@ function resetAll(){
   $("btnTrackCohort").disabled=false;
   // results & footer
   $("results").innerHTML=""; $("foot").innerHTML="";
-  // collapsible panels + their sidebar nav items' active state
-  ALL_SIDE_PANELS.forEach(([p,b])=>{
-    $(p).style.display="none"; $(p).innerHTML=""; $(b).classList.remove("active");
-  });
+  // side-panel content
+  ["recentPanel","watchlistPanel","myScreensPanel","dashboardPanel",
+   "cohortsPanel","pairsPanel"].forEach(p=>{ $(p).innerHTML="" });
   // chart modal, if open
   if(typeof closeChartModal==="function") closeChartModal();
-  window.scrollTo({top:0,behavior:"smooth"});
+  navigate("/");
   toast("view reset — saved data untouched");
 }
 
@@ -285,8 +291,7 @@ async function saveCurrentAsPreset(){
 }
 
 let MYSCREENS_SEARCH="";
-async function toggleMyScreens(){
-  if(!openOnlyPanel("myScreensPanel","btnMyScreens")) return;
+async function loadMyScreensPanel(){
   MYSCREENS_SEARCH="";
   await loadUserPresets();
   renderMyScreensPanel();
@@ -337,11 +342,6 @@ async function deleteMyScreen(id){
 
 // ---------------------------------------------------------------- multi-screen dashboard (ROADMAP Item 5)
 let DASHBOARD_SELECTED=new Set();
-
-function toggleDashboard(){
-  if(!openOnlyPanel("dashboardPanel","btnDashboard")) return;
-  renderDashboardPicker();
-}
 function renderDashboardPicker(){
   const p=$("dashboardPanel");
   const checks=PRESETS.map(pr=>`
@@ -822,8 +822,7 @@ async function trackAllocationAsCohort(btnEl){
   }catch(e){ err("Could not create cohort: "+e.message) }
 }
 
-function toggleCohorts(){
-  if(!openOnlyPanel("cohortsPanel","btnCohorts")) return;
+function loadCohortsPanel(){
   COHORTS_VIEW="list"; COHORTS_SEARCH=""; COHORTS_STATUS_FILTER=null;
   COHORTS_REPLAY_ONLY=false; COHORTS_SHOW_COUNT=15;
   loadCohortsList();
@@ -1256,8 +1255,7 @@ function renderCohortScorecard(p){
 let PAIRS_LIST=[], PAIRS_SIGNALS=[], PAIRS_VIEW="list", PAIRS_METHOD="distance",
     PAIRS_EXPANDED=null, PAIRS_SPREAD_CACHE={}, PAIRS_SEARCH="", PAIRS_SHOW_COUNT=20;
 
-function togglePairs(){
-  if(!openOnlyPanel("pairsPanel","btnPairs")) return;
+function loadPairsPanel(){
   PAIRS_VIEW="list"; PAIRS_SEARCH=""; PAIRS_SHOW_COUNT=20;
   loadPairsList();
 }
@@ -1394,6 +1392,7 @@ async function init(){
   await refreshStatus();  // sets ACTIVE_UNIVERSE_ID before presets filter on it
   await loadUserPresets();
   await loadUniverses();
+  navigate(location.pathname, {push:false});
 }
 
 async function interpret(){
