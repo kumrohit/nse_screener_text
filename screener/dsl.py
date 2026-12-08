@@ -53,7 +53,7 @@ KNOWN_FIELDS = {
     "rsi", "atr", "atr_pct", "adx", "plus_di", "minus_di", "adx_slope",
     "stoch_k", "stoch_d",
     "macd", "macd_signal", "macd_hist",
-    "bb_upper", "bb_lower", "bb_width_pct",
+    "bb_upper", "bb_lower", "bb_width_pct", "kc_upper", "kc_lower",
     "vol_avg_20", "vol_ratio", "turnover_cr",
     "high_52w", "low_52w", "pct_from_52w_high", "pct_from_52w_low",
     "roc_5", "roc_21", "roc_63", "roc_126", "roc_252", "mom_12_1",
@@ -71,6 +71,7 @@ CONDITION_TYPES = {
     "atr_pct_percentile", "breadth",
     "threshold_cross", "persistence", "divergence",
     "cap_tier",
+    "narrow_range", "ttm_squeeze", "vcp",
 }
 
 # divergence.oscillator — the oscillators a divergence check can compare
@@ -295,6 +296,15 @@ def validate(screen: dict) -> dict:
                 raise DSLValidationError(
                     f"cap_tier.in: unknown tier(s) {unknown}. "
                     f"Must be one of {sorted(KNOWN_CAP_TIERS)}")
+        elif ctype == "narrow_range":
+            pass  # bars has a default
+        elif ctype == "ttm_squeeze":
+            _require(c, ["state"])
+            if c["state"] not in ("on", "fired"):
+                raise DSLValidationError(
+                    "ttm_squeeze.state must be on/fired")
+        elif ctype == "vcp":
+            pass  # min_contractions/lookback have defaults
     return screen
 
 
@@ -441,6 +451,22 @@ def _append_condition(parts: list, c: dict) -> None:
                 f"pivots within last {c.get('lookback', 40)} bars)")
         elif t == "cap_tier":
             parts.append("market-cap tier in " + ", ".join(c["in"]))
+        elif t == "narrow_range":
+            bars = c.get("bars", 7)
+            parts.append(f"narrowest {bars}-bar range (NR{bars})")
+        elif t == "ttm_squeeze":
+            if c["state"] == "on":
+                parts.append("in a squeeze (Bollinger Bands inside "
+                             "Keltner Channel)")
+            else:
+                parts.append("squeeze just fired (Bollinger Bands broke "
+                             "back outside the Keltner Channel)")
+        elif t == "vcp":
+            parts.append(
+                f"volatility contraction pattern: >= "
+                f"{c.get('min_contractions', 2)} progressively smaller "
+                f"pullbacks within {c.get('lookback', 130)} bars, still "
+                f"basing near the top")
         if c.get("timeframe") == "weekly" and parts:
             parts[-1] += " [weekly]"
 
@@ -466,6 +492,8 @@ CANON_DEFAULTS = {
     "gap": {"min_gap_pct": 2.0, "lookback": 3},
     "threshold_cross": {"lookback": 3},
     "divergence": {"lookback": 40},
+    "narrow_range": {"bars": 7},
+    "vcp": {"min_contractions": 2, "lookback": 130},
 }
 
 

@@ -499,8 +499,62 @@ def _ex_flat_base(panel, c, i):
     return ev, vals
 
 
+def _ex_narrow_range(panel, c, i):
+    bars = int(c.get("bars", 7))
+    if i - bars + 1 < 0:
+        return "insufficient history", {}
+    win = panel.iloc[i - bars + 1: i + 1]
+    rng = win["high"] - win["low"]
+    cur, rmin = _f(rng.iloc[-1]), _f(rng.min())
+    ev = f"{bars}-bar range {cur} vs. the window's narrowest {rmin}"
+    return ev, {"range": cur, "window_min_range": rmin}
+
+
+def _ex_ttm_squeeze(panel, c, i):
+    bu, bl = panel["bb_upper"].iloc[i], panel["bb_lower"].iloc[i]
+    ku, kl = panel["kc_upper"].iloc[i], panel["kc_lower"].iloc[i]
+    if any(pd.isna(x) for x in (bu, bl, ku, kl)):
+        return "insufficient history for Bollinger/Keltner", {}
+    on = bool(bu <= ku and bl >= kl)
+    ev = (f"BB [{_f(bl)}, {_f(bu)}] vs KC [{_f(kl)}, {_f(ku)}] — "
+         f"{'inside (squeezed)' if on else 'outside'}")
+    return ev, {"bb_upper": _f(bu), "bb_lower": _f(bl),
+               "kc_upper": _f(ku), "kc_lower": _f(kl), "squeeze_on": on}
+
+
+def _ex_vcp(panel, c, i):
+    from . import sr
+    lb = int(c.get("lookback", 130))
+    min_n = int(c.get("min_contractions", 2))
+    lo = max(0, i - lb + 1)
+    win = panel.iloc[lo: i + 1]
+    k = sr.PIVOT_K
+    if len(win) < 2 * k + 1:
+        return "insufficient history for a pivot search", {}
+    ph, pl = sr.find_pivots(win, k=k)
+    pivots = sorted(
+        [(True, d, win["high"].loc[d]) for d in win.index[ph]] +
+        [(False, d, win["low"].loc[d]) for d in win.index[pl]],
+        key=lambda t: t[1])
+    legs = []
+    for a, b in zip(pivots, pivots[1:]):
+        if a[0] and not b[0]:
+            depth_pct = 100 * (a[2] - b[2]) / a[2]
+            if depth_pct > 0:
+                legs.append(depth_pct)
+    recent = legs[-min_n:]
+    depths = ", ".join(f"{_f(d, 1)}%" for d in recent) if recent else "none"
+    basing = bool(pivots) and pivots[-1][0]
+    ev = (f"{len(legs)} pullback leg(s) found, most recent {min_n}: "
+         f"{depths}; currently "
+         f"{'basing at a swing high' if basing else 'not basing at a high'}")
+    return ev, {"n_legs": len(legs), "recent_depths_pct": [_f(d, 1) for d in recent]}
+
+
 _EXPLAINERS.update({
     "candle": _ex_candle, "tight_range": _ex_tight_range,
     "bb_squeeze": _ex_bb_squeeze, "flat_base": _ex_flat_base,
     "gap": _ex_gap,
+    "narrow_range": _ex_narrow_range, "ttm_squeeze": _ex_ttm_squeeze,
+    "vcp": _ex_vcp,
 })

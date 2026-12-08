@@ -24,9 +24,10 @@ import pandas as pd
 
 from . import config, indicators
 
-SCHEMA_VERSION = 3  # bumped: delivery_pct/delivery_pct_avg_20/delivery_ratio
+SCHEMA_VERSION = 4  # bumped: delivery_pct/delivery_pct_avg_20/delivery_ratio
                     # (Item 22), info_discreteness/id_pos_frac/id_neg_frac
-                    # (Item 23) columns added
+                    # (Item 23) columns added; kc_upper/kc_lower (Item 32,
+                    # ttm_squeeze's Keltner Channel) columns added
 
 
 def _meta_path(universe_id: str):

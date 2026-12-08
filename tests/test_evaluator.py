@@ -3353,6 +3353,202 @@ class TestDivergence:
         assert vals["pivot1_date"] and vals["pivot2_date"]
 
 
+class TestNarrowRange:
+    """ROADMAP Item 32: NR-n (Crabel) — self-relative to the stock's own
+    recent volatility, unlike tight_range's fixed-%-of-price threshold.
+    Distinct from the pre-existing fixed "nr7" candle pattern (strict,
+    no ties, lookback-OR semantics)."""
+
+    def test_dsl_validation_and_default(self):
+        spec = dsl.validate({"conditions": [{"type": "narrow_range"}]})
+        assert "NR7" in dsl.describe(spec)
+        spec2 = dsl.validate({"conditions": [
+            {"type": "narrow_range", "bars": 4}]})
+        assert "NR4" in dsl.describe(spec2)
+
+    def test_narrowest_of_window_matches(self):
+        from screener.evaluator import cond_narrow_range
+        # 6 wide-range bars, then a clearly narrower one
+        high = [110] * 6 + [102]
+        low = [90] * 6 + [98]
+        panel = _mini_panel(high=high, low=low)
+        c = {"bars": 7}
+        assert cond_narrow_range(panel, c, 6) is True
+
+    def test_not_narrowest_fails(self):
+        from screener.evaluator import cond_narrow_range
+        # an earlier bar in the window is narrower than the current one
+        high = [110, 110, 110, 110, 110, 101, 103]
+        low = [90, 90, 90, 90, 90, 99, 98]
+        panel = _mini_panel(high=high, low=low)
+        c = {"bars": 7}
+        assert cond_narrow_range(panel, c, 6) is False
+
+    def test_tie_counts_as_narrowest(self):
+        from screener.evaluator import cond_narrow_range
+        # bar 5 and bar 6 both have range=2 (a tie); ties count as
+        # narrowest per Crabel's own NR7 convention
+        high = [110] * 5 + [100, 100]
+        low = [90] * 5 + [98, 98]
+        panel = _mini_panel(high=high, low=low)
+        c = {"bars": 7}
+        assert cond_narrow_range(panel, c, 6) is True
+
+    def test_insufficient_history_returns_false(self):
+        from screener.evaluator import cond_narrow_range
+        panel = _mini_panel(high=[110, 104], low=[90, 98])
+        assert cond_narrow_range(panel, {"bars": 7}, 1) is False
+
+    def test_explainer_reports_range_vs_window_min(self):
+        from screener import explain
+        high = [110] * 6 + [102]
+        low = [90] * 6 + [98]
+        p = _mini_panel(high=high, low=low)
+        spec = {"conditions": [{"type": "narrow_range", "bars": 7}]}
+        ev = explain.explain_symbol(p, spec, as_of=str(p.index[-1].date()))
+        assert ev[0]["passed"] is True
+        assert ev[0]["values"]["range"] == pytest.approx(4)
+
+
+def _squeeze_panel(bb_upper, bb_lower, kc_upper, kc_lower) -> pd.DataFrame:
+    return _mini_panel(bb_upper=bb_upper, bb_lower=bb_lower,
+                       kc_upper=kc_upper, kc_lower=kc_lower)
+
+
+class TestTTMSqueeze:
+    """ROADMAP Item 32: John Carter's TTM Squeeze — Bollinger Bands
+    fully inside the Keltner Channel. A genuinely different two-
+    indicator construction from `bb_squeeze`'s single-indicator
+    percentile-of-own-history check."""
+
+    def test_dsl_validation(self):
+        with pytest.raises(dsl.DSLValidationError):
+            dsl.validate({"conditions": [{"type": "ttm_squeeze"}]})
+        with pytest.raises(dsl.DSLValidationError):
+            dsl.validate({"conditions": [
+                {"type": "ttm_squeeze", "state": "sideways"}]})
+        spec = dsl.validate({"conditions": [
+            {"type": "ttm_squeeze", "state": "on"}]})
+        assert "squeeze" in dsl.describe(spec)
+
+    def test_on_when_bands_inside_channel(self):
+        from screener.evaluator import cond_ttm_squeeze
+        p = _squeeze_panel([101], [99], [103], [97])
+        assert cond_ttm_squeeze(p, {"state": "on"}, 0) is True
+
+    def test_not_on_when_bands_outside_channel(self):
+        from screener.evaluator import cond_ttm_squeeze
+        p = _squeeze_panel([105], [95], [103], [97])
+        assert cond_ttm_squeeze(p, {"state": "on"}, 0) is False
+
+    def test_fired_on_release_bar(self):
+        from screener.evaluator import cond_ttm_squeeze
+        # squeezed on bar 0, released (bands expand outside) on bar 1
+        p = _squeeze_panel([101, 105], [99, 95], [103, 103], [97, 97])
+        assert cond_ttm_squeeze(p, {"state": "fired"}, 1) is True
+        assert cond_ttm_squeeze(p, {"state": "fired"}, 0) is False
+
+    def test_not_fired_if_still_squeezed(self):
+        from screener.evaluator import cond_ttm_squeeze
+        p = _squeeze_panel([101, 101], [99, 99], [103, 103], [97, 97])
+        assert cond_ttm_squeeze(p, {"state": "fired"}, 1) is False
+
+    def test_nan_history_returns_false(self):
+        from screener.evaluator import cond_ttm_squeeze
+        p = _squeeze_panel([np.nan], [99], [103], [97])
+        assert cond_ttm_squeeze(p, {"state": "on"}, 0) is False
+
+    def test_explainer_reports_band_vs_channel(self):
+        from screener import explain
+        p = _squeeze_panel([101], [99], [103], [97])
+        spec = {"conditions": [{"type": "ttm_squeeze", "state": "on"}]}
+        ev = explain.explain_symbol(p, spec, as_of=str(p.index[-1].date()))
+        assert ev[0]["passed"] is True
+        assert ev[0]["values"]["squeeze_on"] is True
+
+
+def _vcp_panel(pivots, n=65) -> pd.DataFrame:
+    """A gently-drifting baseline (monotonic, tiny amplitude, so no
+    accidental ties/pivots of its own — same technique as
+    `_divergence_panel` above) with explicit pivot overrides.
+    `pivots`: [(index, "high"|"low", price), ...], each >=11 apart
+    (k=5 confirmation window) so none interact."""
+    idx = np.arange(n)
+    high = 95 + 0.0001 * idx
+    low = 85 + 0.0001 * idx
+    for pos, kind, price in pivots:
+        if kind == "high":
+            high[pos] = price
+        else:
+            low[pos] = price
+    close = (high + low) / 2
+    return _mini_panel(high=high, low=low, close=close)
+
+
+class TestVCP:
+    """ROADMAP Item 32: Minervini's Volatility Contraction Pattern —
+    progressively smaller pullback legs within an uptrend's base,
+    reusing `sr.find_pivots` exactly like `cond_divergence` does."""
+
+    CONTRACTING = [(10, "high", 110.0), (20, "low", 70.0),
+                  (30, "high", 108.0), (38, "low", 78.0),
+                  (46, "high", 107.0)]
+
+    def test_dsl_validation_and_defaults(self):
+        spec = dsl.validate({"conditions": [{"type": "vcp"}]})
+        desc = dsl.describe(spec)
+        assert "volatility contraction" in desc
+        assert ">= 2" in desc and "130 bars" in desc
+
+    def test_decreasing_contractions_basing_at_top_matches(self):
+        from screener.evaluator import cond_vcp
+        p = _vcp_panel(self.CONTRACTING)
+        c = {"min_contractions": 2, "lookback": 130}
+        assert cond_vcp(p, c, 60) is True
+
+    def test_expanding_second_leg_rejected(self):
+        """Second pullback DEEPER than the first — expanding, not
+        contracting — must not read as a VCP."""
+        from screener.evaluator import cond_vcp
+        p = _vcp_panel([(10, "high", 110.0), (20, "low", 70.0),
+                        (30, "high", 108.0), (38, "low", 50.0),
+                        (46, "high", 107.0)])
+        c = {"min_contractions": 2, "lookback": 130}
+        assert cond_vcp(p, c, 60) is False
+
+    def test_mid_leg_down_not_basing_rejected(self):
+        """Last confirmed pivot is a LOW, not a high — currently mid-
+        pullback, not basing at the top of the range."""
+        from screener.evaluator import cond_vcp
+        p = _vcp_panel([(10, "high", 110.0), (20, "low", 70.0),
+                        (30, "high", 108.0), (38, "low", 78.0)], n=55)
+        c = {"min_contractions": 2, "lookback": 130}
+        assert cond_vcp(p, c, 50) is False
+
+    def test_broken_below_last_pivot_low_rejected(self):
+        from screener.evaluator import cond_vcp
+        p = _vcp_panel(self.CONTRACTING)
+        p.iloc[60, p.columns.get_loc("close")] = 50.0  # below last pivot low (78)
+        c = {"min_contractions": 2, "lookback": 130}
+        assert cond_vcp(p, c, 60) is False
+
+    def test_insufficient_legs_rejected(self):
+        from screener.evaluator import cond_vcp
+        p = _vcp_panel([(10, "high", 110.0), (20, "low", 70.0),
+                        (30, "high", 108.0)], n=45)
+        c = {"min_contractions": 2, "lookback": 130}
+        assert cond_vcp(p, c, 40) is False
+
+    def test_explainer_reports_leg_depths(self):
+        from screener import explain
+        p = _vcp_panel(self.CONTRACTING)
+        spec = {"conditions": [
+            {"type": "vcp", "min_contractions": 2, "lookback": 130}]}
+        ev = explain.explain_symbol(p, spec, as_of=str(p.index[60].date()))
+        assert ev[0]["passed"] is True
+        assert ev[0]["values"]["n_legs"] == 2
+
+
 class TestLinkBacktestVectorizerConsistency:
     """The CRITICAL acceptance test (ROADMAP Item 14's own bar) applied
     to the three new condition types: the backtester's signal path must
@@ -3386,6 +3582,53 @@ class TestLinkBacktestVectorizerConsistency:
         spec = dsl.validate({"conditions": [
             {"type": "divergence", "kind": "bullish", "oscillator": "rsi",
              "lookback": 40}]})
+        report = bt.verify_vectorizer_consistency(panels, uni, spec,
+                                                   n_samples=50)
+        assert report["checked"] > 0
+        assert report["mismatches"] == []
+
+
+class TestConsolidationVectorizerConsistency:
+    """ROADMAP Item 32's own bar of the same CRITICAL acceptance test:
+    narrow_range/ttm_squeeze (cheap, vectorized) and vcp (expensive,
+    stride-grid — no separate vectorizer, reuses the per-bar evaluator
+    directly) must never disagree with the row-by-row evaluator."""
+
+    def test_narrow_range(self):
+        from screener import backtest as bt
+        panels, uni = _breadth_universe()
+        spec = dsl.validate({"conditions": [
+            {"type": "narrow_range", "bars": 7}]})
+        report = bt.verify_vectorizer_consistency(panels, uni, spec,
+                                                   n_samples=80)
+        assert report["checked"] > 0
+        assert report["mismatches"] == []
+
+    def test_ttm_squeeze_on(self):
+        from screener import backtest as bt
+        panels, uni = _breadth_universe()
+        spec = dsl.validate({"conditions": [
+            {"type": "ttm_squeeze", "state": "on"}]})
+        report = bt.verify_vectorizer_consistency(panels, uni, spec,
+                                                   n_samples=80)
+        assert report["checked"] > 0
+        assert report["mismatches"] == []
+
+    def test_ttm_squeeze_fired(self):
+        from screener import backtest as bt
+        panels, uni = _breadth_universe()
+        spec = dsl.validate({"conditions": [
+            {"type": "ttm_squeeze", "state": "fired"}]})
+        report = bt.verify_vectorizer_consistency(panels, uni, spec,
+                                                   n_samples=80)
+        assert report["checked"] > 0
+        assert report["mismatches"] == []
+
+    def test_vcp(self):
+        from screener import backtest as bt
+        panels, uni = _breadth_universe()
+        spec = dsl.validate({"conditions": [
+            {"type": "vcp", "min_contractions": 2, "lookback": 130}]})
         report = bt.verify_vectorizer_consistency(panels, uni, spec,
                                                    n_samples=50)
         assert report["checked"] > 0

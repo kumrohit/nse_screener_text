@@ -660,5 +660,48 @@
       "as_of": "latest"
     },
     "note": "ROADMAP Item 26 - \"momentum stocks\" maps to the 12-1 momentum-leaders vocabulary"
+  },
+  {
+    "query": "NR7 setups",
+    "expected": {
+      "logic": "AND",
+      "conditions": [
+        {
+          "type": "narrow_range",
+          "bars": 7
+        }
+      ],
+      "as_of": "latest"
+    },
+    "note": "ROADMAP Item 32 - NR-n consolidation vocabulary"
+  },
+  {
+    "query": "stocks in a TTM squeeze that just fired",
+    "expected": {
+      "logic": "AND",
+      "conditions": [
+        {
+          "type": "ttm_squeeze",
+          "state": "fired"
+        }
+      ],
+      "as_of": "latest"
+    },
+    "note": "ROADMAP Item 32 - squeeze release vocabulary"
+  },
+  {
+    "query": "stocks forming a volatility contraction pattern",
+    "expected": {
+      "logic": "AND",
+      "conditions": [
+        {
+          "type": "vcp",
+          "min_contractions": 2,
+          "lookback": 130
+        }
+      ],
+      "as_of": "latest"
+    },
+    "note": "ROADMAP Item 32 - Minervini VCP vocabulary"
   }
 ]

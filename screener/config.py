@@ -172,6 +172,14 @@ VOL_AVG_PERIOD = 20
 BB_PERIOD, BB_STD = 20, 2.0
 # Slow stochastic (Link 2003 Ch. 6's 14-3-3 convention — ROADMAP Item 19)
 STOCH_PERIOD, STOCH_SMOOTH_K, STOCH_SMOOTH_D = 14, 3, 3
+# Keltner Channel for the `ttm_squeeze` condition (John Carter's TTM
+# Squeeze — ROADMAP Item 32): EMA(20) basis (reuses the existing
+# `ema_20` field) +/- KC_MULT * ATR(20). A dedicated ATR(20) is computed
+# just for this — not the existing ATR_PERIOD=14 `atr`/`atr_pct` fields
+# used everywhere else — to stay faithful to Carter's own construction
+# rather than silently substitute a different period (LITERATURE.md
+# documents this choice plainly).
+KC_ATR_PERIOD, KC_MULT = 20, 1.5
 
 # ---------------------------------------------------------------- parser
 ANTHROPIC_MODEL = "claude-sonnet-4-6"

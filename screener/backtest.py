@@ -96,7 +96,7 @@ SENSITIVITY_HORIZON = 20
 # pivot search over its own lookback window, every bar.
 EXPENSIVE_SYMBOL_TYPES = {"near_support", "near_resistance",
                           "breakout_resistance", "bb_squeeze",
-                          "divergence"}
+                          "divergence", "vcp"}
 EXPENSIVE_CROSS_TYPES = {"rs_percentile", "sector_rank",
                          "atr_pct_percentile"}
 
@@ -400,6 +400,24 @@ def _vec_cap_tier(panel, c, symbol, cap_tier_by_symbol):
     return pd.Series(val, index=panel.index)
 
 
+def _vec_narrow_range(panel, c):
+    bars = int(c.get("bars", 7))
+    rng = panel["high"] - panel["low"]
+    roll_min = rng.rolling(bars, min_periods=bars).min()
+    return (rng <= roll_min).fillna(False)
+
+
+def _vec_ttm_squeeze(panel, c):
+    on = ((panel["bb_upper"] <= panel["kc_upper"])
+         & (panel["bb_lower"] >= panel["kc_lower"]))
+    valid = (panel["bb_upper"].notna() & panel["bb_lower"].notna()
+            & panel["kc_upper"].notna() & panel["kc_lower"].notna())
+    on = (on & valid).fillna(False)
+    if c["state"] == "on":
+        return on
+    return (on.shift(1).fillna(False) & ~on)
+
+
 _CHEAP_DISPATCH = {
     "compare": _vec_compare, "range": _vec_range, "change": _vec_change,
     "trend": _vec_trend, "cross": _vec_cross, "proximity": _vec_proximity,
@@ -408,6 +426,7 @@ _CHEAP_DISPATCH = {
     "flat_base": _vec_flat_base, "candle": _vec_candle,
     "threshold_cross": _vec_threshold_cross,
     "persistence": _vec_persistence,
+    "narrow_range": _vec_narrow_range, "ttm_squeeze": _vec_ttm_squeeze,
 }
 
 
@@ -428,7 +447,8 @@ def _stride_symbol_series(panel: pd.DataFrame, c: dict, ctype: str,
          "near_resistance": evaluator.cond_near_resistance,
          "breakout_resistance": evaluator.cond_breakout_resistance,
          "bb_squeeze": evaluator.cond_bb_squeeze,
-         "divergence": evaluator.cond_divergence}[ctype]
+         "divergence": evaluator.cond_divergence,
+         "vcp": evaluator.cond_vcp}[ctype]
     sample_vals = np.array([bool(fn(panel, c, i)) for i in idx_samples])
     return _asof_map(panel.index, panel.index[idx_samples], sample_vals)
 

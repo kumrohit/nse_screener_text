@@ -95,6 +95,29 @@ Additional condition types:
   oscillator low (momentum fading on the down move); bearish is the
   mirror on highs. kind is REQUIRED — never guess bullish vs bearish
   from a bare "divergence" mention; refuse instead.
+- {"type":"narrow_range","bars":N} — today's high-low range is the
+  smallest of the last N bars (self-relative to the stock's own recent
+  volatility, unlike tight_range's fixed-%-of-price threshold). N
+  defaults to 7 (the classic "NR7"); a stated N (e.g. "NR4") replaces it.
+  Distinct from the "nr7" candle pattern below, which is a fixed,
+  stricter (no ties) 7-bar-only check with lookback-OR semantics — use
+  narrow_range for anything configurable or composed as a persistent
+  AND filter.
+- {"type":"ttm_squeeze","state":"on"|"fired"} — John Carter's TTM
+  Squeeze: Bollinger Bands fully inside the Keltner Channel. "on" =
+  currently squeezed (low volatility, coiling); "fired" = was squeezed
+  on the prior bar and just released (the breakout trigger). "in a
+  squeeze"/"coiling"/"TTM squeeze" with no release implied -> state
+  "on"; "squeeze fired"/"squeeze released"/"breaking out of a squeeze"
+  -> state "fired".
+- {"type":"vcp","min_contractions":N,"lookback":N} — Minervini's
+  Volatility Contraction Pattern: at least min_contractions (default 2)
+  progressively SMALLER pullback legs within the lookback window
+  (default 130 bars), with price still basing near the top (hasn't
+  broken back below the most recent pullback's low). "VCP"/"volatility
+  contraction pattern"/"Minervini base"/"tightening base with shrinking
+  pullbacks" -> this condition with defaults unless a specific number
+  of contractions is stated.
 
 Allowed SECTOR values (exact strings, use exactly these):
 Automobile and Auto Components, Capital Goods, Chemicals, Construction,
@@ -203,6 +226,15 @@ Pattern conditions:
   {"type":"bb_squeeze","percentile":20,"lookback":252}
 - "flat base" / "basing near highs" ->
   {"type":"flat_base","bars":20,"max_range_pct":12,"max_from_52w_high_pct":15}
+- "narrow range" / "NR7" -> {"type":"narrow_range","bars":7} ("NR4" ->
+  bars 4, etc. — any stated N)
+- "in a squeeze" / "TTM squeeze" / "coiling" (no release implied) ->
+  {"type":"ttm_squeeze","state":"on"}
+- "squeeze fired" / "squeeze released" / "breaking out of a squeeze" ->
+  {"type":"ttm_squeeze","state":"fired"}
+- "VCP" / "volatility contraction pattern" / "Minervini base" ->
+  {"type":"vcp","min_contractions":2,"lookback":130} (a stated number
+  of contractions replaces 2)
 - "gapped up" / "gap up" -> {"type":"gap","direction":"up","min_gap_pct":2.0,"lookback":3}
   ("gapped down" -> direction down; a stated size like "gapped up 5%"
   -> that min_gap_pct)

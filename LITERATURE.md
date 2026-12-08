@@ -343,6 +343,54 @@ historically carry edge" the blocking question).
 (`bars`/`max_range_pct`/`max_from_52w_high_pct`) as used by
 `flat_base_52w`.
 
+**Three further constructions (ROADMAP Item 32, user-requested
+2026-12-08)**, added after a research pass found genuine gaps in this
+family's coverage — each gets the same practitioner/unvalidated label
+as `flat_base` above, same reasoning: no controlled study of the
+specific construction was located, included because they are
+well-known, commonly-requested screens by name.
+
+- **NR-n (Toby Crabel's "narrow range")** — today's high-low range is
+  the smallest of the last N bars (classically N=7, "NR7"), *self-
+  relative* to each stock's own recent volatility rather than a fixed
+  %-of-price threshold like `tight_range`. Crabel's own source is a
+  short-term trading manual, not peer-reviewed; practitioner lore holds
+  that the bar after an NR7 has a higher-than-normal chance of an
+  expanded range, but no independent, controlled test of that claim was
+  located. Distinct from this codebase's pre-existing `nr7` candle
+  pattern (strict inequality, no ties, fixed at exactly 7, "fired
+  within a lookback window" semantics) — `narrow_range` generalizes N
+  and uses direct "is the stock in NR-n state right now" boolean
+  semantics, useful as a persistent AND filter instead of an
+  OR-within-lookback one.
+- **TTM Squeeze (John Carter)** — Bollinger Bands (20-period, 2
+  standard deviations) sitting fully inside a Keltner Channel
+  (20-period EMA basis, +/- 1.5x a dedicated ATR(20)). A genuinely
+  different two-indicator volatility comparison from this codebase's
+  existing `bb_squeeze` (which only checks Bollinger bandwidth against
+  its *own* percentile history, a single-indicator construction).
+  Carter's own commercial-trading-education material is the source;
+  the most rigorous independent test located (a large multiple-
+  comparisons study of Bollinger-based strategies posted publicly, not
+  peer-reviewed) found the squeeze construction specifically did not
+  survive a Bonferroni correction as a standalone breakout signal —
+  reported here plainly rather than omitted, since a squeeze is still
+  offered as a *volatility* signal (compression tends to precede
+  expansion, a far weaker and more defensible claim than "and the move
+  will be profitable").
+- **Minervini's Volatility Contraction Pattern (VCP)** — family #7
+  already named VCP as part of Minervini's broader methodology without
+  implementing it; this closes that gap. A base of 2+ pullback legs,
+  each one shallower than the last (Minervini calls them contractions,
+  counted T1/T2/T3...), with price still basing near the top of the
+  most recent contraction rather than mid-decline. This codebase's
+  `vcp` condition reuses the exact same confirmed-fractal-pivot
+  machinery as `divergence` (`sr.find_pivots`, k=5) to find the legs —
+  a specific, replicable interpretation of the book's prose description,
+  not a formula the book itself states numerically, so the exact
+  depth/basing thresholds here are this implementation's own judgment
+  call, not Minervini's literal rule.
+
 ---
 
 ## 9. Market breadth (regime context)
@@ -796,6 +844,15 @@ the source they cite back to.
   in Indian Equity Markets?" *Vision* 22(1), 11-21.
 - Vasishth, V. & Sehgal, S. (2021). "Size Effect in Indian Equity Market:
   Myth or Reality?" *Asia-Pacific Financial Markets* 28(1), 101-119.
+- Crabel, T. (1990). *Day Trading with Short Term Price Patterns and
+  Opening Range Breakout*. Traders Press. — practitioner source for
+  family #8's `narrow_range`/NR7; not peer-reviewed, same evidentiary
+  standing as `flat_base`/Link (2003).
+- Carter, J. (2005). *Mastering the Trade*. McGraw-Hill. — practitioner
+  source for family #8's `ttm_squeeze`; same evidentiary standing.
+- Minervini, M. (2013). *Trade Like a Stock Market Wizard*. McGraw-Hill.
+  — practitioner source for family #7's trend template and family #8's
+  `vcp`; same evidentiary standing.
 
 ## Non-goals stated plainly
 

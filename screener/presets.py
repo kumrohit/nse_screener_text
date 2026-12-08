@@ -732,6 +732,49 @@ PRESETS: list[dict] = [
                       "LITERATURE.md.",
         },
     },
+    {
+        "id": "vcp_breakout",
+        "name": "VCP breakout (Minervini)",
+        "group": "Trend continuation",
+        "description": "Minervini's stage-2 trend template plus a "
+                       "genuine Volatility Contraction Pattern — "
+                       "progressively smaller pullback legs still "
+                       "basing near the top — breaking out on volume.",
+        "spec": {"logic": "AND", "conditions": [
+            {"type": "compare", "left": "close", "op": ">",
+             "right": "sma_50"},
+            {"type": "compare", "left": "sma_50", "op": ">",
+             "right": "sma_150"},
+            {"type": "compare", "left": "sma_150", "op": ">",
+             "right": "sma_200"},
+            {"type": "compare", "left": "sma_200_slope", "op": ">",
+             "right": 0},
+            {"type": "rs_percentile", "window": 63, "basis": "return",
+             "op": ">=", "value": 70},
+            {"type": "vcp", "min_contractions": 2, "lookback": 130},
+            {"type": "breakout_resistance", "lookback": 5},
+            {"type": "volume_spike", "min_ratio": 1.5}]},
+        "evidence": {
+            "basis": "practitioner",
+            "sources": ["Minervini, M. (2013). Trade Like a Stock "
+                       "Market Wizard. McGraw-Hill."],
+            "finding": "Minervini's Volatility Contraction Pattern "
+                       "(LITERATURE.md §8) — the trend-template context "
+                       "plus the actual multi-leg contraction pattern "
+                       "LITERATURE.md's family #7 only name-dropped "
+                       "until now, breaking out on the final "
+                       "contraction's high with expanded volume, the "
+                       "book's own trigger rule.",
+            "caveat": "No controlled backtest of this exact conjunction "
+                      "is known to the author of LITERATURE.md — "
+                      "practitioner, unvalidated, same evidentiary "
+                      "standing as `minervini_stage2` above. The "
+                      "`vcp` condition's own depth/basing construction "
+                      "is this codebase's interpretation of the book's "
+                      "description, not a formula the book states "
+                      "numerically.",
+        },
+    },
 
     # ----------------------------------------------------- v0.17 additions
     # ROADMAP Item 19 — Marcel Link, *High Probability Trading* (2003).
@@ -817,6 +860,37 @@ PRESETS: list[dict] = [
                       "filter narrows the screen further without "
                       "independent confirmation of the combination's "
                       "edge.",
+        },
+    },
+    {
+        "id": "squeeze_release",
+        "name": "Squeeze release",
+        "group": "Breakouts",
+        "description": "A TTM Squeeze (Bollinger Bands inside the "
+                       "Keltner Channel) that just fired, confirmed by "
+                       "a volume spike, in the direction of the "
+                       "existing uptrend.",
+        "spec": {"logic": "AND", "conditions": [
+            {"type": "ttm_squeeze", "state": "fired"},
+            {"type": "volume_spike", "min_ratio": 1.5},
+            {"type": "trend", "direction": "up"}]},
+        "evidence": {
+            "basis": "practitioner",
+            "sources": ["Carter, J. (2005). Mastering the Trade. "
+                       "McGraw-Hill."],
+            "finding": "John Carter's TTM Squeeze (LITERATURE.md §8): "
+                       "low volatility (Bollinger Bands inside the "
+                       "Keltner Channel) tends to precede a volatility "
+                       "expansion; this preset fires on the release, "
+                       "not just the squeeze itself.",
+            "caveat": "Carter's own rule pairs the fire with his "
+                      "momentum-histogram color, which this codebase "
+                      "does not implement — `volume_spike` substitutes "
+                      "as directional confirmation, a stated deviation "
+                      "from the original rule, not the literal "
+                      "construction. No controlled backtest of this "
+                      "exact conjunction is known to the author of "
+                      "LITERATURE.md.",
         },
     },
     {

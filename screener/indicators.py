@@ -132,6 +132,10 @@ def compute_panel(df: pd.DataFrame,
     out["bb_lower"] = mid - config.BB_STD * sd
     out["bb_width_pct"] = 100 * (out["bb_upper"] - out["bb_lower"]) / mid
 
+    _kc_atr = atr(out, config.KC_ATR_PERIOD)
+    out["kc_upper"] = out["ema_20"] + config.KC_MULT * _kc_atr
+    out["kc_lower"] = out["ema_20"] - config.KC_MULT * _kc_atr
+
     out["vol_avg_20"] = sma(out["volume"], config.VOL_AVG_PERIOD)
     out["vol_ratio"] = out["volume"] / out["vol_avg_20"]
     out["turnover_cr"] = c * out["volume"] / 1e7

@@ -2430,6 +2430,75 @@ touches the frozen 60-bar milestone or the T1 retirement verdict):
       stage, not just asserted — the numbers above are what actually
       moved, not a projection.
 
+## 32. Four consolidation/contraction condition types (2026-12-08)
+
+**User request:** "Could you do research on consolidation signals? I
+want to add couple of them" — researched (web search + reading
+LITERATURE.md family #8), presented 4 candidates with sourcing via
+AskUserQuestion, user selected all 4. Mid-implementation, discovered
+`inside_bar` and a fixed `nr7` candle pattern already existed
+(presets, tests) — flagged to the user, who chose to drop the
+duplicate standalone `inside_bar` type and keep a generalized
+`narrow_range` (the other 3 had no overlap).
+
+None of these are academically validated (confirmed via research —
+even the most rigorous independent test of the Bollinger-squeeze
+construction found no result surviving multiple-comparisons
+correction). Same honest "practitioner, unvalidated" label as the
+existing family #8 entries (LITERATURE.md).
+
+- [x] **`narrow_range`** (Crabel's NR-n, generalized beyond the fixed
+      `nr7` candle pattern): `{"bars":N}`, self-relative to the stock's
+      own recent volatility. Cheap, vectorized
+      (`backtest._vec_narrow_range`).
+- [x] **`ttm_squeeze`** (John Carter): Bollinger Bands fully inside a
+      Keltner Channel — two new indicator fields (`kc_upper`/`kc_lower`,
+      EMA20 +/- 1.5x a dedicated ATR(20), `config.KC_MULT`/
+      `KC_ATR_PERIOD`), genuinely different from the existing
+      `bb_squeeze`'s single-indicator percentile check. `{"state":
+      "on"|"fired"}` — "fired" is the release (was squeezed last bar,
+      not now). Cheap, vectorized (`backtest._vec_ttm_squeeze`).
+- [x] **`vcp`** (Minervini's Volatility Contraction Pattern): 2+
+      progressively shallower pullback legs still basing near the top,
+      reusing `sr.find_pivots` exactly like `divergence` does. Closes a
+      gap family #7 already named but never implemented. Expensive
+      (pivot search per bar) — stride-grid sampled via the existing
+      `evaluator.cond_vcp` directly, no separate vectorizer, same
+      pattern as `divergence`/`near_support`.
+- [x] Two new presets: `vcp_breakout` (Minervini stage-2 template + vcp
+      + breakout-on-volume — the book's own trigger rule, finally
+      implemented) and `squeeze_release` (ttm_squeeze fired + volume
+      confirmation + uptrend — Carter's momentum-histogram confirmation
+      substituted with `volume_spike`, a stated deviation).
+- [x] `kc_upper`/`kc_lower` added to `KNOWN_FIELDS`; full DSL
+      boilerplate (validation, canon defaults, English echo) for all 3
+      types; `_EXPLAINERS` entries (`explain.py`) so the per-condition
+      evidence view works for all 3; NL-parser vocabulary
+      (`parser.py`) and 3 new golden-query fixtures.
+- [x] LITERATURE.md family #8 extended with all 3 constructions and
+      their sourcing (Crabel 1990, Carter 2005, Minervini 2013 added to
+      Sources cited).
+- [x] Tests: per-condition correctness + DSL validation/echo +
+      explainer smoke tests (`TestNarrowRange`/`TestTTMSqueeze`/`TestVCP`,
+      `tests/test_evaluator.py`), the CRITICAL vectorizer-consistency
+      acceptance test for all 3 (`TestConsolidationVectorizerConsistency`,
+      reusing `backtest.verify_vectorizer_consistency`).
+- [x] **Bug caught by real-data verification, not tests:** a manual
+      smoke test against the live nifty500 store threw
+      `KeyError: 'kc_upper'` on `ttm_squeeze`. Root cause:
+      `panel_store.py`'s `SCHEMA_VERSION` cache-invalidation constant
+      wasn't bumped when `kc_upper`/`kc_lower` were added to
+      `indicators.compute_panel()`, so the real store kept serving its
+      pre-existing cached panel (built under the old schema) with the
+      new columns silently missing — no test caught this because every
+      test builds its own panel directly, never going through
+      `panel_store.load_or_build`'s cache-HIT path. Fixed by bumping
+      `SCHEMA_VERSION` 3 -> 4. Re-verified after the fix: full
+      `pytest tests/` green (539 passed), and a real-store smoke test
+      gave sane match counts — `narrow_range` 103/500, `ttm_squeeze on`
+      87/500, `ttm_squeeze fired` 12/500, `vcp` 121/500,
+      `vcp_breakout` 1, `squeeze_release` 1.
+
 ## 12. Recurring operations (not one-time)
 
 - [ ] Nightly: `update && verify` (cron after 18:30 IST) — set up once,

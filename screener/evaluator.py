@@ -679,8 +679,100 @@ def cond_flat_base(panel, c, i) -> bool:
     return _cmp(off, ">=", -max_off_high)
 
 
+def cond_narrow_range(panel, c, i) -> bool:
+    """NR-n (Toby Crabel): today's high-low range is the smallest of the
+    last `bars` bars (ties count as narrowest) — self-relative to each
+    stock's own recent volatility, unlike `tight_range`'s fixed-%-of-
+    price threshold. Default bars=7 is the classic "NR7"."""
+    bars = int(c.get("bars", 7))
+    if i - bars + 1 < 0:
+        return False
+    win = panel.iloc[i - bars + 1: i + 1]
+    rng = win["high"] - win["low"]
+    cur = rng.iloc[-1]
+    if pd.isna(cur) or rng.isna().any():
+        return False
+    return bool(cur <= rng.min())
+
+
+def _squeeze_on(panel, i) -> bool | None:
+    bu, bl = panel["bb_upper"].iloc[i], panel["bb_lower"].iloc[i]
+    ku, kl = panel["kc_upper"].iloc[i], panel["kc_lower"].iloc[i]
+    if any(pd.isna(x) for x in (bu, bl, ku, kl)):
+        return None
+    return bool(bu <= ku and bl >= kl)
+
+
+def cond_ttm_squeeze(panel, c, i) -> bool:
+    """John Carter's TTM Squeeze: Bollinger Bands (20, 2.0) fully inside
+    the Keltner Channel (EMA20 +/- 1.5*ATR20, `config.KC_MULT`/
+    `KC_ATR_PERIOD`) — a genuinely different two-indicator volatility
+    comparison from `bb_squeeze`'s single-indicator percentile-of-own-
+    history check. "on": currently squeezed. "fired": squeezed on the
+    prior bar, released on this one (Carter's own "squeeze fired" term)."""
+    cur = _squeeze_on(panel, i)
+    if cur is None:
+        return False
+    if c["state"] == "on":
+        return cur
+    if i == 0:
+        return False
+    prev = _squeeze_on(panel, i - 1)
+    if prev is None:
+        return False
+    return bool(prev and not cur)
+
+
+def cond_vcp(panel, c, i) -> bool:
+    """Minervini's Volatility Contraction Pattern: within the lookback
+    window, the most recent `min_contractions` confirmed pivot-high ->
+    pivot-low legs (reusing `sr.find_pivots`, same k=5 confirmed-fractal
+    convention as `cond_divergence` — the last ~5 bars can never show a
+    newly-confirmed pivot) must be strictly decreasing in %-depth — each
+    pullback smaller than the last, the defining VCP property. Also
+    requires the pattern to still be "basing at the top": the last
+    confirmed pivot is a high (not mid-leg-down), and the current close
+    hasn't broken back below the most recent pivot low. Standalone
+    pattern detector only — no trend/RS filter baked in, pair with
+    `trend`/`rs_percentile` in a screen/preset, same composability as
+    `tight_range` pairing with `breakout_resistance`/`volume_spike`."""
+    from . import sr
+    lb = int(c.get("lookback", 130))
+    min_n = int(c.get("min_contractions", 2))
+    lo = max(0, i - lb + 1)
+    win = panel.iloc[lo: i + 1]
+    k = sr.PIVOT_K
+    if len(win) < 2 * k + 1:
+        return False
+    ph, pl = sr.find_pivots(win, k=k)
+    pivots = sorted(
+        [(True, d, win["high"].loc[d]) for d in win.index[ph]] +
+        [(False, d, win["low"].loc[d]) for d in win.index[pl]],
+        key=lambda t: t[1])
+    if not pivots or not pivots[-1][0]:
+        return False  # not currently basing at the top of a swing high
+    legs = []
+    for a, b in zip(pivots, pivots[1:]):
+        if a[0] and not b[0]:  # pivot high -> pivot low: one pullback leg
+            depth_pct = 100 * (a[2] - b[2]) / a[2]
+            if depth_pct > 0:
+                legs.append(depth_pct)
+    if len(legs) < min_n:
+        return False
+    recent = legs[-min_n:]
+    if not all(recent[j] > recent[j + 1] for j in range(len(recent) - 1)):
+        return False
+    last_low = next((p for is_h, _, p in reversed(pivots) if not is_h), None)
+    close = panel["close"].iloc[i]
+    if last_low is not None and close < last_low:
+        return False
+    return True
+
+
 DISPATCH.update({
     "candle": cond_candle, "tight_range": cond_tight_range,
     "bb_squeeze": cond_bb_squeeze, "flat_base": cond_flat_base,
     "gap": cond_gap,
+    "narrow_range": cond_narrow_range, "ttm_squeeze": cond_ttm_squeeze,
+    "vcp": cond_vcp,
 })
