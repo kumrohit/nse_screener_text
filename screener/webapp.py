@@ -400,7 +400,7 @@ def _run_screen(spec: dict) -> dict:
             "conditions_total": len(evidence),
             "evidence": evidence,
             "metrics": {
-                "close": round(float(last["close"]), 2),
+                "close": _r(last["close"]),
                 "pct_vs_ema50": _r(100 * (last["close"] / last["ema_50"] - 1))
                     if pd.notna(last["ema_50"]) else None,
                 "rsi": _r(last["rsi"], 1),

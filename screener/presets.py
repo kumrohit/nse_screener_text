@@ -143,6 +143,29 @@ PRESETS: list[dict] = [
         },
     },
     {
+        "id": "trading_range",
+        "name": "Stocks trading in a range",
+        "group": "Breakouts",
+        "description": "Boxed between a tight high/low band over the "
+                       "last 15 bars — sideways, no directional or "
+                       "52-week-high filter attached. The plain "
+                       "range-bound screen; pair with your own judgment "
+                       "on direction.",
+        "spec": {"logic": "AND", "conditions": [
+            {"type": "tight_range", "bars": 15, "max_range_pct": 10}]},
+        "evidence": {
+            "basis": "practitioner",
+            "sources": [],
+            "finding": "Consolidation/range-bound pattern (LITERATURE.md "
+                       "§8) — widely used charting idiom, no controlled "
+                       "academic study establishing predictive power for "
+                       "this specific range-width construction.",
+            "caveat": "Direction-agnostic by design — being in a range "
+                      "says nothing about which way it resolves. "
+                      "Explicitly labeled unvalidated in LITERATURE.md.",
+        },
+    },
+    {
         "id": "flat_base_52w",
         "name": "Flat base near 52-week high",
         "group": "Breakouts",

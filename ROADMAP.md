@@ -2499,6 +2499,51 @@ existing family #8 entries (LITERATURE.md).
       87/500, `ttm_squeeze fired` 12/500, `vcp` 121/500,
       `vcp_breakout` 1, `squeeze_release` 1.
 
+## 33. Simple "trading in a range" preset + two real tight_range bugs (2026-12-09)
+
+**User request:** "Could you add some simpler screen to find out stocks
+trading in range" — the existing range-related presets
+(`flat_base_52w`, `nr7_squeeze`, `weekly_squeeze`) all bundle
+`tight_range`/`narrow_range` with a trend/52w-high/squeeze filter; none
+exposes the plain condition on its own.
+
+- [x] New preset `trading_range` ("Stocks trading in a range", group
+      "Breakouts"): just `{"type":"tight_range","bars":15,
+      "max_range_pct":10}` — no direction, no breakout trigger, no 52w
+      filter. 39 presets total.
+- [x] **Bug #1, found live, not by tests**: screening it against the
+      real nifty500 store 500'd with `ValueError: Out of range float
+      values are not JSON compliant: nan`. Root cause: `evaluator.
+      cond_tight_range` computed `win["low"].min()`/`win["high"].max()`
+      via a plain slice, which silently *skips* NaN rows instead of
+      invalidating the window — unlike `backtest._vec_tight_range`'s
+      `rolling(bars, min_periods=bars)`, which requires all `bars` bars
+      to be non-NaN, and unlike the same-session `narrow_range`
+      (ROADMAP Item 32), which already guards this correctly. A stock
+      with a missing/stale latest bar (181/500 names had one that day —
+      a real, unrelated data-staleness gap, not this bug) could
+      "match" on fewer effective bars than requested. Fixed:
+      `cond_tight_range` now rejects the window outright if any `high`/
+      `low` value in it is NaN, matching the vectorizer's own
+      semantics (this also strengthens `flat_base`, which delegates to
+      `cond_tight_range`).
+- [x] **Bug #2, found live, same crash**: even after fixing bug #1, the
+      crash persisted — root cause was actually in `webapp.py`:
+      `"close": round(float(last["close"]), 2)` was the one metric
+      field that bypassed the `_r()` NaN-safe helper every other field
+      in that dict already uses. With a single-condition spec, nearly
+      every non-matching symbol becomes a "near miss" (passed
+      0-of-(total-1)=0) and still gets its metrics serialized — so any
+      symbol with a currently-missing bar crashed the response
+      regardless of condition logic. Fixed: `close` now goes through
+      `_r()` too.
+- [x] 2 new regression tests (`TestConsolidation.
+      test_rejects_window_with_nan_bar`, `TestWebAPI.
+      test_match_with_nan_close_does_not_crash_json`) — both verified
+      to fail on the pre-fix code. Full suite green: 541 passed.
+      Live-verified against the real nifty500 store after both fixes:
+      133/500 matches, no error.
+
 ## 12. Recurring operations (not one-time)
 
 - [ ] Nightly: `update && verify` (cron after 18:30 IST) — set up once,

@@ -650,8 +650,15 @@ def cond_tight_range(panel, c, i) -> bool:
     if i - bars + 1 < 0:
         return False
     win = panel.iloc[i - bars + 1: i + 1]
+    if win["high"].isna().any() or win["low"].isna().any():
+        # A plain slice .min()/.max() silently skips NaN rows instead of
+        # invalidating the window (unlike backtest._vec_tight_range's
+        # rolling(min_periods=bars), which requires all `bars` bars to be
+        # non-NaN) — without this check, a stock with a missing/stale
+        # latest bar could "match" on fewer than `bars` effective bars.
+        return False
     lo = win["low"].min()
-    if pd.isna(lo) or lo <= 0:
+    if lo <= 0:
         return False
     span = 100 * (win["high"].max() - lo) / lo
     return _cmp(span, "<=", float(c["max_range_pct"]))

@@ -463,6 +463,31 @@ class TestWebAPI:
         nm = j["near_misses"][0]
         assert nm["conditions_passed"] == 1
 
+    def test_match_with_nan_close_does_not_crash_json(self):
+        """Caught via real-store verification: a symbol whose latest bar
+        is NaN (missing/stale data) crashed JSON serialization —
+        `"close": round(float(last["close"]), 2)` bypassed the `_r()`
+        NaN-safe helper every other metric field already uses."""
+        from screener import webapp
+        st = webapp._load_state()
+        panel = st["panels"]["STEADY"].copy()
+        panel.iloc[-1, panel.columns.get_loc("close")] = np.nan
+        panel.iloc[-1, panel.columns.get_loc("high")] = np.nan
+        panel.iloc[-1, panel.columns.get_loc("low")] = np.nan
+        panel.iloc[-1, panel.columns.get_loc("open")] = np.nan
+        st["panels"]["STEADY"] = panel
+        try:
+            spec = {"conditions": [{"type": "range", "field": "rsi",
+                                    "min": 0}]}
+            r = self.client.post("/api/screen", json={"spec": spec})
+            assert r.status_code == 200
+            j = r.json()
+            row = next(m for m in j["matches"] + j["near_misses"]
+                      if m["symbol"] == "STEADY")
+            assert row["metrics"]["close"] is None
+        finally:
+            webapp._state.clear()
+
 
 class TestDataQualityFlags:
     """ROADMAP Item 6: per-symbol flags surfaced on match cards, not
@@ -1093,6 +1118,26 @@ class TestConsolidation:
         assert evaluate_symbol(pc, dsl.validate({"conditions": [
             {"type": "tight_range", "bars": 15, "max_range_pct": 8}]}))
         assert not evaluate_symbol(pc, dsl.validate({"conditions": [
+            {"type": "flat_base"}]}))
+
+    def test_rejects_window_with_nan_bar(self):
+        """A plain slice .min()/.max() silently skips NaN rows instead of
+        invalidating the window (unlike backtest._vec_tight_range's
+        rolling(min_periods=bars), which requires all `bars` bars to be
+        non-NaN) — caught via a real-store crash where a stock with a
+        missing/stale latest bar still "matched" on fewer effective
+        bars than requested, then crashed webapp JSON serialization
+        with the resulting NaN close."""
+        up = 100 * np.cumprod(1 + np.full(280, 0.002))
+        flat = np.concatenate([up, up[-1] * (1 + RNG.normal(0, 0.004, 20))])
+        p = _mk_ohlcv(flat)
+        spec = dsl.validate({"conditions": [
+            {"type": "tight_range", "bars": 15, "max_range_pct": 8}]})
+        assert evaluate_symbol(p, spec)
+        for col in ("open", "high", "low", "close"):
+            p.iloc[-1, p.columns.get_loc(col)] = np.nan
+        assert not evaluate_symbol(p, spec)
+        assert not evaluate_symbol(p, dsl.validate({"conditions": [
             {"type": "flat_base"}]}))
 
     def test_bb_squeeze(self):
