@@ -39,6 +39,14 @@ def _isolate_webapp_log_files(tmp_path, monkeypatch):
                 "BACKTEST_LOG_FILE", "WATCHLIST_FILE", "USER_PRESETS_FILE"):
         monkeypatch.setattr(webapp, name, tmp_path / name.lower(),
                             raising=False)
+    # the bhavcopy backfill's skip-list of non-session days (written by
+    # every backfill run) must never land in the real data/ folder
+    monkeypatch.setattr(config, "BHAVCOPY_NO_SESSION",
+                        tmp_path / "bhavcopy_no_session.json")
+    monkeypatch.setattr(config, "IMPLIED_FACTORS_STORE",
+                        tmp_path / "implied_factors.parquet")
+    monkeypatch.setattr(config, "MANUAL_FACTORS_FILE",
+                        tmp_path / "manual_factors.json")
 
 
 # ---------------------------------------------------------------- dates

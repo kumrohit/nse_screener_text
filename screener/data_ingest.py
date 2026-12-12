@@ -211,6 +211,90 @@ def incremental_update(universe: pd.DataFrame,
     return prices
 
 
+PRICE_COLS = ["open", "high", "low", "close"]
+SOURCES = ("yfinance", "bhavcopy")
+
+
+def bhavcopy_adjusted(symbols: set[str] | None = None) -> pd.DataFrame:
+    """NSE bhavcopy prices, split/bonus-adjusted from the corporate
+    actions store (volume scaled inversely). Empty if no bhavcopy."""
+    from . import bhavcopy
+    if not config.BHAVCOPY_STORE.exists():
+        return pd.DataFrame(columns=["symbol", "date", *PRICE_COLS, "volume"])
+    bhav = pd.read_parquet(config.BHAVCOPY_STORE)
+    if symbols is not None:
+        bhav = bhav[bhav["symbol"].isin(symbols)]
+    acts = bhavcopy.load_corporate_actions()
+    out = bhavcopy.apply_adjustments(
+        bhav, bhavcopy.build_adjustment_factors(acts))
+    # volume scales only with share-count changes (split/bonus), not
+    # with demerger/rights price factors
+    shares = acts[acts["factor_source"] == "subject"]
+    vol = bhavcopy.apply_adjustments(
+        bhav, bhavcopy.build_adjustment_factors(shares), adjust_volume=True)
+    out["volume"] = vol["volume"].to_numpy()
+    return out
+
+
+def stitch_sources(nse: pd.DataFrame, yahoo: pd.DataFrame,
+                   overlap_days: int = 10) -> pd.DataFrame:
+    """Per symbol: NSE bars wherever NSE has them; Yahoo bars only for
+    dates BEFORE that symbol's first NSE bar, rescaled to NSE's level
+    using the median close ratio over the first `overlap_days` shared
+    dates (Yahoo folds dividends in, NSE doesn't, so levels differ).
+    A symbol with no NSE bars at all is taken from Yahoo unchanged."""
+    cols = ["symbol", "date", *PRICE_COLS, "volume"]
+    nse = nse[cols]
+    yahoo = yahoo[cols]
+    first_nse = nse.groupby("symbol")["date"].min()
+    parts = [nse]
+    for sym, y in yahoo.groupby("symbol"):
+        if sym not in first_nse.index:
+            parts.append(y)
+            continue
+        early = y[y["date"] < first_nse[sym]]
+        if early.empty:
+            continue
+        shared = (y.merge(nse[nse["symbol"] == sym], on="date",
+                          suffixes=("_y", "_n"))
+                  .sort_values("date").head(overlap_days))
+        if shared.empty:
+            continue   # no way to put them on one level: NSE only
+        ratio = float((shared["close_n"] / shared["close_y"]).median())
+        early = early.copy()
+        early[PRICE_COLS] = early[PRICE_COLS] * ratio
+        parts.append(early)
+    return (pd.concat(parts, ignore_index=True)
+            .sort_values(["symbol", "date"]).reset_index(drop=True))
+
+
+def load_prices(universe_id: str = DEFAULT_UNIVERSE,
+                yahoo: pd.DataFrame | None = None) -> pd.DataFrame:
+    """THE price series every indicator panel is built from.
+
+    PRIMARY_SOURCE "yfinance": Yahoo's store with price repairs applied.
+    PRIMARY_SOURCE "bhavcopy": NSE bhavcopy (adjusted from NSE corporate
+    actions), with repaired Yahoo history stitched in for any dates NSE
+    files don't cover. `yahoo`: an already-loaded raw Yahoo frame, to
+    avoid reading the store twice."""
+    from . import repairs
+    source = config.PRIMARY_SOURCE
+    if source not in SOURCES:
+        raise ValueError(f"PRIMARY_SOURCE must be one of {SOURCES}, "
+                         f"got {source!r}")
+    if yahoo is None:
+        store = config.price_store(universe_id)
+        if not store.exists():
+            raise FileNotFoundError(
+                f"No price store found for universe {universe_id!r}. "
+                "Run `python -m screener.cli backfill` first.")
+        yahoo = pd.read_parquet(store)
+    yahoo = repairs.apply(yahoo, universe_id=universe_id)
+    if source == "yfinance":
+        return yahoo
+    return stitch_sources(bhavcopy_adjusted(set(yahoo["symbol"])), yahoo)
+
+
 def _valid_bar_symbols(prices: pd.DataFrame, day: pd.Timestamp) -> set[str]:
     rows = prices[prices["date"] == day]
     ok = rows[["open", "high", "low", "close"]].notna().all(axis=1)

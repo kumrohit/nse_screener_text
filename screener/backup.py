@@ -45,6 +45,8 @@ def _evidence_files() -> list[Path]:
         webapp.ALLOCATION_LOG_FILE, webapp.BACKTEST_LOG_FILE,
         webapp.WATCHLIST_FILE, webapp.USER_PRESETS_FILE,
         config.LOCAL_CONFIG_FILE,
+        # hand-set demerger factors: decisions, not regenerable
+        config.MANUAL_FACTORS_FILE,
     ]
     from . import repairs
     for uid in universes.UNIVERSES:

@@ -37,6 +37,130 @@ def cross_source_divergence(yf_prices: pd.DataFrame,
     return m.sort_values("pct_diff", ascending=False).reset_index(drop=True)
 
 
+RET_DIFF_PCT = 1.0   # a day where the two sources' returns differ by more
+
+
+DIVIDEND_EARLY_DAYS = 10     # Yahoo sometimes books a dividend early
+TIMING_TOL = 0.5             # % — two-day gaps that cancel to within this
+
+
+def _label_disagreements(bad: pd.DataFrame,
+                         actions: pd.DataFrame | None) -> pd.Series:
+    """Why a day's returns differ, most specific reason first:
+    an action on that exact date ('dividend', 'split/bonus',
+    'demerger/rights'); 'timing' — the gap reverses on the next or
+    previous shared day (one source booked the move a day late; Yahoo
+    repeated the prior close for ~360 stocks on 2025-03-18); 'dividend
+    (Yahoo early)' — a dividend goes ex within DIVIDEND_EARLY_DAYS after;
+    'Yahoo seam' — a big Yahoo-only move with a split/bonus on record
+    within SEAM_LOOKAHEAD_DAYS after (Yahoo's back-adjustment stops at
+    the wrong date); else 'unexplained'."""
+    label = pd.Series("unexplained", index=bad.index, dtype=object)
+    tol = np.maximum(TIMING_TOL, 0.15 * bad["diff"].abs())
+    timing = (((bad["diff"] + bad["next_diff"]).abs() <= tol)
+              & (bad["next_diff"].abs() > RET_DIFF_PCT)) | (
+             ((bad["diff"] + bad["prev_diff"]).abs() <= tol)
+             & (bad["prev_diff"].abs() > RET_DIFF_PCT))
+    if actions is None or actions.empty:
+        label[timing] = "timing"
+        return label
+    act = actions.dropna(subset=["ex_date"])
+    subj = act["subject"].astype(str)
+    # REITs pay "distributions" (interest + dividend + capital return)
+    is_div = subj.str.contains("dividend|distribution", case=False)
+    is_split = act["factor"].notna() & (act.get("factor_source", "subject")
+                                         != "implied")
+    is_dr = subj.str.contains("demerger|rights|arrangement", case=False)
+    div = act[is_div][["symbol", "ex_date"]]
+    split = act[is_split][["symbol", "ex_date"]]
+    dr = act[is_dr][["symbol", "ex_date"]]
+
+    def on_day(ev):
+        k = set(zip(ev["symbol"], ev["ex_date"]))
+        return pd.Series([(s, d) in k for s, d in zip(bad["symbol"],
+                                                       bad["date"])],
+                         index=bad.index)
+
+    def ahead(ev, days):
+        by = ev.groupby("symbol")["ex_date"].apply(lambda x: x.values)
+        res = []
+        for s, d in zip(bad["symbol"], bad["date"]):
+            ex = by.get(s)
+            res.append(ex is not None and bool(
+                ((ex > np.datetime64(d)) &
+                 (ex <= np.datetime64(d + pd.Timedelta(days=days)))).any()))
+        return pd.Series(res, index=bad.index)
+
+    seam = ((bad["ret_yahoo"].abs() > 15) & (bad["ret_nse"].abs() < 5)
+            & ahead(split, SEAM_LOOKAHEAD_DAYS))
+    # least specific first, so the more specific labels overwrite
+    label[seam] = "Yahoo seam"
+    label[ahead(div, DIVIDEND_EARLY_DAYS)] = "dividend (Yahoo early)"
+    label[timing] = "timing"
+    label[on_day(dr)] = "demerger/rights"
+    label[on_day(div)] = "dividend"
+    label[on_day(split)] = "split/bonus"
+    return label
+
+
+def compare_sources(yahoo: pd.DataFrame, nse: pd.DataFrame,
+                    symbols: set[str] | None = None,
+                    actions: pd.DataFrame | None = None
+                    ) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Phase 1 gate: does NSE (split/bonus-adjusted) agree with Yahoo?
+
+    Compares DAILY RETURNS, each measured between the SAME two dates in
+    both sources (the dates both have): NSE files include special
+    sessions Yahoo lacks — the Diwali Muhurat session on Sunday 8 Nov
+    2026 — and returns over different intervals can't be compared.
+    Levels aren't compared at all: Yahoo folds dividends into old prices
+    and NSE doesn't, so levels drift apart by design.
+
+    `actions` (the corporate-actions store) explains disagreements:
+    'dividend' on a dividend ex-date (expected — Yahoo's return includes
+    the payout), 'split/bonus' on one of those (one source unadjusted),
+    else 'unexplained'. Returns (per-symbol summary counting only the
+    unexplained days, every disagreeing day)."""
+    cols = ["symbol", "date", "close"]
+    y = yahoo[cols].rename(columns={"close": "close_y"})
+    n = nse[cols].rename(columns={"close": "close_n"})
+    m = y.merge(n, on=["symbol", "date"])
+    if symbols is not None:
+        m = m[m["symbol"].isin(symbols)]
+    m = m.sort_values(["symbol", "date"])
+    g = m.groupby("symbol")
+    m["ret_yahoo"] = 100 * g["close_y"].pct_change()
+    m["ret_nse"] = 100 * g["close_n"].pct_change()
+    m = m.dropna(subset=["ret_yahoo", "ret_nse"]).copy()
+    m["diff"] = (m["ret_nse"] - m["ret_yahoo"]).round(3)
+    g = m.groupby("symbol")
+    m["prev_diff"] = g["diff"].shift(1)
+    m["next_diff"] = g["diff"].shift(-1)
+    bad = m[m["diff"].abs() > RET_DIFF_PCT][
+        ["symbol", "date", "ret_yahoo", "ret_nse", "diff", "prev_diff",
+         "next_diff"]].copy()
+    bad["explained"] = "unexplained"
+    if not bad.empty:
+        bad["explained"] = _label_disagreements(bad, actions)
+    bad = bad.drop(columns=["prev_diff", "next_diff"])
+    unexplained = bad[bad["explained"] == "unexplained"]
+    summary = m.groupby("symbol").agg(
+        shared_days=("date", "size"),
+        first=("date", "min"), last=("date", "max"))
+    summary["unexplained_days"] = unexplained.groupby("symbol").size()
+    summary["explained_days"] = (bad[bad["explained"] != "unexplained"]
+                                 .groupby("symbol").size())
+    summary["max_unexplained_diff"] = unexplained.groupby("symbol")[
+        "diff"].apply(lambda x: round(float(x.abs().max()), 2))
+    summary = summary.fillna({"unexplained_days": 0, "explained_days": 0,
+                              "max_unexplained_diff": 0.0})
+    summary[["unexplained_days", "explained_days"]] = summary[
+        ["unexplained_days", "explained_days"]].astype(int)
+    summary = summary.sort_values(["unexplained_days", "max_unexplained_diff"],
+                                  ascending=False).reset_index()
+    return summary, bad.sort_values(["symbol", "date"]).reset_index(drop=True)
+
+
 def check_cross_source(yf_prices: pd.DataFrame, bhav_prices: pd.DataFrame,
                        threshold_pct: float = 0.5
                        ) -> tuple[str, str, str]:

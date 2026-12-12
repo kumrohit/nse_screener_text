@@ -22,7 +22,7 @@ import json
 
 import pandas as pd
 
-from . import config, indicators, repairs
+from . import config, data_ingest, indicators, repairs
 
 SCHEMA_VERSION = 6  # 6: price repairs applied at build time.
                     # 5: 5: vol_ratio/delivery_ratio use the prior-20-bar
@@ -48,6 +48,14 @@ def _bhavcopy_mtime() -> float | None:
            if config.BHAVCOPY_STORE.exists() else None)
 
 
+def _corp_actions_mtime() -> float | None:
+    times = [f.stat().st_mtime for f in (config.CORP_ACTIONS_STORE,
+                                          config.IMPLIED_FACTORS_STORE,
+                                          config.MANUAL_FACTORS_FILE)
+             if f.exists()]
+    return max(times) if times else None
+
+
 def save(universe_id: str, panels: dict[str, pd.DataFrame]) -> None:
     """Persist `panels` to the per-universe cache plus a sidecar
     recording the schema version and the price/bhavcopy stores' mtimes
@@ -68,6 +76,8 @@ def save(universe_id: str, panels: dict[str, pd.DataFrame]) -> None:
         "price_mtime": _price_mtime(universe_id),
         "bhavcopy_mtime": _bhavcopy_mtime(),
         "repairs_mtime": repairs.mtime(universe_id),
+        "primary_source": config.PRIMARY_SOURCE,
+        "corp_actions_mtime": _corp_actions_mtime(),
     }))
 
 
@@ -82,7 +92,7 @@ def write_through(universe_id: str, prices: pd.DataFrame) -> None:
     bhavcopy = (pd.read_parquet(config.BHAVCOPY_STORE)
                if config.BHAVCOPY_STORE.exists() else None)
     save(universe_id, indicators.build_panels(
-        repairs.apply(prices, universe_id=universe_id), bhavcopy=bhavcopy))
+        data_ingest.load_prices(universe_id, yahoo=prices), bhavcopy=bhavcopy))
 
 
 def _load_cached(universe_id: str) -> dict[str, pd.DataFrame] | None:
@@ -104,6 +114,10 @@ def _load_cached(universe_id: str) -> dict[str, pd.DataFrame] | None:
     if meta.get("bhavcopy_mtime") != _bhavcopy_mtime():
         return None
     if meta.get("repairs_mtime") != repairs.mtime(universe_id):
+        return None
+    if meta.get("primary_source", "yfinance") != config.PRIMARY_SOURCE:
+        return None
+    if meta.get("corp_actions_mtime") != _corp_actions_mtime():
         return None
     long_df = pd.read_parquet(path)
     panels: dict[str, pd.DataFrame] = {}
@@ -134,7 +148,7 @@ def load_or_build(universe_id: str, prices: pd.DataFrame | None = None
     bhavcopy = (pd.read_parquet(config.BHAVCOPY_STORE)
                if config.BHAVCOPY_STORE.exists() else None)
     panels = indicators.build_panels(
-        repairs.apply(prices, universe_id=universe_id), bhavcopy=bhavcopy)
+        data_ingest.load_prices(universe_id, yahoo=prices), bhavcopy=bhavcopy)
     save(universe_id, panels)
     return panels
 

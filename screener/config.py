@@ -23,7 +23,15 @@ DATA_DIR = ROOT / "data"
 # Data layer v2 (ROADMAP Item 3) — runs side-by-side with the yfinance
 # store above; nothing reads from these yet. See TECHNICAL_DESIGN.md §4a.
 BHAVCOPY_STORE = DATA_DIR / "bhavcopy_prices.parquet"
+# dates checked and found to have no session of their own (weekends,
+# holidays) so the backfill does not re-download them on every run
+BHAVCOPY_NO_SESSION = DATA_DIR / "bhavcopy_no_session.json"
 CORP_ACTIONS_STORE = DATA_DIR / "corporate_actions.parquet"
+# price factors for demergers/rights issues (NSE gives no ratio), implied
+# from ex-day closes; kept apart so the raw NSE actions store stays pure
+IMPLIED_FACTORS_STORE = DATA_DIR / "implied_factors.parquet"
+# factors you set by hand (`corp-factor set`) — override every other source
+MANUAL_FACTORS_FILE = DATA_DIR / "manual_factors.json"
 DIVERGENCE_LOG = DATA_DIR / "bhavcopy_divergence.jsonl"
 LOCAL_CONFIG_FILE = DATA_DIR / "config_local.toml"
 
@@ -181,6 +189,14 @@ STOCH_PERIOD, STOCH_SMOOTH_K, STOCH_SMOOTH_D = 14, 3, 3
 # documents this choice plainly).
 KC_ATR_PERIOD, KC_MULT = 20, 1.5
 
+# ---------------------------------------------------------------- price source (Phase 1)
+# "yfinance": Yahoo's auto-adjusted store (+ price repairs), as before.
+# "bhavcopy": NSE's own daily files, split/bonus-adjusted from NSE
+# corporate actions (dividends never adjust prices), with Yahoo as a
+# per-symbol fallback for any history NSE files don't cover. Flip via
+# data/config_local.toml once `source-compare` comes back clean.
+PRIMARY_SOURCE = "yfinance"
+
 # ---------------------------------------------------------------- parser
 ANTHROPIC_MODEL = "claude-sonnet-4-6"
 
@@ -188,7 +204,7 @@ ANTHROPIC_MODEL = "claude-sonnet-4-6"
 _OVERRIDABLE = (
     "MIN_MEDIAN_TURNOVER_CR", "MAX_STALENESS_DAYS",
     "PIVOT_K", "SR_LOOKBACK", "SR_MIN_TOUCHES", "SR_CLUSTER_TOL_PCT",
-    "SPARK_BARS", "MAX_MATCHES",
+    "SPARK_BARS", "MAX_MATCHES", "PRIMARY_SOURCE",
 )
 
 

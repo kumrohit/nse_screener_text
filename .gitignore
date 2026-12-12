@@ -45,3 +45,7 @@ dist/
 
 # macOS
 .DS_Store
+# Phase 1 local data / outputs
+data/manual_factors.json
+data/bhavcopy_no_session.json
+disagreements.csv

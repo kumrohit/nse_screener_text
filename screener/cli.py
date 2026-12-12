@@ -238,6 +238,169 @@ def cmd_repair(args) -> None:
     print("indicator panels rebuilt with repairs applied")
 
 
+def cmd_bhavcopy_backfill(args) -> None:
+    """Phase 1: NSE daily files for the last N years (resumable)."""
+    import datetime as dt
+    from . import bhavcopy
+    if args.probe:
+        for day, src in bhavcopy.probe(args.years):
+            print(f"{day}  {src}")
+        print("full = current daily file; legacy = pre-Jul-2024 archive; "
+              "none = neither served (a gap the backfill can't fill)")
+        return
+    start = dt.date.today() - dt.timedelta(days=int(365.25 * args.years))
+    print(f"Backfilling NSE daily files from {start} — resumable, safe to "
+          "stop with Ctrl+C and re-run")
+    try:
+        rep = bhavcopy.backfill_bhavcopy(start)
+    except KeyboardInterrupt:
+        print("\nStopped — everything fetched so far is saved; run the same "
+              "command again to continue.")
+        return
+    print(f"done: {rep['fetched']} days saved ({rep['legacy']} from the "
+          f"pre-Jul-2024 archive, no delivery %), {len(rep['no_file'])} "
+          f"weekdays with no file (holidays, or gaps), "
+          f"{len(rep['failed'])} failed")
+    if rep["failed"]:
+        print("failed (re-run to retry): " + ", ".join(rep["failed"][:20]))
+    if rep.get("stopped_early"):
+        print("Stopped early because NSE kept refusing — wait 10-15 minutes "
+              "and run `bhavcopy-backfill` again; it continues from here.")
+
+
+def cmd_corporate_actions(args) -> None:
+    """Phase 1: NSE corporate actions for the last N years, then price
+    factors for demergers/rights issues implied from ex-day closes."""
+    import datetime as dt
+    from . import bhavcopy, repairs
+    if not args.no_fetch:
+        start = dt.date.today() - dt.timedelta(days=int(365.25 * args.years))
+        bhavcopy.update_corporate_actions(start)
+    store = bhavcopy.load_corporate_actions(with_implied=False)
+    if store.empty:
+        sys.exit("No corporate-actions store yet — run without --no-fetch.")
+    n_adj = int(store["factor"].notna().sum())
+    print(f"{len(store)} corporate actions stored, {n_adj} split/bonus "
+          f"adjustments recognised")
+    if config.BHAVCOPY_STORE.exists():
+        universe_id = universes.DEFAULT_UNIVERSE
+        yahoo = repairs.apply(_load_prices(universe_id), universe_id=universe_id)
+        nse_raw = pd.read_parquet(config.BHAVCOPY_STORE)
+        imp = bhavcopy.implied_factors(store, nse_raw, yahoo)
+        bhavcopy.save_implied_factors(imp)
+        if not imp.empty:
+            applied = imp[imp["status"] == "applied"]
+            print(f"\nDemergers / rights issues: {len(applied)} price factor(s) "
+                  f"implied from ex-day closes (of {len(imp)} examined; the "
+                  "rest have no Yahoo prices or need no adjustment)")
+            with pd.option_context("display.width", 200,
+                                   "display.max_colwidth", 45):
+                shown = imp[imp["status"] != "no prices on ex-date"]
+                print(shown.drop(columns="subject").to_string(index=False))
+    review = bhavcopy.needs_review(bhavcopy.load_corporate_actions())
+    review = review[review["symbol"].isin(_known_symbols())]
+    if not review.empty:
+        print(f"\n{len(review)} split/bonus/demerger-like action(s) for "
+              "Nifty 500 names still with no factor — decide these by hand:")
+        with pd.option_context("display.width", 200, "display.max_colwidth", 100):
+            print(review.to_string(index=False))
+
+
+def cmd_corp_factor(args) -> None:
+    """Hand-set price factors for demergers NSE gives no ratio for."""
+    from . import bhavcopy
+    if args.action == "set":
+        if not (args.symbol and args.date and args.factor is not None):
+            sys.exit("usage: corp-factor set SYMBOL YYYY-MM-DD FACTOR [--note ...]")
+        bhavcopy.set_manual_factor(args.symbol.upper(), args.date,
+                                   args.factor, args.note or "")
+        print(f"{args.symbol.upper()} {args.date}: prices before this date "
+              f"x {args.factor}. Panels rebuild on the next screen.")
+        return
+    if args.action == "remove":
+        if not (args.symbol and args.date):
+            sys.exit("usage: corp-factor remove SYMBOL YYYY-MM-DD")
+        ok = bhavcopy.remove_manual_factor(args.symbol.upper(), args.date)
+        print("removed" if ok else "no manual factor for that symbol/date")
+        return
+    man = bhavcopy.load_manual_factors()
+    print("Manual factors:" if not man.empty else "No manual factors yet.")
+    if not man.empty:
+        print(man.assign(ex_date=man["ex_date"].dt.date).to_string(index=False))
+    acts = bhavcopy.load_corporate_actions()
+    review = bhavcopy.needs_review(acts)
+    review = review[review["symbol"].isin(_known_symbols())]
+    if review.empty:
+        print("\nNothing pending.")
+        return
+    moves = _ex_day_moves(review)
+    print(f"\nStill to decide ({len(review)}). nse_move = the NSE close-to-close "
+          "move on the ex-date (market move included) - the published "
+          "cost-of-acquisition split is the right factor:")
+    with pd.option_context("display.width", 200, "display.max_colwidth", 50):
+        print(review.assign(ex_date=review["ex_date"].dt.date,
+                            nse_move_pct=moves).to_string(index=False))
+    print("\nSet one with: corp-factor set SYMBOL YYYY-MM-DD FACTOR --note \"source\"")
+
+
+def _ex_day_moves(review: pd.DataFrame) -> list:
+    if not config.BHAVCOPY_STORE.exists():
+        return [None] * len(review)
+    b = pd.read_parquet(config.BHAVCOPY_STORE, columns=["symbol", "date",
+                                                       "close"])
+    b = b[b["symbol"].isin(review["symbol"])].sort_values(["symbol", "date"])
+    b["ret"] = (100 * b.groupby("symbol")["close"].pct_change()).round(2)
+    look = b.set_index(["symbol", "date"])["ret"]
+    return [look.get((s, d)) for s, d in zip(review["symbol"],
+                                             review["ex_date"])]
+
+
+def _known_symbols() -> set[str]:
+    try:
+        return set(_load_prices(universes.DEFAULT_UNIVERSE)["symbol"])
+    except Exception:  # noqa: BLE001
+        return set()
+
+
+def cmd_source_compare(args) -> None:
+    """Phase 1 gate: NSE (adjusted) vs Yahoo, daily returns, per symbol."""
+    from . import repairs, verify
+    universe_id = getattr(args, "universe", universes.DEFAULT_UNIVERSE)
+    uni = universe.fetch_universe(universe_id=universe_id)
+    yahoo = repairs.apply(_load_prices(universe_id), universe_id=universe_id)
+    nse = data_ingest.bhavcopy_adjusted(set(uni["symbol"]))
+    if nse.empty:
+        sys.exit("No NSE bhavcopy store yet — run `bhavcopy-backfill` first.")
+    from . import bhavcopy
+    actions = bhavcopy.load_corporate_actions()
+    summary, bad = verify.compare_sources(yahoo, nse, set(uni["symbol"]),
+                                          actions=actions)
+    clean = int((summary["unexplained_days"] == 0).sum())
+    n_unexp = int((bad["explained"] == "unexplained").sum())
+    print(f"NSE vs Yahoo, {len(summary)} current members, "
+          f"{summary['shared_days'].sum():,} shared days "
+          f"({nse['date'].min().date()} → {nse['date'].max().date()})")
+    if actions.empty:
+        print("(no corporate-actions store — run `corporate-actions` so "
+              "dividend days can be told apart from real disagreements)")
+    print(f"{len(bad)} day(s) where daily returns differ by more than "
+          f"{verify.RET_DIFF_PCT}%: "
+          + ", ".join(f"{k} {v}" for k, v in
+                      bad["explained"].value_counts().items()))
+    print(f"{clean} of {len(summary)} symbols have no unexplained "
+          f"disagreement; {n_unexp} unexplained day(s) to look at")
+    if n_unexp:
+        with pd.option_context("display.width", 160):
+            print("\nSymbols with unexplained days:")
+            print(summary[summary["unexplained_days"] > 0].head(args.top)
+                  .to_string(index=False))
+        if args.out:
+            bad.to_csv(args.out, index=False)
+            print(f"\nEvery disagreeing day saved to {args.out}")
+    print(f"\nPRIMARY_SOURCE is currently {config.PRIMARY_SOURCE!r}. To switch, "
+          "add `PRIMARY_SOURCE = \"bhavcopy\"` to data/config_local.toml.")
+
+
 def cmd_presets(_args) -> None:
     from . import dsl as _dsl, presets
     for p in presets.active_presets():
@@ -798,6 +961,37 @@ def main() -> None:
     lg = sub.add_parser("log", help="recent screen runs (replay trail)")
     lg.add_argument("--tail", type=int, default=10)
     lg.set_defaults(func=cmd_log)
+
+    bb = sub.add_parser("bhavcopy-backfill",
+                        help="Phase 1: download N years of NSE daily files")
+    bb.add_argument("--years", type=int, default=5)
+    bb.add_argument("--probe", action="store_true",
+                    help="only check which NSE source serves each year")
+    bb.set_defaults(func=cmd_bhavcopy_backfill)
+    ca = sub.add_parser("corporate-actions",
+                        help="Phase 1: download N years of NSE corporate actions")
+    ca.add_argument("--years", type=int, default=5)
+    ca.add_argument("--no-fetch", action="store_true",
+                    help="skip the NSE download; only re-parse and recompute "
+                         "demerger/rights factors")
+    ca.set_defaults(func=cmd_corporate_actions)
+    cf = sub.add_parser("corp-factor",
+                        help="Phase 1: set price factors for demergers by hand")
+    cf.add_argument("action", choices=["list", "set", "remove"], nargs="?",
+                    default="list")
+    cf.add_argument("symbol", nargs="?")
+    cf.add_argument("date", nargs="?", help="ex-date, YYYY-MM-DD")
+    cf.add_argument("factor", nargs="?", type=float,
+                    help="multiplier for prices before the ex-date, "
+                         "e.g. 0.351 = parent keeps 35.1%% of the value")
+    cf.add_argument("--note", help="where the number came from")
+    cf.set_defaults(func=cmd_corp_factor)
+    sc = sub.add_parser("source-compare",
+                        help="Phase 1: compare NSE (adjusted) with Yahoo, per symbol")
+    sc.add_argument("--top", type=int, default=25)
+    sc.add_argument("--out", help="CSV path for every disagreeing day")
+    _add_universe_arg(sc)
+    sc.set_defaults(func=cmd_source_compare)
 
     rp = sub.add_parser("repair",
                         help="record a correction for a break in Yahoo's "

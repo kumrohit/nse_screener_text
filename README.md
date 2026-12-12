@@ -75,6 +75,52 @@ as the data it's backing up — periodically sync `data/backups/` off-machine to
 `rsync` to another host, or a cloud-synced folder), since a local-only backup doesn't survive
 a disk failure.
 
+## NSE as the price source (Phase 1)
+
+Prices can come from NSE's own daily files (bhavcopy) instead of Yahoo,
+adjusted for splits and bonuses from NSE's corporate-action records —
+dividends never adjust prices. Yahoo stays as the fallback for any
+history the NSE files don't cover. Run once, in this order:
+
+```bash
+python -m screener.cli bhavcopy-backfill --probe   # which NSE source serves each year
+python -m screener.cli bhavcopy-backfill           # ~5 years; resumable, Ctrl+C safe
+python -m screener.cli corporate-actions           # 5 years of splits/bonuses/dividends
+python -m screener.cli source-compare --out disagreements.csv
+```
+
+`source-compare` checks daily returns of the two sources over the same
+dates and labels each day they differ by more than 1%: `dividend` (Yahoo
+folds dividends in), `dividend (Yahoo early)`, `split/bonus`,
+`demerger/rights`, `timing` (one source booked the move a day late — in
+the first 5-year run this was always Yahoo), `Yahoo seam` (Yahoo's
+back-adjustment stops at the wrong date) or `unexplained`.
+
+Demergers and rights issues carry no ratio in NSE's records.
+`corporate-actions` implies a price factor from the ex-day closes where
+Yahoo adjusted (saved to `data/implied_factors.parquet`;
+`corporate-actions --no-fetch` recomputes without downloading). Where
+neither source adjusted, set the factor by hand from the published
+cost-of-acquisition split:
+
+```bash
+python -m screener.cli corp-factor                       # what's set, what's pending
+python -m screener.cli corp-factor set VEDL 2026-04-30 0.351 --note "VEDL CoA split"
+python -m screener.cli corp-factor remove VEDL 2026-04-30
+```
+
+Manual factors (`data/manual_factors.json`) override every other source,
+adjust prices only (not volume), and are included in backups.
+
+When you're satisfied, switch by adding this line to `data/config_local.toml`:
+
+```toml
+PRIMARY_SOURCE = "bhavcopy"
+```
+
+The indicator panels rebuild automatically on the next load; remove the
+line to switch back.
+
 ## First live run (checklist)
 
 ```bash
