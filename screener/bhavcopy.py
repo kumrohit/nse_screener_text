@@ -126,8 +126,8 @@ def update_bhavcopy_store() -> pd.DataFrame:
         store = (pd.concat([store, new], ignore_index=True)
                 .drop_duplicates(subset=["symbol", "date"], keep="last")
                 .sort_values(["symbol", "date"]).reset_index(drop=True))
-        config.DATA_DIR.mkdir(parents=True, exist_ok=True)
-        store.to_parquet(config.BHAVCOPY_STORE, index=False)
+        from .data_ingest import write_parquet_atomic
+        write_parquet_atomic(store, config.BHAVCOPY_STORE, index=False)
     return store
 
 

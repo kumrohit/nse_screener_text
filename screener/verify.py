@@ -219,18 +219,27 @@ def verify_store(prices: pd.DataFrame, universe: pd.DataFrame,
                  bhav_prices: pd.DataFrame | None = None,
                  screen_log_lines: list[str] | None = None,
                  screen_log_rotated_lines: list[str] | None = None,
-                 backup_info: dict | None = None
+                 backup_info: dict | None = None,
+                 splits: dict[str, pd.Series] | None = None
                  ) -> list[tuple[str, str, str]]:
-    """[(check_name, status, detail), ...]"""
+    """[(check_name, status, detail), ...]
+
+    `splits`: split/bonus history on record for the symbols with
+    ratio-like drops (see `list_jumps`); None = unavailable (offline)."""
     r: list[tuple[str, str, str]] = []
     n_expected = len(universe)
     got = prices["symbol"].nunique()
 
     # -- coverage -----------------------------------------------------
     missing = sorted(set(universe["symbol"]) - set(prices["symbol"]))
-    cov = 100 * got / max(n_expected, 1)
+    # coverage counts CURRENT members only: former members stay in the
+    # store for history and used to push this past 100% (528/500)
+    members_present = len(set(universe["symbol"]) & set(prices["symbol"]))
+    former = got - members_present
+    cov = 100 * members_present / max(n_expected, 1)
     status = PASS if cov >= 97 else WARN if cov >= 90 else FAIL
-    detail = f"{got}/{n_expected} symbols ({cov:.1f}%)"
+    detail = (f"{members_present}/{n_expected} current members ({cov:.1f}%)"
+              + (f"; {former} former members kept for history" if former else ""))
     if missing:
         detail += f"; missing e.g. {', '.join(missing[:8])}" + \
                   (" …" if len(missing) > 8 else "") + \
@@ -262,10 +271,15 @@ def verify_store(prices: pd.DataFrame, universe: pd.DataFrame,
     r.append(check_date_continuity(prices, benchmark))
 
     # -- bar integrity ------------------------------------------------
-    bad_ohlc = int(((prices[["open", "high", "low", "close"]] <= 0)
-                    .any(axis=1) | (prices["high"] < prices["low"])).sum())
+    ohlc = prices[["open", "high", "low", "close"]]
+    nan_rows = ohlc.isna().any(axis=1)
+    bad_ohlc = int(((ohlc <= 0).any(axis=1) | (prices["high"] < prices["low"])
+                    | nan_rows).sum())
+    nan_syms = prices.loc[nan_rows, "symbol"].nunique()
     r.append(("bar integrity", PASS if bad_ohlc == 0 else FAIL,
-              f"{bad_ohlc} impossible bars (should be 0 after _clean)"))
+              f"{bad_ohlc} impossible or missing-price bars across "
+              f"{nan_syms} symbol(s) with NaN prices (should be 0 after "
+              "_clean; re-run update)"))
 
     dupes = int(prices.duplicated(["symbol", "date"]).sum())
     r.append(("duplicate bars", PASS if dupes == 0 else FAIL,
@@ -281,13 +295,20 @@ def verify_store(prices: pd.DataFrame, universe: pd.DataFrame,
     # -- corporate-action smell test ---------------------------------
     # unadjusted splits show up as huge one-day gaps; adjusted data should
     # have very few >40% single-day moves outside genuine crashes
-    rets = prices.sort_values(["symbol", "date"]).groupby("symbol")[
-        "close"].pct_change().abs()
-    jumps = int((rets > 0.40).sum())
+    jl = list_jumps(prices, splits=splits, bhav=bhav_prices)
+    fix = jl[jl["action"].isin([REPAIR, DROP])]
+    check = jl[jl["action"] == CHECK]
+    fix_syms = fix["symbol"].unique().tolist()
     r.append(("adjustment smell test",
-              PASS if jumps <= max(2, got // 100) else WARN,
-              f"{jumps} single-day |moves| >40% across store — a high "
-              "count suggests unadjusted corporate actions"))
+              # WARN, not FAIL: a historical break awaiting your repair
+              # decision must not block the nightly `verify && backup`
+              WARN if len(fix) or len(check) else PASS,
+              (f"{len(fix_syms)} symbol(s) with confirmed breaks to repair: "
+               f"{', '.join(fix_syms[:8])}; " if fix_syms else "")
+              + f"{len(check)} break(s) to check"
+              + ("" if splits is not None else
+                 " (split history unavailable)")
+              + " — run `verify --jumps`"))
 
     # -- benchmark ----------------------------------------------------
     if benchmark is None or len(benchmark) == 0:
@@ -353,27 +374,151 @@ def print_report(results: list[tuple[str, str, str]]) -> int:
     return 1 if fails else 0
 
 
-def list_jumps(prices: pd.DataFrame, threshold: float = 0.40
-               ) -> pd.DataFrame:
-    """The exact bars behind the adjustment smell test: one row per
-    single-day |move| > threshold, with context for classification."""
-    p = prices.sort_values(["symbol", "date"]).copy()
-    p["ret"] = p.groupby("symbol")["close"].pct_change()
-    j = p.loc[p["ret"].abs() > threshold,
-              ["symbol", "date", "close", "ret"]].copy()
-    if j.empty:
-        return j
-    prev = p.groupby("symbol")["close"].shift(1)
-    j["prev_close"] = prev.loc[j.index]
-    j["move_pct"] = (100 * j.pop("ret")).round(1)
-    # classification hint: a clean ratio near 1/2, 1/5, 1/10 smells like an
-    # unadjusted split/bonus; anything else is more likely a real event
-    ratio = j["close"] / j["prev_close"]
-    j["ratio"] = ratio.round(3)
-    j["hint"] = np.where(
-        (np.abs(ratio - 0.5) < 0.03) | (np.abs(ratio - 0.2) < 0.02)
-        | (np.abs(ratio - 0.1) < 0.01) | (np.abs(ratio - 0.25) < 0.02),
-        "split-like ratio — likely UNADJUSTED action",
-        "no clean ratio — likely real event (verify news)")
-    return j[["symbol", "date", "prev_close", "close", "move_pct",
-              "ratio", "hint"]].reset_index(drop=True)
+# Price ratios (prev close / close) a split or bonus leaves behind —
+# Indian bonuses are commonly 1:1, 1:2, 1:4, 1:5; splits 2:1, 5:1, 10:1.
+SPLIT_RATIOS = {1.2: "6:5", 1.25: "5:4", 4 / 3: "4:3", 1.5: "3:2",
+                2.0: "2:1", 3.0: "3:1", 4.0: "4:1", 5.0: "5:1",
+                10.0: "10:1"}
+SPLIT_RATIO_TOL = 0.035      # relative; a split day still has its own move
+JUMP_MIN_MOVE = 0.15         # only moves this large are classified at all
+BIG_MOVE = 0.30              # unexplained moves this large are shown by default
+BAD_BAR_MIN = 0.40           # a bad bar = a move this large undone next day
+MARKET_WIDE_MIN = 5          # this many big movers on one day = a market event
+SEAM_LOOKAHEAD_DAYS = 400    # Yahoo's seams can sit months before the ex-date
+NSE_FLAT = 0.05              # NSE raw close moved less than this = no real move
+
+# action column: what to do with each row
+REPAIR, DROP, CHECK, IGNORE = "repair", "drop bars", "check", "ignore"
+
+
+def _ratio_hint(ratio: float) -> str:
+    """Label of the nearest split/bonus ratio within tolerance, else ''."""
+    best = min(SPLIT_RATIOS, key=lambda r: abs(ratio / r - 1))
+    return SPLIT_RATIOS[best] if abs(ratio / best - 1) <= SPLIT_RATIO_TOL else ""
+
+
+def _clean_ratio(ratio: float) -> float:
+    """The exact split ratio nearest `ratio` if within tolerance, else
+    `ratio` rounded — what a rescale repair should divide by."""
+    best = min(SPLIT_RATIOS, key=lambda r: abs(ratio / r - 1))
+    return round(best if abs(ratio / best - 1) <= SPLIT_RATIO_TOL else ratio, 4)
+
+
+def _split_on_record(sym, date, ratio, splits) -> str:
+    """'' | 'at ex-date' | 'later (seam)': a split/bonus of about this
+    ratio on record within 3 days, or up to SEAM_LOOKAHEAD_DAYS after
+    the break (Yahoo's back-adjustment stopping at the wrong date)."""
+    rec = splits.get(sym) if splits else None
+    if rec is None or len(rec) == 0:
+        return ""
+    match = rec[(rec / ratio - 1).abs() <= SPLIT_RATIO_TOL]
+    if not len(match):
+        return ""
+    gap = (match.index - date).days
+    if ((gap >= -3) & (gap <= 3)).any():
+        return "at ex-date"
+    if ((gap > 3) & (gap <= SEAM_LOOKAHEAD_DAYS)).any():
+        return "later (seam)"
+    return ""
+
+
+def list_jumps(prices: pd.DataFrame, threshold: float = 0.40,
+               splits: dict[str, pd.Series] | None = None,
+               bhav: pd.DataFrame | None = None,
+               show_all: bool = False) -> pd.DataFrame:
+    """Classify every single-day |move| > JUMP_MIN_MOVE and say what to
+    do about it (`action`), with the exact repair where one applies.
+
+    Evidence, strongest first:
+      * bad bar — the price jumps and snaps back next day (drop both bars)
+      * NSE disagrees — NSE's own raw close barely moved that day, so the
+        break is Yahoo's (repair; ratio = Yahoo vs NSE price)
+      * split/bonus on record at the break, or up to ~13 months after it
+        (Yahoo's back-adjustment stopped early) — repair
+      * many stocks fell together — a market event, ignore
+      * a split-like ratio on a year's first trading day — Yahoo seams
+        cluster there; check
+      * anything else: check if large, else ignore
+
+    Price alone never proves a split: a 5:4 bonus and a 20% lower circuit
+    look identical, and an exchange can widen a circuit (ZEEL fell 33% on
+    23 Jan 2024 after the Sony deal collapsed)."""
+    p = prices.sort_values(["symbol", "date"]).reset_index(drop=True)
+    g = p.groupby("symbol")["close"]
+    p["prev_close"] = g.shift(1)
+    p["next_close"] = g.shift(-1)
+    p["ret"] = p["close"] / p["prev_close"] - 1
+    cols = ["symbol", "date", "prev_close", "close", "move_pct", "ratio",
+            "ratio_hint", "evidence", "action", "repair"]
+    cand = p.loc[p["ret"].abs() > JUMP_MIN_MOVE].copy()
+    if cand.empty:
+        return pd.DataFrame(columns=cols)
+
+    movers_per_day = cand.groupby("date")["symbol"].transform("count")
+    dates = pd.DatetimeIndex(sorted(p["date"].unique()))
+    year_first = set(pd.Series(dates).groupby(dates.year).min())
+
+    nse = None
+    if bhav is not None and not bhav.empty:
+        nse = bhav.sort_values(["symbol", "date"]).copy()
+        nse["nse_ret"] = nse.groupby("symbol")["close"].pct_change()
+        nse = nse.set_index(["symbol", "date"])[["close", "nse_ret"]]
+
+    rows = []
+    for idx, r in cand.iterrows():
+        drop_ratio = r["prev_close"] / r["close"]
+        hint = _ratio_hint(drop_ratio) if drop_ratio > 1 else ""
+        ev, action, repair = "", IGNORE, ""
+        # bad bar: this move and the next one cancel out
+        # (only for moves of BAD_BAR_MIN+: real +-16% swings that reverse
+        # next day are common — e.g. results day, 4 Jun 2024)
+        nxt = r["next_close"]
+        bad_next = (abs(r["ret"]) >= BAD_BAR_MIN and pd.notna(nxt)
+                    and abs(nxt / r["prev_close"] - 1) < 0.05)
+        prev_row = p.loc[idx - 1] if idx - 1 in p.index else None
+        bad_prev = (prev_row is not None and prev_row["symbol"] == r["symbol"]
+                    and abs(prev_row["ret"]) >= BAD_BAR_MIN
+                    and abs(r["close"] / prev_row["prev_close"] - 1) < 0.05)
+        nse_row = (nse.loc[(r["symbol"], r["date"])]
+                   if nse is not None and (r["symbol"], r["date"]) in nse.index
+                   else None)
+        record = _split_on_record(r["symbol"], r["date"], drop_ratio, splits) \
+            if hint else ""
+        if bad_next or bad_prev:
+            ev, action = "bad bar: jumps and snaps back next day", DROP
+            day = (r["date"] if bad_next else prev_row["date"]).date()
+            repair = f"repair drop {r['symbol']} --dates {day}"
+        elif nse_row is not None and pd.notna(nse_row["nse_ret"]) \
+                and abs(nse_row["nse_ret"]) < NSE_FLAT:
+            ratio = _clean_ratio(nse_row["close"] / r["close"])
+            ev, action = (f"NSE close barely moved ({100 * nse_row['nse_ret']:+.1f}%)"
+                          " — Yahoo's break", REPAIR)
+            repair = (f"repair rescale {r['symbol']} --before {r['date'].date()}"
+                      f" --ratio {ratio:g}")
+        elif record:
+            ev, action = f"{hint} split/bonus on record {record}", REPAIR
+            repair = (f"repair rescale {r['symbol']} --before {r['date'].date()}"
+                      f" --ratio {_clean_ratio(drop_ratio):g}")
+        elif movers_per_day.loc[idx] >= MARKET_WIDE_MIN:
+            ev = f"market event: {int(movers_per_day.loc[idx])} stocks moved >15% that day"
+        elif hint and r["date"] in year_first:
+            ev, action = ("split-like break on the year's first trading day "
+                          "(Yahoo seams cluster here) — confirm the action", CHECK)
+            repair = (f"repair rescale {r['symbol']} --before {r['date'].date()}"
+                      f" --ratio {_clean_ratio(drop_ratio):g}")
+        elif abs(r["ret"]) >= BIG_MOVE:
+            ev, action = ("ratio matches a split/bonus, none on record — check news"
+                          if hint else "large move, no clean ratio — real event? "
+                          "check news (demerger, crash)"), CHECK
+        else:
+            ev = ("ratio matches a split/bonus, none on record — likely a "
+                  "circuit move" if hint else "ordinary large move")
+        rows.append({"symbol": r["symbol"], "date": r["date"],
+                     "prev_close": r["prev_close"], "close": r["close"],
+                     "move_pct": round(100 * r["ret"], 1),
+                     "ratio": round(drop_ratio, 3), "ratio_hint": hint,
+                     "evidence": ev, "action": action, "repair": repair})
+    j = pd.DataFrame(rows, columns=cols)
+    if not show_all:
+        j = j[j["action"] != IGNORE]
+    return j.sort_values(["action", "symbol", "date"]).reset_index(drop=True)

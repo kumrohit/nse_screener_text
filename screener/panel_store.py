@@ -22,9 +22,11 @@ import json
 
 import pandas as pd
 
-from . import config, indicators
+from . import config, indicators, repairs
 
-SCHEMA_VERSION = 4  # bumped: delivery_pct/delivery_pct_avg_20/delivery_ratio
+SCHEMA_VERSION = 6  # 6: price repairs applied at build time.
+                    # 5: 5: vol_ratio/delivery_ratio use the prior-20-bar
+                    # average (Phase 0). 4: delivery_pct/delivery_pct_avg_20/delivery_ratio
                     # (Item 22), info_discreteness/id_pos_frac/id_neg_frac
                     # (Item 23) columns added; kc_upper/kc_lower (Item 32,
                     # ttm_squeeze's Keltner Channel) columns added
@@ -65,6 +67,7 @@ def save(universe_id: str, panels: dict[str, pd.DataFrame]) -> None:
         "schema_version": SCHEMA_VERSION,
         "price_mtime": _price_mtime(universe_id),
         "bhavcopy_mtime": _bhavcopy_mtime(),
+        "repairs_mtime": repairs.mtime(universe_id),
     }))
 
 
@@ -78,7 +81,8 @@ def write_through(universe_id: str, prices: pd.DataFrame) -> None:
     not two."""
     bhavcopy = (pd.read_parquet(config.BHAVCOPY_STORE)
                if config.BHAVCOPY_STORE.exists() else None)
-    save(universe_id, indicators.build_panels(prices, bhavcopy=bhavcopy))
+    save(universe_id, indicators.build_panels(
+        repairs.apply(prices, universe_id=universe_id), bhavcopy=bhavcopy))
 
 
 def _load_cached(universe_id: str) -> dict[str, pd.DataFrame] | None:
@@ -98,6 +102,8 @@ def _load_cached(universe_id: str) -> dict[str, pd.DataFrame] | None:
     if meta.get("price_mtime") != _price_mtime(universe_id):
         return None
     if meta.get("bhavcopy_mtime") != _bhavcopy_mtime():
+        return None
+    if meta.get("repairs_mtime") != repairs.mtime(universe_id):
         return None
     long_df = pd.read_parquet(path)
     panels: dict[str, pd.DataFrame] = {}
@@ -127,6 +133,20 @@ def load_or_build(universe_id: str, prices: pd.DataFrame | None = None
         prices = pd.read_parquet(store)
     bhavcopy = (pd.read_parquet(config.BHAVCOPY_STORE)
                if config.BHAVCOPY_STORE.exists() else None)
-    panels = indicators.build_panels(prices, bhavcopy=bhavcopy)
+    panels = indicators.build_panels(
+        repairs.apply(prices, universe_id=universe_id), bhavcopy=bhavcopy)
     save(universe_id, panels)
     return panels
+
+
+def current_members(panels: dict[str, pd.DataFrame],
+                    universe_df: pd.DataFrame | None
+                    ) -> dict[str, pd.DataFrame]:
+    """Panels for the universe's CURRENT members only. The price store
+    keeps former members (cohorts and history need their bars), but
+    screens, ranks, sizing and pairs must not evaluate a stock that has
+    left the index on its last, frozen bar."""
+    if universe_df is None or "symbol" not in universe_df.columns:
+        return panels
+    members = set(universe_df["symbol"])
+    return {s: p for s, p in panels.items() if s in members}

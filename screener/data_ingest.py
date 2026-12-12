@@ -25,14 +25,15 @@ CHUNK = 50
 MAX_RETRIES = 3
 
 
-def _download_chunk(tickers: list[str], start: str) -> pd.DataFrame:
+def _download_chunk(tickers: list[str], start: str,
+                    threads: bool = True) -> pd.DataFrame:
     import yfinance as yf
 
     for attempt in range(1, MAX_RETRIES + 1):
         try:
             raw = yf.download(
                 tickers=tickers, start=start, interval="1d",
-                auto_adjust=True, group_by="ticker", threads=True,
+                auto_adjust=True, group_by="ticker", threads=threads,
                 progress=False,
             )
             break
@@ -74,57 +75,274 @@ def full_backfill(universe: pd.DataFrame,
         time.sleep(2)  # be polite; avoids yfinance throttling
     prices = pd.concat(parts, ignore_index=True)
     prices = _clean(prices)
-    store = config.price_store(universe_id)
-    store.parent.mkdir(parents=True, exist_ok=True)
-    prices.to_parquet(store, index=False)
+    write_parquet_atomic(prices, config.price_store(universe_id), index=False)
     return prices
+
+
+# A symbol whose stored history starts this many days after the store's
+# history window opens is treated as "short" — a new index member, or one
+# whose earlier fetch failed — and gets its full history fetched, unless
+# `history_meta.json` already records that the source has nothing older.
+SHORT_HISTORY_GRACE_DAYS = 30
+RECENT_REFETCH_DAYS = 10
+
+
+def _history_start() -> dt.date:
+    return (dt.date.today()
+            - dt.timedelta(days=int(365.25 * config.HISTORY_YEARS)))
+
+
+def _history_meta_path(universe_id: str):
+    return config.universe_dir(universe_id) / "history_meta.json"
+
+
+def _load_history_meta(universe_id: str) -> dict[str, str]:
+    import json
+    path = _history_meta_path(universe_id)
+    try:
+        return json.loads(path.read_text()) if path.exists() else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _save_history_meta(universe_id: str, meta: dict[str, str]) -> None:
+    import json
+    path = _history_meta_path(universe_id)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(meta, indent=0, sort_keys=True))
+
+
+def write_parquet_atomic(df: pd.DataFrame, path, **kw) -> None:
+    """Write to a temp file in the same directory, then rename over the
+    target — a crash or a failed write never leaves a half-written store."""
+    import os
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    df.to_parquet(tmp, **kw)
+    os.replace(tmp, path)
+
+
+def plan_update(prices: pd.DataFrame, universe: pd.DataFrame,
+                history_meta: dict[str, str] | None = None,
+                today: dt.date | None = None
+                ) -> tuple[list[str], dict[str, list[str]]]:
+    """Which tickers need full history, and which start date each other
+    ticker should be fetched from.
+
+    * Not in the store at all -> full history (a new index member).
+    * Stored history starts well after the history window opens, and
+      `history_meta` doesn't confirm the source has nothing older ->
+      full history (the 2026-11 rebalance left 28 new members with 8 bars).
+    * Otherwise -> from min(own last bar, today - 10 days): each symbol's
+      OWN last bar, so one stale symbol can't drag every fetch back, and
+      a lapsed store still closes its gap.
+    """
+    today = today or dt.date.today()
+    history_meta = history_meta or {}
+    window_open = pd.Timestamp(_history_start())
+    recent_floor = pd.Timestamp(today - dt.timedelta(days=RECENT_REFETCH_DAYS))
+    grace = pd.Timedelta(days=SHORT_HISTORY_GRACE_DAYS)
+    if prices.empty:
+        first = last = pd.Series(dtype="datetime64[ns]")
+    else:
+        grouped = prices.groupby("symbol")["date"]
+        first, last = grouped.min(), grouped.max()
+
+    needs_history: list[str] = []
+    starts: dict[str, list[str]] = {}
+    for sym, ticker in zip(universe["symbol"], universe["yf_ticker"]):
+        if sym not in last.index:
+            needs_history.append(ticker)
+            continue
+        known_first = history_meta.get(sym)
+        confirmed = (known_first is not None and
+                     first[sym] <= pd.Timestamp(known_first) + pd.Timedelta(days=5))
+        if first[sym] > window_open + grace and not confirmed:
+            needs_history.append(ticker)
+            continue
+        start = min(last[sym], recent_floor).date().isoformat()
+        starts.setdefault(start, []).append(ticker)
+    return needs_history, starts
 
 
 def incremental_update(universe: pd.DataFrame,
                        universe_id: str = DEFAULT_UNIVERSE) -> pd.DataFrame:
-    """Re-fetch from the store's last date, or the last 10 calendar days —
-    whichever is earlier — and merge. The last-10-days floor handles late
-    corrections on every normal (frequent) run; taking the earlier of the
-    two is what prevents a silent gap when `update` hasn't run in a while
-    (a lapse longer than 10 days used to leave everything in between
-    unfetched forever, since the old fixed 10-day window never looked at
-    what was actually already in the store)."""
+    """Bring every CURRENT universe member up to date, then merge.
+
+    Per-symbol start dates (see `plan_update`): new or short-history
+    members get their full history, everyone else is fetched from their
+    own last bar or the last 10 days, whichever is earlier (the 10-day
+    floor picks up late corrections). Former members already in the
+    store keep their rows — cohorts and history need them — but are no
+    longer fetched, so they stop at the date they left."""
     store = config.price_store(universe_id)
     if not store.exists():
         return full_backfill(universe, universe_id)
     prices = pd.read_parquet(store)
-    last_stored = prices["date"].max().date()
-    recent_window = (pd.Timestamp.today() - pd.Timedelta(days=10)).date()
-    start = min(last_stored, recent_window).isoformat()
-    tickers = universe["yf_ticker"].tolist()
-    parts = [_download_chunk(tickers[i:i + CHUNK], start)
-             for i in range(0, len(tickers), CHUNK)]
-    fresh = pd.concat(parts, ignore_index=True)
+    meta = _load_history_meta(universe_id)
+    needs_history, starts = plan_update(prices, universe, meta)
+
+    parts = []
+    if needs_history:
+        print(f"[ingest] full history for {len(needs_history)} new or "
+              f"short-history symbol(s)", file=sys.stderr)
+        for i in range(0, len(needs_history), CHUNK):
+            chunk = _download_chunk(needs_history[i:i + CHUNK],
+                                    _history_start().isoformat())
+            if not chunk.empty:
+                for sym, d in chunk.groupby("symbol")["date"].min().items():
+                    meta[str(sym)] = str(pd.Timestamp(d).date())
+            parts.append(chunk)
+    for start, tickers in sorted(starts.items()):
+        parts.extend(_download_chunk(tickers[i:i + CHUNK], start)
+                     for i in range(0, len(tickers), CHUNK))
+
+    fresh = (pd.concat([p for p in parts if not p.empty], ignore_index=True)
+             if any(not p.empty for p in parts) else pd.DataFrame())
     if not fresh.empty:
-        prices = (
+        # clean the MERGED frame, not just the fresh rows, so bad rows
+        # already in the store (e.g. NaN-price bars) are removed too
+        prices = _clean(
             pd.concat([prices, _clean(fresh)], ignore_index=True)
-            .drop_duplicates(subset=["symbol", "date"], keep="last")
-            .sort_values(["symbol", "date"])
-            .reset_index(drop=True)
-        )
-        prices.to_parquet(store, index=False)
+            .drop_duplicates(subset=["symbol", "date"], keep="last"))
+        write_parquet_atomic(prices, store, index=False)
+    if needs_history:
+        _save_history_meta(universe_id, meta)
     return prices
+
+
+def _valid_bar_symbols(prices: pd.DataFrame, day: pd.Timestamp) -> set[str]:
+    rows = prices[prices["date"] == day]
+    ok = rows[["open", "high", "low", "close"]].notna().all(axis=1)
+    return set(rows.loc[ok, "symbol"])
+
+
+def fill_latest_gaps(prices: pd.DataFrame, universe: pd.DataFrame,
+                     target: pd.Timestamp, bhav: pd.DataFrame | None,
+                     universe_id: str = DEFAULT_UNIVERSE
+                     ) -> tuple[pd.DataFrame, dict]:
+    """Make sure every current member has a priced bar up to `target`
+    (the last trading day, taken from the index series).
+
+    Yahoo's batch download sometimes returns the latest day with volume
+    but no prices (8 Dec 2026: 191 stocks; 11 Dec 2026: all of them).
+    Those rows are dropped by `_clean`, so the store silently stops a day
+    early. Remedy, in order: retry the missing tickers once without
+    threading; then fill any day still missing from NSE's own bhavcopy
+    (raw prices — the same as Yahoo's for the latest bars, which carry no
+    later adjustment)."""
+    report = {"target": str(target.date()), "missing": 0, "retried": 0,
+              "filled_from_nse": 0, "still_missing": []}
+    members = list(universe["symbol"])
+    ticker_of = dict(zip(universe["symbol"], universe["yf_ticker"]))
+    have = _valid_bar_symbols(prices, target)
+    missing = [s for s in members if s not in have
+               and s in set(prices["symbol"])]   # skip names with no history
+    report["missing"] = len(missing)
+    if not missing:
+        return prices, report
+
+    start = (target - pd.Timedelta(days=7)).date().isoformat()
+    retry = _download_chunk([ticker_of[s] for s in missing], start,
+                            threads=False)
+    if not retry.empty:
+        retry = _clean(retry)
+        report["retried"] = len(_valid_bar_symbols(retry, target))
+        prices = _clean(pd.concat([prices, retry], ignore_index=True)
+                        .drop_duplicates(subset=["symbol", "date"], keep="last"))
+        missing = [s for s in missing
+                   if s not in _valid_bar_symbols(prices, target)]
+
+    if missing and bhav is not None and not bhav.empty:
+        last = prices.groupby("symbol")["date"].max()
+        rows = bhav[bhav["symbol"].isin(missing) & (bhav["date"] <= target)]
+        rows = rows[rows["date"] > rows["symbol"].map(last)]
+        if not rows.empty:
+            fill = _clean(rows[["symbol", "date", "open", "high", "low",
+                                "close", "volume"]])
+            prices = _clean(pd.concat([prices, fill], ignore_index=True)
+                            .drop_duplicates(subset=["symbol", "date"],
+                                             keep="first"))
+            report["filled_from_nse"] = int(fill["symbol"].nunique())
+            missing = [s for s in missing
+                       if s not in _valid_bar_symbols(prices, target)]
+    report["still_missing"] = missing
+    return prices, report
+
+
+def update_all(universe: pd.DataFrame,
+               universe_id: str = DEFAULT_UNIVERSE) -> tuple[pd.DataFrame, dict]:
+    """The full refresh both `cli update` and the web UI's update button
+    run: NSE bhavcopy (non-fatal if NSE is unreachable), the index series,
+    prices, then gap-filling to the index's last trading day. Returns the
+    price store and a report for the user."""
+    from . import bhavcopy
+    bhav = None
+    bhav_error = None
+    try:
+        bhav = bhavcopy.update_bhavcopy_store()
+    except Exception as exc:  # noqa: BLE001 — Yahoo data still updates
+        bhav_error = str(exc)
+        if config.BHAVCOPY_STORE.exists():
+            bhav = pd.read_parquet(config.BHAVCOPY_STORE)
+    bench = fetch_benchmark(universe_id=universe_id)
+    prices = incremental_update(universe, universe_id=universe_id)
+    target = max(pd.Timestamp(bench.index.max()), prices["date"].max())
+    filled, report = fill_latest_gaps(prices, universe, target, bhav,
+                                      universe_id)
+    if len(filled) != len(prices) or not filled.equals(prices):
+        write_parquet_atomic(filled, config.price_store(universe_id),
+                             index=False)
+    report["bhavcopy_error"] = bhav_error
+    report["as_of"] = str(filled["date"].max().date())
+    return filled, report
+
+
+def describe_update(report: dict) -> str:
+    """One line for the CLI / UI toast."""
+    msg = f"prices through {report['as_of']}"
+    if report["missing"]:
+        msg += (f"; Yahoo returned no prices for {report['missing']} "
+                f"stock(s) on {report['target']}")
+        if report["retried"]:
+            msg += f", {report['retried']} recovered on retry"
+        if report["filled_from_nse"]:
+            msg += f", {report['filled_from_nse']} filled from NSE bhavcopy"
+        if report["still_missing"]:
+            msg += (f", {len(report['still_missing'])} still missing "
+                    f"(e.g. {', '.join(report['still_missing'][:5])})")
+    if report.get("bhavcopy_error"):
+        msg += f"; NSE bhavcopy unavailable ({report['bhavcopy_error'][:80]})"
+    return msg
 
 
 def _clean(prices: pd.DataFrame) -> pd.DataFrame:
     p = prices.copy()
     p["date"] = pd.to_datetime(p["date"]).dt.tz_localize(None).dt.normalize()
     # Drop impossible bars (data glitches: zero/negative price, high < low)
+    # and bars with ANY missing price: yfinance can return a row with
+    # volume but NaN OHLC (seen 2026-12-08 for 191 symbols), and a NaN
+    # latest bar makes every condition fail closed for that stock
+    ohlc = p[["open", "high", "low", "close"]]
     bad = (
-        (p[["open", "high", "low", "close"]] <= 0).any(axis=1)
+        ohlc.isna().any(axis=1)
+        | (ohlc <= 0).any(axis=1)
         | (p["high"] < p["low"])
     )
     return p.loc[~bad].sort_values(["symbol", "date"]).reset_index(drop=True)
 
 
-def _assert_fresh_date(latest: pd.Timestamp) -> pd.Timestamp:
+def staleness(latest: pd.Timestamp) -> tuple[int, bool]:
+    """(calendar days since the latest bar, whether that exceeds
+    MAX_STALENESS_DAYS). The web UI reports this instead of raising —
+    a week away must not take the whole dashboard down."""
     age = (pd.Timestamp.today().normalize() - latest).days
-    if age > config.MAX_STALENESS_DAYS:
+    return age, age > config.MAX_STALENESS_DAYS
+
+
+def _assert_fresh_date(latest: pd.Timestamp) -> pd.Timestamp:
+    age, stale = staleness(latest)
+    if stale:
         raise RuntimeError(
             f"Price store stale: latest bar {latest.date()} is {age} days "
             "old. Run `python -m screener.cli update` first."
@@ -165,9 +383,7 @@ def fetch_benchmark(universe_id: str = DEFAULT_UNIVERSE) -> pd.Series:
         close = close.iloc[:, 0]
     close.index = pd.to_datetime(close.index).tz_localize(None).normalize()
     close.name = "nifty_close"
-    store = config.benchmark_store(universe_id)
-    store.parent.mkdir(parents=True, exist_ok=True)
-    close.to_frame().to_parquet(store)
+    write_parquet_atomic(close.to_frame(), config.benchmark_store(universe_id))
     return close
 
 
@@ -176,6 +392,59 @@ def load_benchmark(universe_id: str = DEFAULT_UNIVERSE) -> pd.Series | None:
     if store.exists():
         return pd.read_parquet(store)["nifty_close"]
     return None
+
+
+def fetch_split_actions(universe_rows: pd.DataFrame
+                        ) -> dict[str, pd.Series] | None:
+    """Split/bonus history on record (yfinance `splits`: new shares per
+    old, e.g. 2.0 for a 1:1 bonus, 1.25 for 1:4), per symbol, indexed by
+    ex-date. None if the lookup fails outright (offline/throttled) so
+    callers can tell "nothing on record" from "couldn't check"."""
+    import yfinance as yf
+    out: dict[str, pd.Series] = {}
+    try:
+        for sym, ticker in zip(universe_rows["symbol"],
+                               universe_rows["yf_ticker"]):
+            s = yf.Ticker(ticker).splits
+            if s is not None and len(s):
+                s.index = pd.to_datetime(s.index).tz_localize(None).normalize()
+            out[sym] = s if s is not None else pd.Series(dtype=float)
+    except Exception as exc:  # noqa: BLE001 — verify must still run offline
+        print(f"[verify] split history unavailable ({exc})", file=sys.stderr)
+        return None
+    if len(out) >= 5 and all(len(v) == 0 for v in out.values()):
+        # yfinance sometimes fails silently with empty results; dozens of
+        # ratio-like drops with not one split on record means "couldn't
+        # check", not "all clear"
+        print("[verify] split history came back empty for every symbol — "
+              "treating as unavailable", file=sys.stderr)
+        return None
+    return out
+
+
+def refetch_symbols(universe_rows: pd.DataFrame,
+                    universe_id: str = DEFAULT_UNIVERSE) -> pd.DataFrame:
+    """Re-download full history for some symbols and REPLACE their rows
+    (the remedy for an unadjusted split/bonus). Downloads first and only
+    touches the store once data for every requested symbol is in hand —
+    the old `refetch` deleted the symbol before downloading, so a
+    throttled download left it with ~10 days of history."""
+    fresh = _download_chunk(universe_rows["yf_ticker"].tolist(),
+                            _history_start().isoformat())
+    fresh = _clean(fresh) if not fresh.empty else fresh
+    wanted = set(universe_rows["symbol"])
+    got = set(fresh["symbol"]) if not fresh.empty else set()
+    if wanted - got:
+        raise RuntimeError(
+            f"refetch: no data returned for {sorted(wanted - got)}; "
+            "store left unchanged")
+    store = config.price_store(universe_id)
+    prices = pd.read_parquet(store)
+    merged = (pd.concat([prices[~prices["symbol"].isin(wanted)], fresh],
+                        ignore_index=True)
+              .sort_values(["symbol", "date"]).reset_index(drop=True))
+    write_parquet_atomic(merged, store, index=False)
+    return fresh
 
 
 def full_backfill_symbols(universe_rows: pd.DataFrame,
@@ -193,5 +462,5 @@ def full_backfill_symbols(universe_rows: pd.DataFrame,
     merged = (pd.concat([prices, fresh], ignore_index=True)
               .drop_duplicates(subset=["symbol", "date"], keep="last")
               .sort_values(["symbol", "date"]).reset_index(drop=True))
-    merged.to_parquet(store, index=False)
+    write_parquet_atomic(merged, store, index=False)
     return fresh

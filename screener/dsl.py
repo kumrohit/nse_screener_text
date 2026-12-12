@@ -126,6 +126,111 @@ class DSLValidationError(ValueError):
     pass
 
 
+# Keys each condition type may carry besides "type" and "timeframe".
+# Anything else is rejected: a misspelt "tolerence_pct" used to be
+# ignored silently and the default 1.5 applied (2026-12-12 review).
+ALLOWED_KEYS = {
+    "compare": {"left", "op", "right"},
+    "proximity": {"target", "ref", "tolerance_pct", "lookback"},
+    "trend": {"direction"},
+    "support_at_ma": {"ma", "tolerance_pct", "lookback"},
+    "cross": {"fast", "slow", "direction", "lookback"},
+    "volume_spike": {"min_ratio"},
+    "range": {"field", "min", "max"},
+    "change": {"field", "window", "op", "value_pct"},
+    "near_support": {"tolerance_pct"},
+    "near_resistance": {"tolerance_pct"},
+    "breakout_resistance": {"lookback", "buffer_pct"},
+    "rel_strength": {"window", "op", "value_pct"},
+    "candle": {"pattern", "lookback"},
+    "tight_range": {"bars", "max_range_pct"},
+    "bb_squeeze": {"percentile", "lookback"},
+    "flat_base": {"bars", "max_range_pct", "max_from_52w_high_pct"},
+    "sector": {"in"},
+    "rs_percentile": {"window", "basis", "op", "value"},
+    "sector_rank": {"window", "top", "bottom"},
+    "gap": {"direction", "min_gap_pct", "lookback"},
+    "atr_pct_percentile": {"window", "op", "value"},
+    "breadth": {"direction"},
+    "threshold_cross": {"field", "level", "direction", "lookback"},
+    "persistence": {"field", "op", "value", "bars"},
+    "divergence": {"kind", "oscillator", "lookback"},
+    "cap_tier": {"in"},
+    "narrow_range": {"bars"},
+    "ttm_squeeze": {"state"},
+    "vcp": {"min_contractions", "lookback"},
+}
+TOP_LEVEL_KEYS = {"logic", "conditions", "as_of", "universe"}
+
+# Bar-count keys: whole numbers >= 1. A negative `change.window` used to
+# read FUTURE bars (s.iloc[i + 5]) — look-ahead through validation.
+POSITIVE_INT_KEYS = ("lookback", "window", "bars", "min_contractions")
+# (min, max) bounds for numeric thresholds; None = unbounded
+NUMERIC_BOUNDS = {
+    "tolerance_pct": (0, 100), "buffer_pct": (0, 100),
+    "min_gap_pct": (0, 100), "max_range_pct": (0, 1000),
+    "max_from_52w_high_pct": (0, 100), "min_ratio": (0, None),
+    "percentile": (0, 100), "value_pct": (None, None),
+    "level": (None, None), "min": (None, None), "max": (None, None),
+}
+PERCENTILE_VALUE_TYPES = {"rs_percentile", "atr_pct_percentile"}
+
+
+def _is_num(x: Any) -> bool:
+    import math
+    return (isinstance(x, (int, float)) and not isinstance(x, bool)
+            and math.isfinite(x))
+
+
+def _check_generic(c: dict) -> None:
+    ctype = c["type"]
+    extra = set(c) - ALLOWED_KEYS[ctype] - {"type", "timeframe"}
+    if extra:
+        raise DSLValidationError(
+            f"condition {ctype}: unknown key(s) {sorted(extra)}; allowed: "
+            f"{sorted(ALLOWED_KEYS[ctype])}")
+    for k in POSITIVE_INT_KEYS:
+        if k in c and not (isinstance(c[k], int) and not isinstance(c[k], bool)
+                           and c[k] >= 1):
+            raise DSLValidationError(
+                f"condition {ctype}: {k} must be a whole number >= 1, "
+                f"got {c[k]!r}")
+    for k, (lo, hi) in NUMERIC_BOUNDS.items():
+        if k not in c:
+            continue
+        v = c[k]
+        if not _is_num(v):
+            raise DSLValidationError(
+                f"condition {ctype}: {k} must be a number, got {v!r}")
+        if (lo is not None and v < lo) or (hi is not None and v > hi):
+            raise DSLValidationError(
+                f"condition {ctype}: {k}={v} outside [{lo}, {hi}]")
+    if "value" in c:
+        if not _is_num(c["value"]):
+            raise DSLValidationError(
+                f"condition {ctype}: value must be a number, got {c['value']!r}")
+        if ctype in PERCENTILE_VALUE_TYPES and not 0 <= c["value"] <= 100:
+            raise DSLValidationError(
+                f"condition {ctype}: value is a percentile, 0-100, "
+                f"got {c['value']}")
+    if ctype == "compare" and not isinstance(c["right"], str) \
+            and not _is_num(c["right"]):
+        raise DSLValidationError(
+            f"compare.right must be a field name or a number, "
+            f"got {c['right']!r}")
+
+
+def _check_as_of(as_of: Any) -> None:
+    import datetime as _dt
+    if as_of in (None, "latest"):
+        return
+    try:
+        _dt.date.fromisoformat(str(as_of))
+    except ValueError:
+        raise DSLValidationError(
+            f"as_of must be 'latest' or YYYY-MM-DD, got {as_of!r}") from None
+
+
 def _require(cond: dict, keys: list[str]) -> None:
     missing = [k for k in keys if k not in cond]
     if missing:
@@ -149,8 +254,16 @@ def validate(screen: dict) -> dict:
     conds = screen.get("conditions")
     if not isinstance(conds, list) or not conds:
         raise DSLValidationError("conditions must be a non-empty list")
+    extra_top = set(screen) - TOP_LEVEL_KEYS
+    if extra_top:
+        raise DSLValidationError(
+            f"unknown top-level key(s) {sorted(extra_top)}")
+    _check_as_of(screen.get("as_of"))
 
     for c in conds:
+        if not isinstance(c, dict):
+            raise DSLValidationError(
+                f"each condition must be an object, got {c!r}")
         ctype = c.get("type")
         if ctype not in CONDITION_TYPES:
             raise DSLValidationError(f"unknown condition type {ctype!r}")
@@ -305,6 +418,7 @@ def validate(screen: dict) -> dict:
                     "ttm_squeeze.state must be on/fired")
         elif ctype == "vcp":
             pass  # min_contractions/lookback have defaults
+        _check_generic(c)
     return screen
 
 

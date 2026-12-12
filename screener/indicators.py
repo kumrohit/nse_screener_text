@@ -137,7 +137,9 @@ def compute_panel(df: pd.DataFrame,
     out["kc_lower"] = out["ema_20"] - config.KC_MULT * _kc_atr
 
     out["vol_avg_20"] = sma(out["volume"], config.VOL_AVG_PERIOD)
-    out["vol_ratio"] = out["volume"] / out["vol_avg_20"]
+    # today's volume vs the PRIOR 20 bars' average: including today in
+    # its own baseline diluted every spike (1.5x read as 1.46x)
+    out["vol_ratio"] = out["volume"] / out["vol_avg_20"].shift(1)
     out["turnover_cr"] = c * out["volume"] / 1e7
 
     out["high_52w"] = out["high"].rolling(252, min_periods=60).max()
@@ -187,7 +189,8 @@ def compute_panel(df: pd.DataFrame,
     out["delivery_pct_avg_20"] = sma(out["delivery_pct"], config.VOL_AVG_PERIOD)
     with np.errstate(invalid="ignore", divide="ignore"):
         out["delivery_ratio"] = (out["delivery_pct"]
-                                 / out["delivery_pct_avg_20"].replace(0, np.nan))
+                                 / out["delivery_pct_avg_20"].shift(1)
+                                 .replace(0, np.nan))
 
     return out
 

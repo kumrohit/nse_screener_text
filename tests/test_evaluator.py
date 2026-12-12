@@ -692,10 +692,14 @@ class TestDataUpdateEndpoint:
             "date": pd.to_datetime(["2026-01-01", "2026-01-02"]),
             "open": [1.0, 1.0], "high": [1.0, 1.0], "low": [1.0, 1.0],
             "close": [1.0, 1.0], "volume": [1, 1]})
-        monkeypatch.setattr(universe, "fetch_universe", lambda **k: pd.DataFrame())
-        monkeypatch.setattr(data_ingest, "incremental_update",
-                            lambda *a, **k: fake_prices)
-        monkeypatch.setattr(data_ingest, "fetch_benchmark", lambda **k: None)
+        monkeypatch.setattr(universe, "fetch_universe",
+                            lambda **k: pd.DataFrame({"symbol": ["AAA"]}))
+        report = {"as_of": "2026-01-02", "target": "2026-01-02", "missing": 0,
+                  "retried": 0, "filled_from_nse": 0, "still_missing": []}
+        # update_all fetches NSE bhavcopy, the index and Yahoo — mock it
+        # whole so the test never touches the network or real stores
+        monkeypatch.setattr(data_ingest, "update_all",
+                            lambda *a, **k: (fake_prices, report))
         monkeypatch.setattr(panel_store, "write_through", lambda *a, **k: None)
         try:
             r = self.client.post("/api/data/update")
@@ -710,7 +714,9 @@ class TestDataUpdateEndpoint:
                     time.sleep(0.05)
             assert status["running"] is False
             assert status["error"] is None
-            assert status["result"] == {"as_of": "2026-01-02", "symbols": 1}
+            assert status["result"] == {
+                "as_of": "2026-01-02", "symbols": 1,
+                "message": "prices through 2026-01-02", "incomplete": False}
         finally:
             self._reset()
 
@@ -728,7 +734,7 @@ class TestDataUpdateEndpoint:
             release.wait(timeout=5)
             raise RuntimeError("boom")
         monkeypatch.setattr(universe, "fetch_universe", lambda **k: None)
-        monkeypatch.setattr(data_ingest, "incremental_update", _slow_update)
+        monkeypatch.setattr(data_ingest, "update_all", _slow_update)
         try:
             r1 = self.client.post("/api/data/update")
             assert r1.status_code == 200
@@ -1052,9 +1058,12 @@ class TestJumpDiagnostics:
         prices.loc[mask1, ["open", "high", "low", "close"]] *= 0.55
         j = verify.list_jumps(prices)
         assert len(j) == 2
-        hints = dict(zip(j["symbol"], j["hint"]))
-        assert "UNADJUSTED" in hints["SYM0"]
-        assert "real event" in hints["SYM1"]
+        ev = dict(zip(j["symbol"], j["evidence"]))
+        # with no split history or NSE prices, a 2:1 drop can't be
+        # confirmed — it is listed to check, never auto-repaired
+        assert "split/bonus" in ev["SYM0"]
+        assert "no clean ratio" in ev["SYM1"]
+        assert set(j["action"]) == {verify.CHECK}
 
 
 # ---------------------------------------------------------------- patterns
@@ -2684,8 +2693,9 @@ class TestDeliveryFields:
         # last 20 bars: 19 at 40.0, 1 (today) at 80.0
         expected_avg = (19 * 40.0 + 80.0) / 20
         assert panel["delivery_pct_avg_20"].iloc[-1] == pytest.approx(expected_avg)
-        expected_ratio = 80.0 / expected_avg
-        assert panel["delivery_ratio"].iloc[-1] == pytest.approx(expected_ratio)
+        # ratio is against the PRIOR 20 bars' average (Phase 0 fix):
+        # 80% today vs a flat 40% baseline reads exactly 2.0, not 80/42
+        assert panel["delivery_ratio"].iloc[-1] == pytest.approx(2.0)
 
     def test_delivery_fields_nan_when_not_passed(self):
         """No bhavcopy data (older history, or a universe bhavcopy hasn't

@@ -222,7 +222,9 @@ function toast(msg){
   t.textContent=msg;
   t.classList.add("show");
   clearTimeout(t._timer);
-  t._timer=setTimeout(()=>t.classList.remove("show"), 2600);
+  // long messages (e.g. an update report) stay up long enough to read
+  t._timer=setTimeout(()=>t.classList.remove("show"),
+                      Math.max(2600, msg.length*60));
 }
 
 function $(id){return document.getElementById(id)}
@@ -723,7 +725,8 @@ async function refreshStatus(){
   try{
     const s=await api("/api/status");
     $("status").innerHTML=`data as of <b>${s.as_of}</b> · <b>${s.universe_size}</b> symbols · ${s.history_years}y daily`+
-      (s.mode==="demo"?`<span class="badge">DEMO DATA</span>`:``);
+      (s.mode==="demo"?`<span class="badge">DEMO DATA</span>`:``)+
+      (s.stale?`<span class="badge" style="color:#f47067;border-color:#f47067" title="latest bar is ${s.age_days} days old (limit ${s.max_staleness_days}) — results reflect old data until you update">STALE · ${s.age_days}d old</span>`:``);
     ACTIVE_UNIVERSE_ID = s.universe_id || "nifty500";
     // demo mode has no real store to update — hide rather than let the
     // click round-trip to a 409 every time.
@@ -759,7 +762,7 @@ async function checkDataUpdateStatus(){
   btn.disabled=false; btn.textContent="⟳ update data";
   if(s.error){ toast("Update failed: "+s.error) }
   else if(s.result){
-    toast(`Data updated — as of ${s.result.as_of} (${s.result.symbols} symbols)`);
+    toast(`Data updated — ${s.result.message || ("as of "+s.result.as_of)}`);
     refreshStatus();
   }
 }

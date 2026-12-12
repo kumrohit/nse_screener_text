@@ -1,6 +1,6 @@
 """Web backend.
 
-    python -m screener.webapp          # http://127.0.0.1:8501
+    python -m screener.webapp          # http://127.0.0.1:8601
 
 Endpoints
 ---------
@@ -95,13 +95,23 @@ def _load_state(universe_id: str = universes.DEFAULT_UNIVERSE) -> dict:
         if store.exists() and not _demo_forced():
             from . import backtest, cross_section, data_ingest, universe as uni_mod
             prices = pd.read_parquet(store)
-            latest = data_ingest.assert_fresh(prices)
+            # stale data is reported (status/health + UI banner), never
+            # raised here: a store a week old must still load, replay and
+            # show cohorts, and the UI's own update button must be reachable
+            latest = prices["date"].max()
+            age_days, is_stale = data_ingest.staleness(latest)
+            uni = uni_mod.fetch_universe(universe_id=universe_id)
+            all_panels = panel_store.load_or_build(universe_id, prices=prices)
             entry.update(
                 mode="live",
-                panels=panel_store.load_or_build(universe_id, prices=prices),
-                universe=uni_mod.fetch_universe(universe_id=universe_id),
+                # screening/ranking/sizing/pairs: current members only;
+                # cohorts, charts, watchlist: every symbol in the store
+                panels=panel_store.current_members(all_panels, uni),
+                panels_all=all_panels,
+                universe=uni,
                 benchmark=data_ingest.load_benchmark(universe_id),
                 as_of=str(latest.date()),
+                stale=is_stale, age_days=age_days,
                 _mtime=mtime,
             )
             # All keyed by id(panels) — a GC-reused id could otherwise serve
@@ -113,10 +123,13 @@ def _load_state(universe_id: str = universes.DEFAULT_UNIVERSE) -> dict:
         else:
             from . import demo
             panels, uni, bench = demo.build_demo()
-            entry.update(mode="demo", panels=panels, universe=uni,
+            entry.update(mode="demo", panels=panels, panels_all=panels,
+                         universe=uni,
                          benchmark=bench,
                          as_of=str(panels["STEADY"].index[-1].date()),
                          _mtime=None)
+        entry.setdefault("stale", False)
+        entry.setdefault("age_days", 0)
         entry["universe_id"] = universe_id
         _state[universe_id] = entry
         return entry
@@ -173,6 +186,8 @@ def app_js():
 def status():
     st = _load_state(_ACTIVE_UNIVERSE)
     return {"mode": st["mode"], "as_of": st["as_of"],
+            "stale": st["stale"], "age_days": st["age_days"],
+            "max_staleness_days": config.MAX_STALENESS_DAYS,
             "universe_size": len(st["panels"]),
             "history_years": config.HISTORY_YEARS,
             "universe_id": st["universe_id"],
@@ -230,6 +245,8 @@ def health():
     return {
         "mode": st["mode"],
         "as_of": st["as_of"],
+        "stale": st["stale"],
+        "age_days": st["age_days"],
         "store_mtime": (pd.Timestamp(mtime, unit="s").isoformat()
                         if mtime else None),
         "panel_count": len(st["panels"]),
@@ -262,15 +279,17 @@ def _run_data_update(universe_id: str) -> None:
     from . import data_ingest, panel_store, universe as uni_mod
     try:
         uni = uni_mod.fetch_universe(universe_id=universe_id)
-        prices = data_ingest.incremental_update(uni, universe_id=universe_id)
-        data_ingest.fetch_benchmark(universe_id=universe_id)
+        prices, report = data_ingest.update_all(uni, universe_id=universe_id)
         panel_store.write_through(universe_id, prices)
         with _update_lock:
             _update_state.update(
                 running=False, error=None,
                 finished_at=_dt.datetime.now().isoformat(),
-                result={"as_of": str(prices["date"].max().date()),
-                       "symbols": int(prices["symbol"].nunique())})
+                result={"as_of": report["as_of"],
+                        "symbols": int(prices.loc[prices["symbol"].isin(
+                            uni["symbol"]), "symbol"].nunique()),
+                        "message": data_ingest.describe_update(report),
+                        "incomplete": bool(report["still_missing"])})
     except Exception as exc:  # noqa: BLE001 — surfaced to the UI, never raised here
         with _update_lock:
             _update_state.update(running=False, error=str(exc),
@@ -746,7 +765,7 @@ def create_cohort_endpoint(body: CohortCreateIn):
         cohort = cohorts_mod.create_cohort(
             universe_id=_ACTIVE_UNIVERSE, spec=spec, symbols=symbols,
             weights=weights, notes=body.notes, name=body.name,
-            as_of=body.as_of, panels=st["panels"])
+            as_of=body.as_of, panels=st["panels_all"])
     except (ValueError, dsl.DSLValidationError, KeyError) as exc:
         return JSONResponse({"error": str(exc)}, status_code=422)
     return cohort
@@ -765,20 +784,20 @@ def rename_cohort_endpoint(cohort_id: str, body: CohortRenameIn):
 def list_cohorts_endpoint(spec_hash: str | None = None):
     st = _load_state(_ACTIVE_UNIVERSE)
     cohorts_list = cohorts_mod.list_cohorts(
-        _ACTIVE_UNIVERSE, st["panels"],
+        _ACTIVE_UNIVERSE, st["panels_all"],
         config.liquidity_gate_cr(_ACTIVE_UNIVERSE), spec_hash=spec_hash)
-    return [_attach_current(c, st["panels"]) for c in cohorts_list]
+    return [_attach_current(c, st["panels_all"]) for c in cohorts_list]
 
 
 @app.get("/api/cohorts/{cohort_id}")
 def get_cohort_endpoint(cohort_id: str):
     st = _load_state(_ACTIVE_UNIVERSE)
     cohort = cohorts_mod.get_cohort(
-        _ACTIVE_UNIVERSE, cohort_id, st["panels"],
+        _ACTIVE_UNIVERSE, cohort_id, st["panels_all"],
         config.liquidity_gate_cr(_ACTIVE_UNIVERSE))
     if cohort is None:
         return JSONResponse({"error": "not found"}, status_code=404)
-    return _attach_current(cohort, st["panels"])
+    return _attach_current(cohort, st["panels_all"])
 
 
 @app.delete("/api/cohorts/{cohort_id}")
@@ -805,7 +824,7 @@ def scorecard_endpoint(spec_hash: str):
                        BACKTEST_LOG_FILE.read_text().strip().splitlines()
                        if l]
     return cohorts_mod.scorecard(
-        _ACTIVE_UNIVERSE, spec_hash, st["panels"],
+        _ACTIVE_UNIVERSE, spec_hash, st["panels_all"],
         config.liquidity_gate_cr(_ACTIVE_UNIVERSE),
         backtest_log_entries=log_entries)
 
@@ -908,12 +927,12 @@ def cohort_performance_endpoint(cohort_id: str, end: str | None = None):
     not just replay ones."""
     st = _load_state(_ACTIVE_UNIVERSE)
     cohort = cohorts_mod.get_cohort(
-        _ACTIVE_UNIVERSE, cohort_id, st["panels"],
+        _ACTIVE_UNIVERSE, cohort_id, st["panels_all"],
         config.liquidity_gate_cr(_ACTIVE_UNIVERSE))
     if cohort is None:
         return JSONResponse({"error": "not found"}, status_code=404)
     perf = cohort_perf.evaluate_performance(
-        cohort, st["panels"], list(st["panels"].keys()),
+        cohort, st["panels_all"], list(st["panels_all"].keys()),
         config.liquidity_gate_cr(_ACTIVE_UNIVERSE), end_date=end,
         benchmark=st.get("benchmark"))
     if perf is None:
@@ -934,7 +953,7 @@ def chart(body: ChartIn):
         return JSONResponse({"error": str(exc)}, status_code=422)
 
     st = _load_state(_ACTIVE_UNIVERSE)
-    panel = st["panels"].get(body.symbol)
+    panel = st["panels_all"].get(body.symbol)
     if panel is None:
         return JSONResponse(
             {"error": f"unknown symbol {body.symbol!r}"}, status_code=404)
@@ -1269,7 +1288,7 @@ def watchlist_add(body: WatchlistIn):
         return JSONResponse({"error": str(exc)}, status_code=422)
 
     st = _load_state(_ACTIVE_UNIVERSE)
-    panel = st["panels"].get(body.symbol)
+    panel = st["panels_all"].get(body.symbol)
     if panel is None:
         return JSONResponse(
             {"error": f"unknown symbol {body.symbol!r}"}, status_code=404)
@@ -1313,7 +1332,7 @@ def watchlist_list():
             continue
         entry = _json.loads(line)
         row = dict(entry)
-        panel = st["panels"].get(entry["symbol"])
+        panel = st["panels_all"].get(entry["symbol"])
         if panel is None:
             row.update(current_close=None, move_pct=None, still_holds=None)
             out.append(row)
@@ -1435,6 +1454,22 @@ def user_presets_remove(item_id: str):
     return {"removed": removed}
 
 
+DEFAULT_PORT = 8601   # was 8501, which Streamlit apps also use by default
+
+
+def _resolve_port(argv: list[str] | None = None) -> int:
+    """--port N, else the SCREENER_PORT environment variable, else 8601."""
+    import argparse
+    ap = argparse.ArgumentParser(prog="python -m screener.webapp")
+    ap.add_argument("--port", type=int,
+                    default=int(_os.environ.get("SCREENER_PORT", DEFAULT_PORT)),
+                    help=f"port to serve on (default {DEFAULT_PORT}, "
+                         "or $SCREENER_PORT)")
+    return ap.parse_args(argv).port
+
+
 if __name__ == "__main__":
     import uvicorn
-    uvicorn.run(app, host="127.0.0.1", port=8501)
+    port = _resolve_port()
+    print(f"NSE screener on http://127.0.0.1:{port}")
+    uvicorn.run(app, host="127.0.0.1", port=port)

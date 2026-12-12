@@ -520,10 +520,16 @@ def run_screen(panels: dict[str, pd.DataFrame], screen: dict,
         _cross_sectional_context(screen, panels, universe, as_of))
     rows = []
     for sym, panel in panels.items():
-        last = panel.iloc[-1]
+        # everything below is read AS OF the screen date (row i), never
+        # from the latest bar: a historical screen must report, gate and
+        # sort on what was knowable then (2026-12-12 review, fix 3)
+        i = _row_at(panel, as_of)
+        if i is None:
+            continue
+        last = panel.iloc[i]
         if min_turnover_cr and not (
                 pd.notna(last["turnover_cr"])
-                and panel["turnover_cr"].tail(20).median()
+                and panel["turnover_cr"].iloc[max(0, i - 19): i + 1].median()
                 >= min_turnover_cr):
             continue
         if evaluate_symbol(panel, screen, as_of, benchmark=benchmark,

@@ -43,7 +43,8 @@ def _load_prices(universe_id: str = universes.DEFAULT_UNIVERSE
 
 
 def _panels(universe_id: str = universes.DEFAULT_UNIVERSE,
-           prices: pd.DataFrame | None = None) -> dict[str, pd.DataFrame]:
+           prices: pd.DataFrame | None = None,
+           members_only: bool = False) -> dict[str, pd.DataFrame]:
     """Cached indicator panels for a universe (ROADMAP Item 20 P1) — the
     one path every CLI command uses instead of loading prices and
     calling indicators.build_panels() directly. On a cache hit this
@@ -52,9 +53,13 @@ def _panels(universe_id: str = universes.DEFAULT_UNIVERSE,
     checks regardless) so a cache miss doesn't read it twice."""
     from . import panel_store
     try:
-        return panel_store.load_or_build(universe_id, prices=prices)
+        panels = panel_store.load_or_build(universe_id, prices=prices)
     except FileNotFoundError as exc:
         sys.exit(str(exc))
+    if members_only:  # screens, backtests, pairs: current index members
+        panels = panel_store.current_members(
+            panels, universe.fetch_universe(universe_id=universe_id))
+    return panels
 
 
 def _write_through_panel_cache(universe_id: str, prices: pd.DataFrame) -> None:
@@ -81,10 +86,9 @@ def cmd_backfill(args) -> None:
 def cmd_update(args) -> None:
     universe_id = getattr(args, "universe", universes.DEFAULT_UNIVERSE)
     uni = universe.fetch_universe(universe_id=universe_id)
-    prices = data_ingest.incremental_update(uni, universe_id=universe_id)
-    data_ingest.fetch_benchmark(universe_id=universe_id)
+    prices, report = data_ingest.update_all(uni, universe_id=universe_id)
     _write_through_panel_cache(universe_id, prices)
-    print(f"Store now ends {prices['date'].max().date()}")
+    print(f"Updated: {data_ingest.describe_update(report)}")
 
 
 def cmd_verify(args) -> None:
@@ -92,22 +96,48 @@ def cmd_verify(args) -> None:
     from . import verify
     universe_id = getattr(args, "universe", universes.DEFAULT_UNIVERSE)
     uni = universe.fetch_universe(universe_id=universe_id)
-    prices = _load_prices(universe_id)
-    if getattr(args, "jumps", False):
-        j = verify.list_jumps(prices)
-        if j.empty:
-            print("No single-day |moves| >40% in the store.")
-        else:
-            with pd.option_context("display.width", 160):
-                print(j.to_string(index=False))
-            print("\nFor UNADJUSTED rows: delete that symbol from the store"
-                  "\nand re-run update — a fresh yfinance fetch usually"
-                  "\ncomes back adjusted:"
-                  "\n  python -m screener.cli refetch SYMBOL")
-        return
-    panels = _panels(universe_id, prices=prices)
+    from . import repairs
+    raw_prices = _load_prices(universe_id)
+    active = repairs.load(universe_id)
+    prices = repairs.apply(raw_prices, active)   # judge the repaired series
     bhav_prices = (pd.read_parquet(config.BHAVCOPY_STORE)
-                  if config.BHAVCOPY_STORE.exists() else None)
+                   if config.BHAVCOPY_STORE.exists() else None)
+    # split/bonus history on record, only for symbols with a split-like
+    # drop (price alone can't tell a 5:4 bonus from a 20% lower circuit)
+    cand = verify.list_jumps(prices, show_all=True)
+    cand_syms = sorted(cand.loc[cand["ratio_hint"] != "", "symbol"].unique())
+    splits = (data_ingest.fetch_split_actions(pd.DataFrame({
+        "symbol": cand_syms,
+        "yf_ticker": [s + config.YF_SUFFIX for s in cand_syms]}))
+        if cand_syms else {})
+    if getattr(args, "jumps", False):
+        j = verify.list_jumps(prices, splits=splits, bhav=bhav_prices,
+                              show_all=getattr(args, "all", False))
+        print(f"{len(active)} price repair(s) active"
+              + ("" if splits is not None else
+                 "; split history UNAVAILABLE (offline?) — splits can't be "
+                 "confirmed this run"))
+        if j.empty:
+            print("Nothing to act on." + ("" if getattr(args, "all", False)
+                  else " (--all lists every large move)"))
+            return
+        with pd.option_context("display.width", 220,
+                               "display.max_colwidth", 80):
+            print(j.drop(columns=["repair"]).to_string(index=False))
+        cmds = list(dict.fromkeys(c for c in j.loc[
+            j["action"].isin([verify.REPAIR, verify.DROP]), "repair"] if c))
+        checks = list(dict.fromkeys(c for c in j.loc[
+            j["action"] == verify.CHECK, "repair"] if c))
+        if cmds:
+            print("\nConfirmed — apply with:")
+            for c in cmds:
+                print(f"  python -m screener.cli {c}")
+        if checks:
+            print("\nUnconfirmed — confirm the corporate action first, then:")
+            for c in checks:
+                print(f"  python -m screener.cli {c}")
+        return
+    panels = _panels(universe_id, prices=raw_prices)
     from .webapp import LOG_FILE, ROTATED_LOG_FILE
     log_lines = (LOG_FILE.read_text().strip().splitlines()
                 if LOG_FILE.exists() else None)
@@ -117,7 +147,7 @@ def cmd_verify(args) -> None:
     backup_info = backup_mod.verify_latest_backup()
     results = verify.verify_store(
         prices, uni, data_ingest.load_benchmark(universe_id), panels,
-        bhav_prices, log_lines, rotated_lines, backup_info)
+        bhav_prices, log_lines, rotated_lines, backup_info, splits=splits)
     _sys.exit(verify.print_report(results))
 
 
@@ -153,19 +183,59 @@ def cmd_bhavcopy_update(_args) -> None:
 
 
 def cmd_refetch(args) -> None:
-    """Drop and freshly re-download one symbol (unadjusted-data remedy)."""
-    uni = universe.fetch_universe()
+    """Re-download full history for one symbol and replace its rows
+    (unadjusted-data remedy). Downloads before touching the store."""
+    universe_id = getattr(args, "universe", universes.DEFAULT_UNIVERSE)
+    uni = universe.fetch_universe(universe_id=universe_id)
     sym = args.symbol.upper()
-    if sym not in set(uni["symbol"]):
-        _sys_exit = __import__("sys").exit
-        _sys_exit(f"{sym} not in the Nifty 500 universe file")
-    prices = _load_prices()
-    before = (prices["symbol"] == sym).sum()
-    prices = prices[prices["symbol"] != sym]
-    prices.to_parquet(config.PRICE_STORE, index=False)
     row = uni[uni["symbol"] == sym]
-    fresh = data_ingest.full_backfill_symbols(row)
-    print(f"{sym}: {before} rows dropped, {len(fresh)} re-fetched")
+    if row.empty:
+        sys.exit(f"{sym} not in the {universe_id} universe file")
+    before = int((_load_prices(universe_id)["symbol"] == sym).sum())
+    try:
+        fresh = data_ingest.refetch_symbols(row, universe_id=universe_id)
+    except RuntimeError as exc:
+        sys.exit(str(exc))
+    _write_through_panel_cache(universe_id, _load_prices(universe_id))
+    print(f"{sym}: {before} rows replaced with {len(fresh)} re-fetched rows")
+
+
+def cmd_repair(args) -> None:
+    """Record, list or remove corrections for breaks in Yahoo's history
+    (see screener/repairs.py). Applied when panels are built; the raw
+    price store is never modified."""
+    from . import repairs
+    universe_id = getattr(args, "universe", universes.DEFAULT_UNIVERSE)
+    action = args.repair_action
+    if action == "list":
+        rs = repairs.load(universe_id)
+        if not rs:
+            print("No price repairs.")
+        for r in rs:
+            what = (f"divide bars before {r['before']} by {r['ratio']:g}"
+                    if r["kind"] == "rescale" else
+                    f"drop {', '.join(r['dates'])}")
+            print(f"{r['id']}  {r['symbol']:<12} {what}  {r.get('note', '')}")
+        return
+    if action == "remove":
+        if not repairs.remove(args.id, universe_id):
+            sys.exit(f"no repair with id {args.id}")
+    else:
+        sym = args.symbol.upper()
+        prices = _load_prices(universe_id)
+        if sym not in set(prices["symbol"]):
+            sys.exit(f"{sym} is not in the {universe_id} price store")
+        try:
+            rec = (repairs.add_rescale(sym, args.before, args.ratio,
+                                       args.note, universe_id)
+                   if action == "rescale" else
+                   repairs.add_drop(sym, args.dates.split(","), args.note,
+                                    universe_id))
+        except ValueError as exc:
+            sys.exit(str(exc))
+        print(f"added repair {rec['id']} for {sym}")
+    _write_through_panel_cache(universe_id, _load_prices(universe_id))
+    print("indicator panels rebuilt with repairs applied")
 
 
 def cmd_presets(_args) -> None:
@@ -218,7 +288,7 @@ def cmd_screen(args) -> None:
     cap_tier_warning = evaluator.cap_tier_data_gap_warning(spec, uni)
     if cap_tier_warning:
         print(f"WARNING: {cap_tier_warning}")
-    panels = _panels(universe_id)
+    panels = _panels(universe_id, members_only=True)
     latest = data_ingest.assert_fresh_panels(panels)
     result = evaluator.run_screen(
         panels, spec, universe=uni,
@@ -271,7 +341,7 @@ def cmd_backtest(args) -> None:
     cap_tier_warning = evaluator.cap_tier_data_gap_warning(spec, uni)
     if cap_tier_warning:
         print(f"WARNING: {cap_tier_warning}")
-    panels = _panels(universe_id)
+    panels = _panels(universe_id, members_only=True)
     data_ingest.assert_fresh_panels(panels)
     result = bt.backtest_spec(
         panels, uni, spec, horizons=tuple(args.horizons),
@@ -593,7 +663,7 @@ def _pairs_inputs(universe_id: str):
         sys.exit(f"pairs discovery needs sector/industry data, only "
                  f"present on {pairs_mod.SUPPORTED_UNIVERSES!r} today "
                  f"— got {universe_id!r}")
-    panels = _panels(universe_id)
+    panels = _panels(universe_id, members_only=True)
     fno = universe_mod.fetch_fno_eligible()
     return uni, panels, fno
 
@@ -712,8 +782,11 @@ def main() -> None:
     vf = sub.add_parser("verify",
                         help="post-backfill data health report")
     vf.add_argument("--jumps", action="store_true",
-                    help="list the exact bars behind the adjustment "
-                         "smell test, with split-ratio hints")
+                    help="classify large single-day moves and print the "
+                         "repair command for each confirmed break")
+    vf.add_argument("--all", action="store_true",
+                    help="with --jumps: also list market events and "
+                         "ordinary large moves")
     _add_universe_arg(vf)
     vf.set_defaults(func=cmd_verify)
 
@@ -726,9 +799,30 @@ def main() -> None:
     lg.add_argument("--tail", type=int, default=10)
     lg.set_defaults(func=cmd_log)
 
+    rp = sub.add_parser("repair",
+                        help="record a correction for a break in Yahoo's "
+                             "price history (see `verify --jumps`)")
+    rps = rp.add_subparsers(dest="repair_action", required=True)
+    r1 = rps.add_parser("rescale", help="divide every bar before a date by a ratio")
+    r1.add_argument("symbol")
+    r1.add_argument("--before", required=True, help="first bar on the new basis (YYYY-MM-DD)")
+    r1.add_argument("--ratio", required=True, type=float, help="e.g. 2 for a 2:1 split")
+    r1.add_argument("--note", default="")
+    r2 = rps.add_parser("drop", help="remove bad bars")
+    r2.add_argument("symbol")
+    r2.add_argument("--dates", required=True, help="comma-separated YYYY-MM-DD")
+    r2.add_argument("--note", default="")
+    rps.add_parser("list", help="show active repairs")
+    r4 = rps.add_parser("remove", help="delete a repair by id")
+    r4.add_argument("id")
+    for p_ in (r1, r2, rps.choices["list"], r4):
+        _add_universe_arg(p_)
+    rp.set_defaults(func=cmd_repair)
+
     rf = sub.add_parser("refetch",
                         help="drop and re-download one symbol")
     rf.add_argument("symbol")
+    _add_universe_arg(rf)
     rf.set_defaults(func=cmd_refetch)
 
     sub.add_parser("presets",

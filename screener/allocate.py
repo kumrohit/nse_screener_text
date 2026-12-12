@@ -58,7 +58,7 @@ def _gather_candidates(symbols: list[str], panels: dict[str, pd.DataFrame],
     the caller's ranking (e.g. by RS percentile) decides who gets
     capital/sector-budget priority when candidates exceed the caps."""
     candidates, excluded = [], []
-    for sym in symbols[:max_positions]:
+    for sym in symbols:
         panel = panels.get(sym)
         if panel is None:
             excluded.append({"symbol": sym, "reason": "no price data"})
@@ -84,21 +84,28 @@ def _gather_candidates(symbols: list[str], panels: dict[str, pd.DataFrame],
         candidates.append({
             "symbol": sym, "entry": float(entry), "atr": float(atr),
             "atr_pct": float(atr_pct) if pd.notna(atr_pct) else None,
-            "sector": sector_by_symbol.get(sym) or "—",
-        })
-    for sym in symbols[max_positions:]:
-        excluded.append({
-            "symbol": sym,
-            "reason": f"beyond max_positions ({max_positions})",
+            "sector": _sector_label(sector_by_symbol.get(sym)),
         })
     return candidates, excluded
 
 
+UNCLASSIFIED = "Unclassified"
+
+
+def _sector_label(raw) -> str:
+    """Missing/NaN sector -> one shared, capped "Unclassified" bucket.
+    NaN used to escape the sector cap entirely (each NaN its own key),
+    while a symbol absent from the universe fell into a "—" bucket."""
+    return raw if isinstance(raw, str) and raw.strip() else UNCLASSIFIED
+
+
 def _target_values(candidates: list[dict], capital: float, method: str,
-                   risk_pct: float) -> None:
+                   risk_pct: float, max_positions: int) -> None:
     """Mutates each candidate in place: sets target_value (pre-cap ₹
-    the method would deploy) and a rationale prefix describing how."""
-    n = len(candidates)
+    the method would deploy) and a rationale prefix describing how.
+    Weights are sized for the `max_positions` slots; a ranked name
+    further down only takes a slot an excluded name above it left."""
+    n = min(len(candidates), max_positions)
     if method == "equal":
         weight = 1.0 / n
         for c in candidates:
@@ -107,7 +114,7 @@ def _target_values(candidates: list[dict], capital: float, method: str,
     elif method == "inverse_vol":
         inv = [(1.0 / c["atr_pct"]) if c["atr_pct"] else 0.0
               for c in candidates]
-        total = sum(inv)
+        total = sum(inv[:n])
         for c, iv in zip(candidates, inv):
             w = (iv / total) if total else 1.0 / n
             c["target_value"] = capital * w
@@ -126,7 +133,8 @@ def _target_values(candidates: list[dict], capital: float, method: str,
 def _apply_caps_and_build(candidates: list[dict], capital: float,
                           method: str, max_position_pct: float,
                           sector_cap_pct: float, min_ticket: float,
-                          excluded: list[dict]) -> list[dict]:
+                          excluded: list[dict],
+                          max_positions: int) -> list[dict]:
     max_position_value = capital * max_position_pct / 100
     sector_budget = capital * sector_cap_pct / 100
     sector_deployed: dict[str, float] = {}
@@ -134,6 +142,10 @@ def _apply_caps_and_build(candidates: list[dict], capital: float,
     positions = []
 
     for c in candidates:
+        if len(positions) >= max_positions:
+            excluded.append({"symbol": c["symbol"],
+                             "reason": f"beyond max_positions ({max_positions})"})
+            continue
         stop_distance = c.get("stop_distance", 2 * c["atr"])
         cap_reason = None
         target_value = c["target_value"]
@@ -166,7 +178,7 @@ def _apply_caps_and_build(candidates: list[dict], capital: float,
             elif shares <= 0:
                 reason = "position sizes to zero shares"
             else:
-                reason = "below minimum ticket size (₹5k)"
+                reason = f"below minimum ticket size (₹{min_ticket:,.0f})"
             excluded.append({"symbol": c["symbol"], "reason": reason})
             continue
 
@@ -238,10 +250,10 @@ def _run_method(symbols: list[str], panels: dict[str, pd.DataFrame],
     if not candidates:
         return {"method": method, "positions": [], "excluded": excluded,
                "summary": _summarize([], capital)}
-    _target_values(candidates, capital, method, risk_pct)
+    _target_values(candidates, capital, method, risk_pct, max_positions)
     positions = _apply_caps_and_build(
         candidates, capital, method, max_position_pct, sector_cap_pct,
-        min_ticket, excluded)
+        min_ticket, excluded, max_positions)
     return {"method": method, "positions": positions, "excluded": excluded,
            "summary": _summarize(positions, capital)}
 

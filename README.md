@@ -47,7 +47,7 @@ labelled 11-stock demo universe so you can explore the interface first.
 Keep it fresh with a nightly job (after 18:30 IST, once NSE close data settles):
 
 ```bash
-python -m screener.cli update && python -m screener.cli bhavcopy-update && python -m screener.cli verify && python -m screener.cli backup
+python -m screener.cli update && python -m screener.cli verify && python -m screener.cli backup
 ```
 
 The web UI also has a **"⟳ update data"** button in the header (hidden in demo mode) that runs the same
@@ -55,7 +55,11 @@ incremental `update` step in the background and reports the new as-of date when 
 ad hoc refresh without a terminal, though it doesn't replace the nightly `bhavcopy-update && verify && backup`
 pass above.
 
-`update` also refreshes the indicator-panel cache (`data/{universe}/indicators.parquet`) it
+`update` now also pulls NSE's daily bhavcopy first (so a separate
+`bhavcopy-update` is no longer needed), and if Yahoo returns the latest
+trading day without prices for some stocks, it retries them and then
+fills any still-missing day from NSE's own file — the update report says
+how many. `update` also refreshes the indicator-panel cache (`data/{universe}/indicators.parquet`) it
 writes through to, so every interactive `screen`/`backtest`/`cohort` command afterward only
 ever loads it — never rebuilds from raw prices. `verify` still reads the raw price store
 itself for its own integrity checks, independent of the cache. `bhavcopy-update` collects the
@@ -78,7 +82,7 @@ python3.12 -m venv .venv && source .venv/bin/activate   # once
 pip install -r requirements.txt
 python -m screener.cli backfill     # ~10-15 min
 python -m screener.cli verify       # automated data health report
-python -m screener.webapp           # then open http://127.0.0.1:8501
+python -m screener.webapp           # then open http://127.0.0.1:8601
 ```
 
 `verify` runs 15 checks — symbol coverage vs the index list, freshness,
@@ -94,7 +98,8 @@ it can gate a cron pipeline (`... update && ... verify && ...`).
 ## Web UI
 
 ```bash
-python -m screener.webapp        # http://127.0.0.1:8501
+python -m screener.webapp        # http://127.0.0.1:8601
+python -m screener.webapp --port 8701   # or SCREENER_PORT=8701 — any free port
 ```
 
 Three ways to define a screen: type it in **plain English** and hit

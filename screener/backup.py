@@ -46,8 +46,12 @@ def _evidence_files() -> list[Path]:
         webapp.WATCHLIST_FILE, webapp.USER_PRESETS_FILE,
         config.LOCAL_CONFIG_FILE,
     ]
+    from . import repairs
     for uid in universes.UNIVERSES:
         candidates.append(config.cohorts_file(uid))
+        # price repairs are your decisions about bad source data —
+        # evidence too, and not regenerable by a backfill
+        candidates.append(repairs.repairs_file(uid))
     return [p for p in candidates if p.exists()]
 
 
@@ -62,7 +66,8 @@ def create_backup() -> Path:
     dest.mkdir(parents=True, exist_ok=True)
     for src in _evidence_files():
         name = (f"{src.parent.name}_{src.name}"
-               if src.name == "cohorts.jsonl" else src.name)
+               if src.name in ("cohorts.jsonl", "price_repairs.json")
+               else src.name)
         shutil.copy2(src, dest / name)
     return dest
 

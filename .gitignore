@@ -13,6 +13,10 @@ data/*/*.jsonl
 # so it needs its own line; the .parquet line above already covers the
 # cache file itself
 data/*/*.meta.json
+# per-universe sidecars: fetched-history record (regenerable) and price
+# repairs (your decisions — covered by `backup`, not git, like cohorts)
+data/*/history_meta.json
+data/*/price_repairs.json
 # versioned evidence backups (ROADMAP Item 18 v1.0 hardening) — local
 # only, rotated to 30; the off-machine copy is a manual step, not this
 data/backups/
