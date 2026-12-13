@@ -24,7 +24,7 @@ import pandas as pd
 
 from . import config, data_ingest, indicators, repairs
 
-SCHEMA_VERSION = 6  # 6: price repairs applied at build time.
+SCHEMA_VERSION = 7   # 7: in_index column (point-in-time membership)  # 6: price repairs applied at build time.
                     # 5: 5: vol_ratio/delivery_ratio use the prior-20-bar
                     # average (Phase 0). 4: delivery_pct/delivery_pct_avg_20/delivery_ratio
                     # (Item 22), info_discreteness/id_pos_frac/id_neg_frac
@@ -51,9 +51,55 @@ def _bhavcopy_mtime() -> float | None:
 def _corp_actions_mtime() -> float | None:
     times = [f.stat().st_mtime for f in (config.CORP_ACTIONS_STORE,
                                           config.IMPLIED_FACTORS_STORE,
-                                          config.MANUAL_FACTORS_FILE)
+                                          config.MANUAL_FACTORS_FILE,
+                                          config.SYMBOL_CHANGES_FILE)
              if f.exists()]
     return max(times) if times else None
+
+
+def _membership_mtime(universe_id: str) -> float | None:
+    path = config.universe_dir(universe_id) / "membership.parquet"
+    return path.stat().st_mtime if path.exists() else None
+
+
+def _bhavcopy_for_panels():
+    """Delivery data for build_panels, filed under today's symbols."""
+    if not config.BHAVCOPY_STORE.exists():
+        return None
+    from . import symbol_changes
+    return symbol_changes.to_current(pd.read_parquet(config.BHAVCOPY_STORE))
+
+
+def _mark_membership(panels: dict[str, pd.DataFrame],
+                     universe_id: str) -> dict[str, pd.DataFrame]:
+    """Add `in_index` (bool per date): was the stock an index member
+    that day? From the point-in-time membership store
+    (`membership-build`); without one every panel is marked True."""
+    from . import membership
+    m = membership.load(universe_id)
+    for sym, panel in panels.items():
+        if m is None:
+            panel["in_index"] = True
+            continue
+        spans = m[m["symbol"] == sym]
+        flag = pd.Series(False, index=panel.index)
+        for start, end in zip(spans["start"], spans["end"]):
+            ok = pd.Series(True, index=panel.index)
+            if pd.notna(start):
+                ok &= panel.index >= start
+            if pd.notna(end):
+                ok &= panel.index < end
+            flag |= ok
+        panel["in_index"] = flag.to_numpy()
+    return panels
+
+
+def build(universe_id: str, prices: pd.DataFrame) -> dict[str, pd.DataFrame]:
+    """Indicator panels from THE price series, with `in_index`."""
+    panels = indicators.build_panels(
+        data_ingest.load_prices(universe_id, yahoo=prices),
+        bhavcopy=_bhavcopy_for_panels())
+    return _mark_membership(panels, universe_id)
 
 
 def save(universe_id: str, panels: dict[str, pd.DataFrame]) -> None:
@@ -78,6 +124,7 @@ def save(universe_id: str, panels: dict[str, pd.DataFrame]) -> None:
         "repairs_mtime": repairs.mtime(universe_id),
         "primary_source": config.PRIMARY_SOURCE,
         "corp_actions_mtime": _corp_actions_mtime(),
+        "membership_mtime": _membership_mtime(universe_id),
     }))
 
 
@@ -89,10 +136,7 @@ def write_through(universe_id: str, prices: pd.DataFrame) -> None:
     Shared by the CLI (`cli.cmd_update`/`cmd_backfill`) and the webapp's
     `POST /api/data/update` (ROADMAP Item 30) — one write-through path,
     not two."""
-    bhavcopy = (pd.read_parquet(config.BHAVCOPY_STORE)
-               if config.BHAVCOPY_STORE.exists() else None)
-    save(universe_id, indicators.build_panels(
-        data_ingest.load_prices(universe_id, yahoo=prices), bhavcopy=bhavcopy))
+    save(universe_id, build(universe_id, prices))
 
 
 def _load_cached(universe_id: str) -> dict[str, pd.DataFrame] | None:
@@ -118,6 +162,8 @@ def _load_cached(universe_id: str) -> dict[str, pd.DataFrame] | None:
     if meta.get("primary_source", "yfinance") != config.PRIMARY_SOURCE:
         return None
     if meta.get("corp_actions_mtime") != _corp_actions_mtime():
+        return None
+    if meta.get("membership_mtime") != _membership_mtime(universe_id):
         return None
     long_df = pd.read_parquet(path)
     panels: dict[str, pd.DataFrame] = {}
@@ -145,10 +191,7 @@ def load_or_build(universe_id: str, prices: pd.DataFrame | None = None
                 f"No price store found for universe {universe_id!r}. "
                 "Run `python -m screener.cli backfill` first.")
         prices = pd.read_parquet(store)
-    bhavcopy = (pd.read_parquet(config.BHAVCOPY_STORE)
-               if config.BHAVCOPY_STORE.exists() else None)
-    panels = indicators.build_panels(
-        data_ingest.load_prices(universe_id, yahoo=prices), bhavcopy=bhavcopy)
+    panels = build(universe_id, prices)
     save(universe_id, panels)
     return panels
 
@@ -164,3 +207,36 @@ def current_members(panels: dict[str, pd.DataFrame],
         return panels
     members = set(universe_df["symbol"])
     return {s: p for s, p in panels.items() if s in members}
+
+
+def point_in_time(panels: dict[str, pd.DataFrame],
+                  universe_df: pd.DataFrame | None
+                  ) -> dict[str, pd.DataFrame]:
+    """Panels of every stock that was ever an index member in the
+    stored history, for backtests and past-dated screens; each panel's
+    `in_index` says on which dates. Without a membership store this is
+    `current_members` (today's list applied to every date)."""
+    if not any(p["in_index"].ne(True).any() for p in panels.values()
+               if "in_index" in p.columns):
+        return current_members(panels, universe_df)
+    return {s: p for s, p in panels.items()
+            if "in_index" in p.columns and p["in_index"].any()}
+
+
+def members_at(panels: dict[str, pd.DataFrame], as_of
+               ) -> dict[str, pd.DataFrame]:
+    """The panels of stocks that were members on `as_of` ("latest" =
+    each panel's last row)."""
+    out = {}
+    for s, p in panels.items():
+        if "in_index" not in p.columns:
+            out[s] = p
+            continue
+        if as_of in (None, "latest"):
+            ok = bool(p["in_index"].iloc[-1]) if len(p) else False
+        else:
+            sub = p.loc[:pd.Timestamp(as_of), "in_index"]
+            ok = bool(sub.iloc[-1]) if len(sub) else False
+        if ok:
+            out[s] = p
+    return out

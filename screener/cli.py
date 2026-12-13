@@ -30,7 +30,7 @@ import sys
 
 import pandas as pd
 
-from . import config, data_ingest, dsl, evaluator, universe, universes
+from . import config, data_ingest, dsl, evaluator, panel_store, universe, universes
 
 
 def _load_prices(universe_id: str = universes.DEFAULT_UNIVERSE
@@ -44,7 +44,8 @@ def _load_prices(universe_id: str = universes.DEFAULT_UNIVERSE
 
 def _panels(universe_id: str = universes.DEFAULT_UNIVERSE,
            prices: pd.DataFrame | None = None,
-           members_only: bool = False) -> dict[str, pd.DataFrame]:
+           members_only: bool = False,
+           point_in_time: bool = False) -> dict[str, pd.DataFrame]:
     """Cached indicator panels for a universe (ROADMAP Item 20 P1) — the
     one path every CLI command uses instead of loading prices and
     calling indicators.build_panels() directly. On a cache hit this
@@ -56,7 +57,10 @@ def _panels(universe_id: str = universes.DEFAULT_UNIVERSE,
         panels = panel_store.load_or_build(universe_id, prices=prices)
     except FileNotFoundError as exc:
         sys.exit(str(exc))
-    if members_only:  # screens, backtests, pairs: current index members
+    if point_in_time:  # screens, backtests: members as of each date
+        panels = panel_store.point_in_time(
+            panels, universe.fetch_universe(universe_id=universe_id))
+    elif members_only:  # pairs, sizing: today's index members
         panels = panel_store.current_members(
             panels, universe.fetch_universe(universe_id=universe_id))
     return panels
@@ -285,14 +289,12 @@ def cmd_corporate_actions(args) -> None:
     if config.BHAVCOPY_STORE.exists():
         universe_id = universes.DEFAULT_UNIVERSE
         yahoo = repairs.apply(_load_prices(universe_id), universe_id=universe_id)
-        nse_raw = pd.read_parquet(config.BHAVCOPY_STORE)
-        imp = bhavcopy.implied_factors(store, nse_raw, yahoo)
-        bhavcopy.save_implied_factors(imp)
+        imp = bhavcopy.refresh_implied_factors(yahoo)
         if not imp.empty:
             applied = imp[imp["status"] == "applied"]
             print(f"\nDemergers / rights issues: {len(applied)} price factor(s) "
-                  f"implied from ex-day closes (of {len(imp)} examined; the "
-                  "rest have no Yahoo prices or need no adjustment)")
+                  f"set (of {len(imp)} examined). Demergers use NSE's ex-date "
+                  "opening price; rights issues the NSE-vs-Yahoo ex-day return")
             with pd.option_context("display.width", 200,
                                    "display.max_colwidth", 45):
                 shown = imp[imp["status"] != "no prices on ex-date"]
@@ -353,6 +355,96 @@ def _ex_day_moves(review: pd.DataFrame) -> list:
     look = b.set_index(["symbol", "date"])["ret"]
     return [look.get((s, d)) for s, d in zip(review["symbol"],
                                              review["ex_date"])]
+
+
+def cmd_symbol_changes(args) -> None:
+    """Download NSE's symbol-rename list (also refreshed weekly by update)."""
+    from . import symbol_changes
+    ch = symbol_changes.fetch(force=True)
+    print(f"{len(ch)} NSE symbol changes on file "
+          f"({ch['date'].min().date()} → {ch['date'].max().date()})"
+          if not ch.empty else "No symbol-change list available.")
+    if args.symbol:
+        names = symbol_changes.history(args.symbol.upper(), ch)
+        print(f"{args.symbol.upper()}: " + (" ← ".join(
+            f"{o} (until {d})" for o, d in names) if names else "never renamed"))
+
+
+def cmd_membership_fetch(args) -> None:
+    """Phase 1: download NSE Indices press releases that can change
+    Nifty 500 membership (resumable)."""
+    import datetime as dt
+    from . import membership
+    start = dt.date.today() - dt.timedelta(days=int(365.25 * args.years) + 60)
+    allrel = membership.fetch_press_list()
+    rel = membership.relevant(allrel, start)
+    print(f"{len(allrel)} press releases on the NSE Indices media page "
+          f"({allrel['date'].min()} → {allrel['date'].max()}); "
+          f"{len(rel)} since {start} can change index membership")
+    rep = membership.download_releases(rel)
+    print(f"downloaded {rep['downloaded']}, already had {rep['had']}, "
+          f"failed {len(rep['failed'])}"
+          + (f": {', '.join(rep['failed'][:10])}" if rep["failed"] else ""))
+    print(f"saved under {membership.membership_dir()}/\n")
+    cmd_membership_build(args)
+
+
+def cmd_membership_build(args) -> None:
+    """Phase 1: parse the downloaded releases and rebuild point-in-time
+    Nifty 500 membership, checking it holds 500 stocks throughout."""
+    from . import membership
+    universe_id = "nifty500"
+    ev = membership.parse_all()
+    if ev.empty:
+        sys.exit("No press releases downloaded — run `membership-fetch` first.")
+    current = set(universe.fetch_universe(universe_id=universe_id)["symbol"])
+    m, check = membership.build_membership(ev, current)
+    past = check[check["members_after"].notna()]
+    bad = past[(past["members_before"] != len(current))
+               | (past["problems"].fillna("") != "")]
+    print(f"{len(ev)} Nifty 500 changes on {len(past)} dates "
+          f"({past['date'].min()} → {past['date'].max()}); "
+          f"{m['symbol'].nunique()} stocks were members at some point, "
+          f"{m['symbol'].nunique() - len(current)} have since left")
+    if bad.empty:
+        print(f"Consistency: the index holds exactly {len(current)} stocks "
+              "before and after every change ✓")
+    else:
+        print("Consistency problems (a release missed or misread):")
+        print(bad.to_string(index=False))
+    pending = check[check["members_after"].isna()]
+    for _, r in pending.iterrows():
+        print(f"Announced for {r['date']}: +{r['in']} / -{r['out']} "
+              "(applied once effective — run `membership-build` again then)")
+    path = membership.save(m, universe_id)
+    print(f"saved {path}")
+    if config.PRIMARY_SOURCE != "bhavcopy":
+        print("\nNote: Yahoo has prices for few former members (most are "
+              "delisted or renamed there). Point-in-time screens and "
+              "backtests are complete only with NSE prices: add "
+              "PRIMARY_SOURCE = \"bhavcopy\" to data/config_local.toml.")
+
+
+def cmd_index_backfill(args) -> None:
+    """Phase 1: NSE daily index files for every stored trading day."""
+    from . import index_history
+    print("Backfilling NSE daily index files — resumable, Ctrl+C safe")
+    try:
+        rep = index_history.backfill()
+    except KeyboardInterrupt:
+        print("\nStopped — saved so far is kept; run again to continue.")
+        return
+    print(f"done: {rep['fetched']} days saved, {len(rep['no_file'])} with no "
+          f"file, {len(rep['failed'])} failed")
+    if rep["stopped_early"]:
+        print("Stopped early — wait 10-15 minutes and run again.")
+    s = index_history.benchmark_series(total=False)
+    t = index_history.benchmark_series(total=True)
+    if s is not None and len(s) > 1:
+        yrs = (s.index[-1] - s.index[0]).days / 365.25
+        cagr = lambda x: 100 * ((x.iloc[-1] / x.iloc[0]) ** (1 / yrs) - 1)  # noqa: E731
+        print(f"NIFTY 500 {s.index[0].date()} → {s.index[-1].date()}: price "
+              f"{cagr(s):.2f}%/yr, with dividends {cagr(t):.2f}%/yr")
 
 
 def _known_symbols() -> set[str]:
@@ -451,8 +543,10 @@ def cmd_screen(args) -> None:
     cap_tier_warning = evaluator.cap_tier_data_gap_warning(spec, uni)
     if cap_tier_warning:
         print(f"WARNING: {cap_tier_warning}")
-    panels = _panels(universe_id, members_only=True)
-    latest = data_ingest.assert_fresh_panels(panels)
+    panels = _panels(universe_id, point_in_time=True)
+    latest = data_ingest.assert_fresh_panels(
+        panel_store.members_at(panels, "latest"))
+    panels = panel_store.members_at(panels, spec.get("as_of", "latest"))
     result = evaluator.run_screen(
         panels, spec, universe=uni,
         min_turnover_cr=config.liquidity_gate_cr(universe_id),
@@ -504,8 +598,8 @@ def cmd_backtest(args) -> None:
     cap_tier_warning = evaluator.cap_tier_data_gap_warning(spec, uni)
     if cap_tier_warning:
         print(f"WARNING: {cap_tier_warning}")
-    panels = _panels(universe_id, members_only=True)
-    data_ingest.assert_fresh_panels(panels)
+    panels = _panels(universe_id, point_in_time=True)
+    data_ingest.assert_fresh_panels(panel_store.members_at(panels, "latest"))
     result = bt.backtest_spec(
         panels, uni, spec, horizons=tuple(args.horizons),
         cooldown=args.cooldown, cost_pct=args.cost_pct,
@@ -975,6 +1069,20 @@ def main() -> None:
                     help="skip the NSE download; only re-parse and recompute "
                          "demerger/rights factors")
     ca.set_defaults(func=cmd_corporate_actions)
+    ib = sub.add_parser("index-backfill",
+                        help="Phase 1: NSE daily index closes (benchmark)")
+    ib.set_defaults(func=cmd_index_backfill)
+    mf = sub.add_parser("membership-fetch",
+                        help="Phase 1: download NSE index-change press releases")
+    mf.add_argument("--years", type=int, default=5)
+    mf.set_defaults(func=cmd_membership_fetch)
+    mb = sub.add_parser("membership-build",
+                        help="Phase 1: rebuild point-in-time Nifty 500 membership")
+    mb.set_defaults(func=cmd_membership_build)
+    sy = sub.add_parser("symbol-changes",
+                        help="Phase 1: download NSE's symbol-rename list")
+    sy.add_argument("symbol", nargs="?", help="show one symbol's earlier names")
+    sy.set_defaults(func=cmd_symbol_changes)
     cf = sub.add_parser("corp-factor",
                         help="Phase 1: set price factors for demergers by hand")
     cf.add_argument("action", choices=["list", "set", "remove"], nargs="?",

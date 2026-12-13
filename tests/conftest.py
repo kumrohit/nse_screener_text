@@ -47,6 +47,17 @@ def _isolate_webapp_log_files(tmp_path, monkeypatch):
                         tmp_path / "implied_factors.parquet")
     monkeypatch.setattr(config, "MANUAL_FACTORS_FILE",
                         tmp_path / "manual_factors.json")
+    monkeypatch.setattr(config, "SYMBOL_CHANGES_FILE",
+                        tmp_path / "symbolchange.csv")
+    monkeypatch.setattr(config, "INDEX_CLOSES_STORE",
+                        tmp_path / "index_closes.parquet")
+    # never fetch index press releases from a test
+    from screener import membership as _membership
+    monkeypatch.setattr(_membership, "refresh", lambda *a, **k: None)
+    # never download NSE's rename list from a test
+    from screener import symbol_changes
+    monkeypatch.setattr(symbol_changes, "fetch",
+                        lambda force=False: symbol_changes.load())
 
 
 # ---------------------------------------------------------------- dates

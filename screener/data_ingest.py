@@ -221,7 +221,11 @@ def bhavcopy_adjusted(symbols: set[str] | None = None) -> pd.DataFrame:
     from . import bhavcopy
     if not config.BHAVCOPY_STORE.exists():
         return pd.DataFrame(columns=["symbol", "date", *PRICE_COLS, "volume"])
+    from . import symbol_changes
     bhav = pd.read_parquet(config.BHAVCOPY_STORE)
+    # bars are filed under the symbol of the day: TMPV before its
+    # rename is TATAMOTORS. Rename first, then filter.
+    bhav = symbol_changes.to_current(bhav)
     if symbols is not None:
         bhav = bhav[bhav["symbol"].isin(symbols)]
     acts = bhavcopy.load_corporate_actions()
@@ -292,7 +296,12 @@ def load_prices(universe_id: str = DEFAULT_UNIVERSE,
     yahoo = repairs.apply(yahoo, universe_id=universe_id)
     if source == "yfinance":
         return yahoo
-    return stitch_sources(bhavcopy_adjusted(set(yahoo["symbol"])), yahoo)
+    from . import membership
+    symbols = set(yahoo["symbol"])
+    m = membership.load(universe_id)
+    if m is not None:                # former members: NSE has their bars
+        symbols |= set(m["symbol"])
+    return stitch_sources(bhavcopy_adjusted(symbols), yahoo)
 
 
 def _valid_bar_symbols(prices: pd.DataFrame, day: pd.Timestamp) -> set[str]:
@@ -360,7 +369,8 @@ def update_all(universe: pd.DataFrame,
     run: NSE bhavcopy (non-fatal if NSE is unreachable), the index series,
     prices, then gap-filling to the index's last trading day. Returns the
     price store and a report for the user."""
-    from . import bhavcopy
+    from . import bhavcopy, symbol_changes
+    symbol_changes.fetch()          # weekly refresh of NSE renames, never fatal
     bhav = None
     bhav_error = None
     try:
@@ -369,7 +379,33 @@ def update_all(universe: pd.DataFrame,
         bhav_error = str(exc)
         if config.BHAVCOPY_STORE.exists():
             bhav = pd.read_parquet(config.BHAVCOPY_STORE)
+    if config.CORP_ACTIONS_STORE.exists():
+        # new splits/bonuses/demergers: NSE prices are adjusted from these
+        try:
+            today = dt.date.today()
+            bhavcopy.update_corporate_actions(today - dt.timedelta(days=30),
+                                              today + dt.timedelta(days=30))
+            if config.PRIMARY_SOURCE == "bhavcopy":
+                from . import repairs
+                yh = config.price_store(universe_id)
+                if yh.exists():
+                    bhavcopy.refresh_implied_factors(repairs.apply(
+                        pd.read_parquet(yh), universe_id=universe_id))
+        except Exception as exc:  # noqa: BLE001
+            print(f"[corporate-actions] update failed ({exc})", file=sys.stderr)
     bench = fetch_benchmark(universe_id=universe_id)
+    if config.INDEX_CLOSES_STORE.exists() and bhav is not None:
+        from . import index_history
+        try:                         # new days' index files; never fatal
+            recent = sorted(bhav["date"].dt.date.unique())[-15:]
+            index_history.backfill(days=recent, progress=lambda m: None)
+        except Exception as exc:  # noqa: BLE001
+            print(f"[index] update failed ({exc})", file=sys.stderr)
+    if universe_id == "nifty500":
+        from . import membership
+        msg = membership.refresh(set(universe["symbol"]), universe_id)
+        if msg:
+            print(f"[membership] {msg}", file=sys.stderr)
     prices = incremental_update(universe, universe_id=universe_id)
     target = max(pd.Timestamp(bench.index.max()), prices["date"].max())
     filled, report = fill_latest_gaps(prices, universe, target, bhav,
@@ -471,7 +507,26 @@ def fetch_benchmark(universe_id: str = DEFAULT_UNIVERSE) -> pd.Series:
     return close
 
 
+def benchmark_label() -> str:
+    """What `load_benchmark` returns, in words (for reports and the UI)."""
+    from . import index_history
+    if index_history.benchmark_series(config.BENCHMARK_INDEX,
+                                      total=False) is None:
+        return "Nifty 50 (Yahoo)"
+    kind = ("price index" if config.PRIMARY_SOURCE == "bhavcopy"
+            else "with dividends reinvested")
+    return f"{config.BENCHMARK_INDEX.title()} ({kind})"
+
+
 def load_benchmark(universe_id: str = DEFAULT_UNIVERSE) -> pd.Series | None:
+    """NSE index (config.BENCHMARK_INDEX) if stored — with dividends when
+    prices come from Yahoo, price-only with NSE prices — else the Yahoo
+    Nifty 50 series."""
+    from . import index_history
+    s = index_history.benchmark_series(
+        config.BENCHMARK_INDEX, total=config.PRIMARY_SOURCE != "bhavcopy")
+    if s is not None and len(s) > 1:
+        return s
     store = config.benchmark_store(universe_id)
     if store.exists():
         return pd.read_parquet(store)["nifty_close"]

@@ -440,6 +440,7 @@ class TestSourceCompareFindings:
     def test_implied_demerger_factor(self):
         n, y, dates = self._two("SIE", [100, 100, 57, 58],
                                 [100, 100, 97, 98.7])
+        n["open"] = [100, 100, 50, 58]        # special pre-open price 50
         acts = pd.DataFrame({"symbol": ["SIE", "SIE"],
                              "ex_date": [dates[2], dates[3]],
                              "subject": ["Demerger", "Rights 1:4 @ Premium Rs 2/-"],
@@ -447,7 +448,10 @@ class TestSourceCompareFindings:
         imp = bhavcopy.implied_factors(acts, n, y)
         dem = imp[imp["subject"] == "Demerger"].iloc[0]
         assert dem["status"] == "applied"
-        assert dem["implied_factor"] == pytest.approx(0.57 / 0.97, abs=1e-5)
+        # the ex-day OPEN, not the close-to-close ratio: the rally from
+        # 50 to 57 after the open is a real return, kept in the series
+        assert dem["implied_factor"] == pytest.approx(0.50, abs=1e-6)
+        assert dem["method"] == "NSE ex-day open"
         rights = imp[imp["subject"] != "Demerger"].iloc[0]
         assert rights["status"] == "no adjustment needed"
 
@@ -523,3 +527,86 @@ class TestManualFactors:
         assert bhavcopy.remove_manual_factor("VED", dates[2])
         assert not bhavcopy.remove_manual_factor("VED", dates[2])
         assert bhavcopy.load_manual_factors().empty
+
+
+def test_demerger_over_a_suspension_uses_first_open_after():
+    dates = pd.to_datetime(["2026-09-03", "2026-09-04", "2026-09-11"])
+    n = pd.DataFrame({"symbol": "HEG", "date": dates,
+                      "open": [710.0, 709.0, 238.1],
+                      "close": [707.45, 728.25, 237.2]})
+    acts = pd.DataFrame({"symbol": ["HEG"],
+                         "ex_date": [pd.Timestamp("2026-09-07")],
+                         "subject": ["Demerger"], "factor": [np.nan]})
+    imp = bhavcopy.implied_factors(acts, n, n.iloc[:0])
+    assert imp["status"].iloc[0] == "applied"
+    assert imp["implied_factor"].iloc[0] == pytest.approx(238.1 / 728.25,
+                                                          abs=1e-5)
+    assert "after ex-date" in imp["method"].iloc[0]
+
+
+def test_demerger_after_suspension_is_labelled():
+    dates = pd.to_datetime(["2026-09-03", "2026-09-04", "2026-09-11",
+                            "2026-09-14"])
+    y = pd.DataFrame({"symbol": "HEG", "date": dates,
+                      "close": [707.0, 728.0, 237.0, 240.0]})   # unadjusted
+    n = y.assign(close=[231.0, 238.0, 237.0, 240.0])             # adjusted
+    acts = pd.DataFrame({"symbol": ["HEG"],
+                         "ex_date": [pd.Timestamp("2026-09-07")],
+                         "subject": ["Demerger"], "factor": [0.327]})
+    _, bad = verify.compare_sources(y, n, actions=acts)
+    assert bad["explained"].tolist() == ["demerger/rights"]
+
+
+class TestBenchmark:
+    def _store(self):
+        from screener import index_history
+        dates = pd.bdate_range("2026-01-01", periods=3)
+        pd.DataFrame({"index": "NIFTY 500", "date": dates, "open": 1.0,
+                      "high": 1.0, "low": 1.0, "close": [100.0, 101.0, 102.0],
+                      "pe": 24.0, "pb": 4.0, "div_yield": 1.26}
+                     ).to_parquet(config.INDEX_CLOSES_STORE)
+        return index_history
+
+    def test_total_return_with_yahoo_prices(self, monkeypatch):
+        self._store()
+        monkeypatch.setattr(config, "PRIMARY_SOURCE", "yfinance")
+        b = data_ingest.load_benchmark()
+        assert b.round(4).tolist() == [100.0, 101.0051, 102.0102]
+        assert "dividends" in data_ingest.benchmark_label()
+
+    def test_price_index_with_nse_prices(self, monkeypatch):
+        self._store()
+        monkeypatch.setattr(config, "PRIMARY_SOURCE", "bhavcopy")
+        assert data_ingest.load_benchmark().tolist() == [100.0, 101.0, 102.0]
+        assert "price index" in data_ingest.benchmark_label()
+
+    def test_falls_back_without_index_store(self):
+        assert data_ingest.benchmark_label() == "Nifty 50 (Yahoo)"
+
+
+def test_future_ex_date_does_not_adjust_prices():
+    import datetime as _dt
+    future = pd.Timestamp(_dt.date.today() + _dt.timedelta(days=10))
+    acts = pd.DataFrame({"symbol": ["A"], "ex_date": [future],
+                         "subject": ["Bonus 1:1"], "factor": [0.5]})
+    assert bhavcopy.build_adjustment_factors(acts).empty
+
+
+def test_backfill_refetches_days_saved_in_the_old_format(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "BHAVCOPY_STORE", tmp_path / "b.parquet")
+    monkeypatch.setattr(bhavcopy.time, "sleep", lambda s: None)
+    d1, d2 = dt.date(2026, 12, 10), dt.date(2026, 12, 11)
+    old = _day_frame(d1).assign(series=None)        # pre-Phase-1 row
+    new = _day_frame(d2)
+    pd.concat([old, new]).to_parquet(config.BHAVCOPY_STORE)
+    asked = []
+
+    def fake(d, legacy_fallback=True):
+        asked.append(d)
+        return pd.concat([_day_frame(d), _day_frame(d, symbol="REIT")
+                          .assign(series="RR")])
+    monkeypatch.setattr(bhavcopy, "fetch_day", fake)
+    bhavcopy.backfill_bhavcopy(d1, d2, progress=lambda m: None)
+    assert asked == [d1]
+    st = pd.read_parquet(config.BHAVCOPY_STORE)
+    assert set(st[st["date"] == pd.Timestamp(d1)]["symbol"]) == {"AAA", "REIT"}

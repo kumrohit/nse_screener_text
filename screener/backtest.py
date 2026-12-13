@@ -544,10 +544,15 @@ def fwd_return_series(panel: pd.DataFrame, h: int) -> pd.Series:
 
 def liquidity_series(panel: pd.DataFrame, min_turnover_cr: float
                       ) -> pd.Series:
+    """Eligibility per date: liquid enough AND an index member that day
+    (`in_index`, point-in-time membership) — the one gate signals and
+    baselines share, so neither sees a stock outside the index."""
+    member = (panel["in_index"].astype(bool) if "in_index" in panel.columns
+              else pd.Series(True, index=panel.index))
     if not min_turnover_cr:
-        return pd.Series(True, index=panel.index)
+        return member
     med = panel["turnover_cr"].rolling(20, min_periods=20).median()
-    return (med >= min_turnover_cr).fillna(False)
+    return (med >= min_turnover_cr).fillna(False) & member
 
 
 def compute_baseline(panels: dict[str, pd.DataFrame], symbols: list[str],

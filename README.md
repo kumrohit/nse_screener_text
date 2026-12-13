@@ -112,6 +112,57 @@ python -m screener.cli corp-factor remove VEDL 2026-04-30
 Manual factors (`data/manual_factors.json`) override every other source,
 adjust prices only (not volume), and are included in backups.
 
+Demergers get their factor from NSE's ex-date opening price (set in a
+special pre-open session for exactly this); a company's published
+cost-of-acquisition split is a tax apportionment on book values, not a
+price ratio, so it is not used. Bars and actions filed under a stock's
+old symbol (TATAMOTORS before TMPV) are moved to today's symbol using
+NSE's rename list (`symbol-changes`, refreshed weekly by `update`).
+
+### Point-in-time Nifty 500 membership
+
+Screens on past dates and backtests use the stocks that were in the
+index on each date, not today's list (which would keep only the
+survivors). The history is rebuilt from NSE Indices' press releases:
+
+```bash
+pip install -r requirements.txt                  # adds pdfplumber
+python -m screener.cli membership-fetch          # downloads ~130 releases, then builds
+python -m screener.cli membership-build          # rebuild from what's downloaded
+```
+
+`membership-build` walks back from today's list undoing each change and
+checks the index holds exactly 500 stocks before and after every one.
+`update` fetches new releases weekly. Former members mostly have no
+Yahoo prices (delisted/renamed), so point-in-time results are complete
+with NSE prices (`PRIMARY_SOURCE = "bhavcopy"`).
+
+### Benchmark
+
+```bash
+python -m screener.cli index-backfill            # NSE daily index closes, ~25 min
+```
+
+Relative strength, cohorts and backtests then use Nifty 500
+(`BENCHMARK_INDEX`): with dividends reinvested while prices come from
+Yahoo (which folds dividends in), the price index with NSE prices — so
+stock and benchmark returns are measured the same way. The
+total-return series is built from NSE's daily dividend yield (an
+approximation of the official TRI). `update` adds each new day.
+
+### Daily update on a schedule (macOS)
+
+```bash
+zsh scripts/install_daily_update.sh          # weekdays 19:30 IST
+zsh scripts/install_daily_update.sh --now    # run once now
+zsh scripts/install_daily_update.sh --remove
+```
+
+Log: `data/logs/daily_update.log`. If the log shows "Operation not
+permitted", macOS is blocking background access to the Downloads
+folder: move the project out of Downloads, or give `/bin/zsh` Full Disk
+Access in System Settings → Privacy & Security.
+
 When you're satisfied, switch by adding this line to `data/config_local.toml`:
 
 ```toml

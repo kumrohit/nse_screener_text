@@ -215,6 +215,12 @@ def backfill_bhavcopy(start: dt.date, end: dt.date | None = None,
     store = (pd.read_parquet(config.BHAVCOPY_STORE)
              if config.BHAVCOPY_STORE.exists() else pd.DataFrame())
     have = set(store["date"].dt.date) if not store.empty else set()
+    if not store.empty and "series" in store.columns:
+        # days saved by the pre-Phase-1 parser kept only series EQ (no
+        # `series` column then): REITs (RR) and trade-to-trade stocks (BE)
+        # are missing from them, so fetch those days again
+        old = store.groupby("date")["series"].apply(lambda x: x.isna().all())
+        have -= set(old[old].index.date)
     days = [start + dt.timedelta(days=i)
             for i in range((end - start).days + 1)]
     # weekends too: NSE holds special sessions on them (the Diwali
@@ -477,6 +483,7 @@ def needs_review(actions: pd.DataFrame) -> pd.DataFrame:
     m = actions["factor"].isna() & actions["subject"].astype(str).str.contains(
         _REVIEW_RE)
     if "factor_source" in actions.columns:
+        m &= actions["factor_source"].ne("none needed").to_numpy()
         done = set(zip(*actions.loc[actions["factor"].notna(),
                                     ["symbol", "ex_date"]].T.values))
         m &= np.array([(s, d) not in done for s, d in
@@ -491,19 +498,28 @@ def load_corporate_actions(with_implied: bool = True) -> pd.DataFrame:
     if not config.CORP_ACTIONS_STORE.exists():
         return pd.DataFrame(columns=["symbol", "ex_date", "subject",
                                      "series", "factor", "factor_source"])
-    acts = pd.read_parquet(config.CORP_ACTIONS_STORE)
+    from . import symbol_changes
+    acts = symbol_changes.to_current(pd.read_parquet(config.CORP_ACTIONS_STORE),
+                                     date_col="ex_date")
     # re-parse: the parser improves (e.g. "Bonus- 1:2") without refetching
     acts["factor"] = acts["subject"].astype(str).map(parse_adjustment_factor)
     acts["factor_source"] = np.where(acts["factor"].notna(), "subject", None)
     if with_implied and config.IMPLIED_FACTORS_STORE.exists():
-        imp = pd.read_parquet(config.IMPLIED_FACTORS_STORE)[
-            ["symbol", "ex_date", "subject", "implied_factor"]]
+        imp = pd.read_parquet(config.IMPLIED_FACTORS_STORE)
+        if "status" not in imp.columns:
+            imp["status"] = np.where(imp["implied_factor"].notna(),
+                                     "applied", None)
+        imp = imp[["symbol", "ex_date", "subject", "implied_factor",
+                   "status"]].rename(columns={"status": "_status"})
         acts = acts.merge(imp, on=["symbol", "ex_date", "subject"],
                           how="left")
         use = acts["factor"].isna() & acts["implied_factor"].notna()
         acts.loc[use, "factor"] = acts.loc[use, "implied_factor"]
         acts.loc[use, "factor_source"] = "implied"
-        acts = acts.drop(columns="implied_factor")
+        # checked and found to need no price adjustment: decided, not pending
+        none = acts["factor"].isna() & (acts["_status"] == "no adjustment needed")
+        acts.loc[none, "factor_source"] = "none needed"
+        acts = acts.drop(columns=["implied_factor", "_status"])
     man = load_manual_factors()
     if not man.empty:
         acts = _apply_manual(acts, man)
@@ -581,57 +597,109 @@ def _apply_manual(acts: pd.DataFrame, man: pd.DataFrame) -> pd.DataFrame:
 
 
 _IMPLIED_RE = re.compile(r"demerger|rights|arrangement|spin.?off", re.I)
+_DEMERGER_RE = re.compile(r"demerger|arrangement|spin.?off", re.I)
 IMPLIED_MIN, IMPLIED_NOOP = 0.02, 0.005
+SUSPENSION_DAYS = 15   # demerger ex-date with no bar: look this far ahead
 
 
 def implied_factors(actions: pd.DataFrame, nse_raw: pd.DataFrame,
                     yahoo: pd.DataFrame) -> pd.DataFrame:
-    """Price factor for demergers and rights issues, which NSE's
-    subject line gives no ratio for: on the ex-date, NSE's unadjusted
-    close falls by the value that left the share; Yahoo's adjusted
-    series doesn't. factor = (NSE ex-day gross return) / (Yahoo ex-day
-    gross return), both over the same two dates. Kept only when it is a
-    real reduction (IMPLIED_MIN < f < 1 - IMPLIED_NOOP); anything else
-    (f ~ 1: nothing to adjust; f > 1: data problem) gets no factor and
-    stays in `needs_review`. Returns one row per action examined."""
-    cols = ["symbol", "ex_date", "subject", "implied_factor", "nse_ret",
-            "yahoo_ret", "status"]
+    """Price factors for actions whose NSE subject line carries no ratio.
+
+    Demergers: f = ex-date OPEN / previous close, from NSE's own bars.
+    On a demerger ex-date NSE runs a special pre-open session to
+    discover the parent's ex-demerger price, and the open is that price
+    — the market's valuation of what left, measured at one instant.
+    (The cost-of-acquisition split a company publishes is a tax
+    apportionment on book values, not a price ratio: VEDL's is 52.3%,
+    while its price fell 63% at the open.)
+
+    Rights issues (no special session): f = NSE ex-day gross return /
+    Yahoo ex-day gross return over the same two dates.
+
+    A factor is kept only when it is a real reduction
+    (IMPLIED_MIN < f < 1 - IMPLIED_NOOP); f ~ 1 needs no adjustment;
+    anything else stays in `needs_review`. One row per action examined."""
+    cols = ["symbol", "ex_date", "subject", "implied_factor", "method",
+            "nse_ret", "yahoo_ret", "status"]
     acts = actions[actions["factor"].isna()
                    & actions["subject"].astype(str).str.contains(_IMPLIED_RE)
                    ].drop_duplicates(["symbol", "ex_date"])
     if acts.empty:
         return pd.DataFrame(columns=cols)
-    n = nse_raw[nse_raw["symbol"].isin(acts["symbol"])][
-        ["symbol", "date", "close"]].rename(columns={"close": "cn"})
-    y = yahoo[yahoo["symbol"].isin(acts["symbol"])][
-        ["symbol", "date", "close"]].rename(columns={"close": "cy"})
+    syms = set(acts["symbol"])
+    n = (nse_raw[nse_raw["symbol"].isin(syms)]
+         [["symbol", "date", "open", "close"]]
+         .sort_values(["symbol", "date"]).copy())
+    n["prev_close"] = n.groupby("symbol")["close"].shift(1)
+    y = yahoo[yahoo["symbol"].isin(syms)][["symbol", "date", "close"]
+                                          ].rename(columns={"close": "cy"})
     m = n.merge(y, on=["symbol", "date"]).sort_values(["symbol", "date"])
-    m["rn"] = m.groupby("symbol")["cn"].pct_change() + 1
+    m["rn"] = m.groupby("symbol")["close"].pct_change() + 1
     m["ry"] = m.groupby("symbol")["cy"].pct_change() + 1
+    nbar = n.set_index(["symbol", "date"])
+    ybar = m.set_index(["symbol", "date"])
     out = []
     for _, a in acts.iterrows():
-        row = m[(m["symbol"] == a["symbol"]) & (m["date"] == a["ex_date"])]
+        key = (a["symbol"], a["ex_date"])
         rec = {"symbol": a["symbol"], "ex_date": a["ex_date"],
                "subject": a["subject"], "implied_factor": np.nan,
-               "nse_ret": np.nan, "yahoo_ret": np.nan}
-        if row.empty or row[["rn", "ry"]].isna().any(axis=None):
-            rec["status"] = "no prices on ex-date"
-        else:
-            rn, ry = float(row["rn"].iloc[0]), float(row["ry"].iloc[0])
-            f = rn / ry
-            rec.update(nse_ret=round(100 * (rn - 1), 2),
-                       yahoo_ret=round(100 * (ry - 1), 2))
-            if IMPLIED_MIN < f < 1 - IMPLIED_NOOP:
-                rec["implied_factor"], rec["status"] = round(f, 6), "applied"
-            elif abs(f - 1) <= IMPLIED_NOOP and abs(rn - 1) > 0.10:
-                # the sources agree because Yahoo didn't adjust either
-                rec["status"] = "both sources unadjusted - decide by hand"
-            elif abs(f - 1) <= IMPLIED_NOOP:
-                rec["status"] = "no adjustment needed"
+               "method": None, "nse_ret": np.nan, "yahoo_ret": np.nan}
+        demerger = bool(_DEMERGER_RE.search(str(a["subject"])))
+        f = None
+        if demerger:
+            bar, label = None, "NSE ex-day open"
+            if key in nbar.index:
+                bar = nbar.loc[key]
             else:
-                rec["status"] = f"implausible ({f:.3f}) - check by hand"
+                # suspended over the ex-date (HEG, Sep 2026): first open
+                # after it, against the last close before it
+                later = n[(n["symbol"] == a["symbol"])
+                          & (n["date"] > a["ex_date"])
+                          & (n["date"] <= a["ex_date"]
+                             + pd.Timedelta(days=SUSPENSION_DAYS))]
+                if not later.empty:
+                    bar = later.iloc[0]
+                    label = (f"NSE first open after ex-date "
+                             f"({bar['date'].date()})")
+            if (bar is not None and pd.notna(bar["prev_close"])
+                    and bar["prev_close"] > 0):
+                f = float(bar["open"]) / float(bar["prev_close"])
+                rec["method"] = label
+                rec["nse_ret"] = round(100 * (float(bar["close"])
+                                              / float(bar["prev_close"]) - 1), 2)
+        if key in ybar.index:
+            yb = ybar.loc[key]
+            if pd.notna(yb["rn"]) and pd.notna(yb["ry"]):
+                rec["nse_ret"] = round(100 * (float(yb["rn"]) - 1), 2)
+                rec["yahoo_ret"] = round(100 * (float(yb["ry"]) - 1), 2)
+                if f is None:
+                    f = float(yb["rn"]) / float(yb["ry"])
+                    rec["method"] = "NSE vs Yahoo ex-day return"
+        if f is None:
+            rec["status"] = "no prices on ex-date"
+        elif IMPLIED_MIN < f < 1 - IMPLIED_NOOP:
+            rec["implied_factor"], rec["status"] = round(f, 6), "applied"
+        elif abs(f - 1) <= IMPLIED_NOOP:
+            rec["status"] = "no adjustment needed"
+        else:
+            rec["status"] = f"implausible ({f:.3f}) - check by hand"
         out.append(rec)
     return pd.DataFrame(out, columns=cols)
+
+
+def refresh_implied_factors(yahoo: pd.DataFrame) -> pd.DataFrame:
+    """Recompute demerger/rights factors from the stores (NSE bars under
+    today's symbols) and save them. Used by `corporate-actions` and the
+    daily update."""
+    from . import symbol_changes
+    if not config.BHAVCOPY_STORE.exists():
+        return pd.DataFrame()
+    actions = load_corporate_actions(with_implied=False)
+    nse_raw = symbol_changes.to_current(pd.read_parquet(config.BHAVCOPY_STORE))
+    imp = implied_factors(actions, nse_raw, yahoo)
+    save_implied_factors(imp)
+    return imp
 
 
 def save_implied_factors(df: pd.DataFrame) -> None:
@@ -648,6 +716,9 @@ def build_adjustment_factors(actions: pd.DataFrame) -> pd.DataFrame:
     Rows with `factor` NaN (unparsed or non-split/bonus) are excluded
     from the adjustment but kept in the raw `actions` table for review."""
     acts = actions.dropna(subset=["factor", "ex_date"]).copy()
+    # an announced action whose ex-date hasn't come yet must not touch
+    # today's prices (the daily update fetches 30 days ahead)
+    acts = acts[acts["ex_date"] <= pd.Timestamp(dt.date.today())]
     if acts.empty:
         return pd.DataFrame(columns=["symbol", "ex_date", "factor",
                                      "cum_factor"])
@@ -675,19 +746,26 @@ def apply_adjustments(prices: pd.DataFrame, adj: pd.DataFrame,
     write clobber an earlier action's correct (larger) value."""
     if adj.empty:
         return prices.copy()
+    # Vectorised (2026-12-13; the per-symbol mask loop took minutes on 2.8M
+    # rows x 724 symbols): each bar takes the cum_factor of the FIRST action
+    # whose ex_date is strictly after the bar's date — exactly the
+    # latest-first overwrite described above.
     out = prices.copy()
-    out["_adj"] = 1.0
-    for sym, g in adj.groupby("symbol"):
-        mask = out["symbol"] == sym
-        if not mask.any():
-            continue
-        for _, row in g.sort_values("ex_date", ascending=False).iterrows():
-            pre = mask & (out["date"] < row["ex_date"])
-            out.loc[pre, "_adj"] = row["cum_factor"]
+    out["_row"] = range(len(out))
+    left = out[["_row", "symbol", "date"]].sort_values("date")
+    right = (adj[["symbol", "ex_date", "cum_factor"]]
+             .sort_values("ex_date").rename(columns={"ex_date": "_ex"}))
+    right["_ex"] = pd.to_datetime(right["_ex"])
+    m = pd.merge_asof(left, right, left_on="date", right_on="_ex",
+                      by="symbol", direction="forward",
+                      allow_exact_matches=False)
+    factor = pd.Series(m["cum_factor"].fillna(1.0).to_numpy(),
+                       index=m["_row"].to_numpy()).sort_index().to_numpy()
+    out["_adj"] = factor
     for col in ("open", "high", "low", "close"):
         out[col] = out[col] * out["_adj"]
     if adjust_volume and "volume" in out.columns:
         # share counts scale the other way: a 1:1 bonus doubles shares,
         # so pre-bonus volume x2 keeps volume ratios and turnover honest
         out["volume"] = out["volume"] / out["_adj"]
-    return out.drop(columns="_adj")
+    return out.drop(columns=["_adj", "_row"])

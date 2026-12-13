@@ -49,3 +49,8 @@ dist/
 data/manual_factors.json
 data/bhavcopy_no_session.json
 disagreements.csv
+data/probe/
+data/*.xls
+data/tri_sample.json
+data/membership/
+data/logs/

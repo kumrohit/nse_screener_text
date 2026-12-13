@@ -107,6 +107,8 @@ def _load_state(universe_id: str = universes.DEFAULT_UNIVERSE) -> dict:
                 # screening/ranking/sizing/pairs: current members only;
                 # cohorts, charts, watchlist: every symbol in the store
                 panels=panel_store.current_members(all_panels, uni),
+                # backtests and past-dated screens: members as of each date
+                panels_pit=panel_store.point_in_time(all_panels, uni),
                 panels_all=all_panels,
                 universe=uni,
                 benchmark=data_ingest.load_benchmark(universe_id),
@@ -124,6 +126,7 @@ def _load_state(universe_id: str = universes.DEFAULT_UNIVERSE) -> dict:
             from . import demo
             panels, uni, bench = demo.build_demo()
             entry.update(mode="demo", panels=panels, panels_all=panels,
+                         panels_pit=panels,
                          universe=uni,
                          benchmark=bench,
                          as_of=str(panels["STEADY"].index[-1].date()),
@@ -384,11 +387,14 @@ def _run_screen(spec: dict) -> dict:
     spec_h = dsl.spec_hash(spec)
     prior_run = _find_prior_run(spec_h)
 
+    # today: the current list; a past date: the members on that date
+    screen_panels = (st["panels"] if as_of in (None, "latest")
+                     else panel_store.members_at(st.get("panels_pit", st["panels"]), as_of))
     sector_by_symbol, cap_tier_by_symbol, cross_section, breadth = (
         evaluator._cross_sectional_context(
-            spec, st["panels"], st["universe"], as_of))
+            spec, screen_panels, st["universe"], as_of))
 
-    for sym, panel in st["panels"].items():
+    for sym, panel in screen_panels.items():
         i = evaluator._row_at(panel, as_of)
         if i is None or i < 0:
             continue
@@ -687,7 +693,7 @@ def backtest_endpoint(body: BacktestIn):
 
     st = _load_state(_ACTIVE_UNIVERSE)
     result = backtest.backtest_spec(
-        st["panels"], st["universe"], spec,
+        st.get("panels_pit", st["panels"]), st["universe"], spec,
         horizons=tuple(body.horizons), cooldown=body.cooldown,
         cost_pct=body.cost_pct, min_turnover_cr=body.min_turnover_cr,
         stride=body.stride, min_events=body.min_events,

@@ -524,6 +524,9 @@ def run_screen(panels: dict[str, pd.DataFrame], screen: dict,
         # from the latest bar: a historical screen must report, gate and
         # sort on what was knowable then (2026-12-12 review, fix 3)
         i = _row_at(panel, as_of)
+        if (i is not None and "in_index" in panel.columns
+                and not bool(panel["in_index"].iloc[i])):
+            continue                 # not an index member on that date
         if i is None:
             continue
         last = panel.iloc[i]

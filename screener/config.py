@@ -32,6 +32,10 @@ CORP_ACTIONS_STORE = DATA_DIR / "corporate_actions.parquet"
 IMPLIED_FACTORS_STORE = DATA_DIR / "implied_factors.parquet"
 # factors you set by hand (`corp-factor set`) — override every other source
 MANUAL_FACTORS_FILE = DATA_DIR / "manual_factors.json"
+# NSE symbol renames (screener/symbol_changes.py)
+SYMBOL_CHANGES_FILE = DATA_DIR / "symbolchange.csv"
+# NSE daily index closes, P/E, P/B, dividend yield (screener/index_history.py)
+INDEX_CLOSES_STORE = DATA_DIR / "index_closes.parquet"
 DIVERGENCE_LOG = DATA_DIR / "bhavcopy_divergence.jsonl"
 LOCAL_CONFIG_FILE = DATA_DIR / "config_local.toml"
 
@@ -196,6 +200,13 @@ KC_ATR_PERIOD, KC_MULT = 20, 1.5
 # per-symbol fallback for any history NSE files don't cover. Flip via
 # data/config_local.toml once `source-compare` comes back clean.
 PRIMARY_SOURCE = "yfinance"
+# Benchmark for rel_strength, cohorts and backtests: an NSE index from
+# index_closes.parquet (`index-backfill`). With Yahoo prices (dividends
+# folded in) it is the index WITH dividends reinvested; with NSE prices
+# (no dividends) the price index — so stock and benchmark returns are
+# always measured the same way. Falls back to Yahoo's Nifty 50 if the
+# index store is missing.
+BENCHMARK_INDEX = "NIFTY 500"
 
 # ---------------------------------------------------------------- parser
 ANTHROPIC_MODEL = "claude-sonnet-4-6"
@@ -204,7 +215,7 @@ ANTHROPIC_MODEL = "claude-sonnet-4-6"
 _OVERRIDABLE = (
     "MIN_MEDIAN_TURNOVER_CR", "MAX_STALENESS_DAYS",
     "PIVOT_K", "SR_LOOKBACK", "SR_MIN_TOUCHES", "SR_CLUSTER_TOL_PCT",
-    "SPARK_BARS", "MAX_MATCHES", "PRIMARY_SOURCE",
+    "SPARK_BARS", "MAX_MATCHES", "PRIMARY_SOURCE", "BENCHMARK_INDEX",
 )
 
 

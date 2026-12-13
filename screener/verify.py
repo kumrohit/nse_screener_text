@@ -97,10 +97,30 @@ def _label_disagreements(bad: pd.DataFrame,
     label[seam] = "Yahoo seam"
     label[ahead(div, DIVIDEND_EARLY_DAYS)] = "dividend (Yahoo early)"
     label[timing] = "timing"
+    # on the ex-date, or the first day after it when trading was
+    # suspended over the ex-date (HEG, Sep 2026)
     label[on_day(dr)] = "demerger/rights"
+    label[_first_after(bad, dr, 15)] = "demerger/rights"
     label[on_day(div)] = "dividend"
     label[on_day(split)] = "split/bonus"
     return label
+
+
+def _first_after(bad: pd.DataFrame, ev: pd.DataFrame, days: int) -> pd.Series:
+    """True for the earliest disagreeing day of a symbol within `days`
+    after one of its events' ex-dates."""
+    hit = pd.Series(False, index=bad.index)
+    if ev.empty:
+        return hit
+    for sym, ex in zip(ev["symbol"], ev["ex_date"]):
+        # only a big one-source move — the demerger drop itself — so an
+        # ordinary disagreement a few days after an ex-date isn't excused
+        rows = bad[(bad["symbol"] == sym) & (bad["date"] > ex)
+                   & (bad["date"] <= ex + pd.Timedelta(days=days))
+                   & (bad["diff"].abs() > 15)]
+        if not rows.empty:
+            hit[rows["date"].idxmin()] = True
+    return hit
 
 
 def compare_sources(yahoo: pd.DataFrame, nse: pd.DataFrame,
