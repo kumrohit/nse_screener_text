@@ -45,6 +45,24 @@ def _norm(c: str) -> str:
     return " ".join(str(c).replace("﻿", "").strip().lower().split())
 
 
+def _parse_dates(col: pd.Series) -> pd.Series:
+    """NSE has written the date as 06-04-2023, 06-Apr-2023 and
+    2023-04-06 in different years. Each form is parsed with its own
+    format: a blanket dayfirst parse turns 2023-04-06 into 4 June
+    (seen 2026-12-13: Apr 2023 closes stored under Jun/Nov 2023)."""
+    s = col.astype(str).str.strip()
+    out = pd.Series(pd.NaT, index=s.index, dtype="datetime64[ns]")
+    for pattern, fmt in ((r"^\d{4}-\d{2}-\d{2}", "%Y-%m-%d"),
+                         (r"^\d{1,2}-[A-Za-z]{3}-\d{4}$", "%d-%b-%Y"),
+                         (r"^\d{1,2}-\d{1,2}-\d{4}$", "%d-%m-%Y"),
+                         (r"^\d{1,2}/\d{1,2}/\d{4}$", "%d/%m/%Y")):
+        m = s.str.match(pattern) & out.isna()
+        if m.any():
+            out[m] = pd.to_datetime(s[m].str[:10] if fmt == "%Y-%m-%d"
+                                    else s[m], format=fmt, errors="coerce")
+    return out
+
+
 def parse_day(text: str) -> pd.DataFrame:
     """One day's file -> [index, date, open, high, low, close, pe, pb,
     div_yield]. Column names are matched loosely (NSE has renamed them
@@ -63,8 +81,7 @@ def parse_day(text: str) -> pd.DataFrame:
                                   errors="coerce")
     out = pd.DataFrame({
         "index": pick("index name").astype(str).str.strip().str.upper(),
-        "date": pd.to_datetime(pick("index date").astype(str).str.strip(),
-                               dayfirst=True, errors="coerce"),
+        "date": _parse_dates(pick("index date")),
         "open": num(pick("open")), "high": num(pick("high")),
         "low": num(pick("low")), "close": num(pick("closing")),
         "pe": num(pick("p/e")), "pb": num(pick("p/b")),
@@ -83,7 +100,11 @@ def _get_day(d: dt.date) -> pd.DataFrame | None:
             r.raise_for_status()
             if not _norm(r.text[:40]).startswith("index name"):
                 raise ValueError(f"not an index file: {r.text[:60]!r}")
-            return parse_day(r.text)
+            df = parse_day(r.text)
+            wrong = df["date"] != pd.Timestamp(d)
+            if wrong.all():
+                return None          # a file for some other day
+            return df[~wrong]
         except Exception as exc:  # noqa: BLE001
             if attempt == MAX_RETRIES:
                 raise RuntimeError(f"index file {d}: {exc}") from exc
@@ -119,6 +140,15 @@ def backfill(days: list[dt.date] | None = None, pause: float = 1.0,
                                       columns=["date"])["date"]
                       .dt.date.unique())
     store = load()
+    if not store.empty:
+        # rows dated on a non-trading day came from a misread date
+        # (2023-04-06 read as 4 June): drop them so the real day refetches
+        stray = ~store["date"].dt.date.isin(set(days))
+        if stray.any():
+            progress(f"[index] dropping {int(stray.sum())} rows dated on "
+                     "non-trading days (misread dates)")
+            store = store[~stray]
+            _save(store)
     have = set(store["date"].dt.date) if not store.empty else set()
     todo = [d for d in days if d not in have]
     rep = {"requested": len(todo), "fetched": 0, "no_file": [],

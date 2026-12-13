@@ -610,3 +610,11 @@ def test_backfill_refetches_days_saved_in_the_old_format(tmp_path, monkeypatch):
     assert asked == [d1]
     st = pd.read_parquet(config.BHAVCOPY_STORE)
     assert set(st[st["date"] == pd.Timestamp(d1)]["symbol"]) == {"AAA", "REIT"}
+
+
+def test_index_dates_in_every_nse_format():
+    from screener import index_history as ih
+    head = "Index Name,Index Date,Open Index Value,High Index Value,Low Index Value,Closing Index Value,P/E,P/B,Div Yield\n"
+    for raw in ("06-04-2023", "06-Apr-2023", "2023-04-06", "06/04/2023"):
+        df = ih.parse_day(head + f"Nifty 500,{raw},1,1,1,14800,20,3,1.4")
+        assert df["date"].iloc[0] == pd.Timestamp("2023-04-06"), raw
