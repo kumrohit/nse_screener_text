@@ -217,6 +217,41 @@ STORE_GAP_SYMBOL_PCT = 0.05  # >5% of eligible symbols missing a date = a
                              # store-level gap, not per-symbol staleness
 
 
+SOURCE_UNEXPLAINED_MAX = 0.0005   # 0.05% of shared days
+
+
+def check_source_agreement(yahoo: pd.DataFrame,
+                           bhav_prices: pd.DataFrame | None
+                           ) -> tuple[str, str, str]:
+    """NSE (adjusted) vs Yahoo, as `source-compare` measures it: daily
+    returns over the same dates, each disagreement labelled. Levels are
+    not compared — Yahoo folds dividends in, NSE doesn't. PASS when
+    unexplained days are under SOURCE_UNEXPLAINED_MAX of shared days."""
+    name = "NSE vs Yahoo (daily returns)"
+    if bhav_prices is None or bhav_prices.empty:
+        return (name, WARN, "no NSE bhavcopy store yet — run "
+                "`bhavcopy-backfill`")
+    from . import bhavcopy, data_ingest
+    syms = set(yahoo["symbol"])
+    nse = data_ingest.bhavcopy_adjusted(syms)
+    actions = bhavcopy.load_corporate_actions()
+    if nse.empty:
+        return (name, WARN, "no overlapping symbols between the stores")
+    summary, bad = compare_sources(yahoo, nse, syms, actions=actions)
+    shared = int(summary["shared_days"].sum())
+    unexp = bad[bad["explained"] == "unexplained"]
+    rate = len(unexp) / shared if shared else 0.0
+    worst = (unexp.assign(a=unexp["diff"].abs())
+             .sort_values("a", ascending=False)["symbol"].unique()[:5])
+    detail = (f"{shared:,} shared days; {len(bad)} differ by more than "
+              f"{RET_DIFF_PCT}% — {len(bad) - len(unexp)} explained "
+              f"(dividends, splits, demergers, Yahoo timing), {len(unexp)} "
+              f"unexplained ({100 * rate:.3f}%)")
+    if len(unexp):
+        detail += f", e.g. {', '.join(worst)} — see `source-compare`"
+    return (name, PASS if rate < SOURCE_UNEXPLAINED_MAX else WARN, detail)
+
+
 def check_date_continuity(prices: pd.DataFrame,
                           benchmark: pd.Series | None
                           ) -> tuple[str, str, str]:
@@ -247,6 +282,12 @@ def check_date_continuity(prices: pd.DataFrame,
     store_min, store_max = prices["date"].min(), prices["date"].max()
     calendar = benchmark.index[(benchmark.index >= store_min)
                                & (benchmark.index <= store_max)]
+    # NSE's calendar (the NSE index series) includes special weekend
+    # sessions — Diwali Muhurat, budget Saturdays/Sundays, DR drills —
+    # which Yahoo carries only sometimes (1 Feb 2025 yes, Muhurat no):
+    # weekend sessions count only where the store has any bar at all
+    held = set(prices.loc[prices["date"].dt.dayofweek >= 5, "date"].unique())
+    calendar = calendar[(calendar.dayofweek < 5) | calendar.isin(held)]
     if len(calendar) == 0:
         return ("date continuity", WARN,
                 "no overlapping benchmark dates to check the store against")
@@ -490,7 +531,7 @@ def verify_store(prices: pd.DataFrame, universe: pd.DataFrame,
                   "check for data gaps"))
 
     # -- data layer v2 side-by-side evidence (Item 3, pre-cutover) ----
-    r.append(check_cross_source(prices, bhav_prices))
+    r.append(check_source_agreement(prices, bhav_prices))
     r.append(check_screen_log(screen_log_lines, screen_log_rotated_lines))
     if backup_info is not None:
         r.append(check_backup(backup_info))

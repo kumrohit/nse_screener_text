@@ -225,18 +225,29 @@ def point_in_time(panels: dict[str, pd.DataFrame],
 
 def members_at(panels: dict[str, pd.DataFrame], as_of
                ) -> dict[str, pd.DataFrame]:
-    """The panels of stocks that were members on `as_of` ("latest" =
-    each panel's last row)."""
+    """The panels of stocks that were index members on the market's
+    trading day `as_of` ("latest" = the newest trading day across all
+    panels; a date = the last trading day on or before it). A stock
+    counts only if it has a bar ON that day: one that merged or was
+    delisted while still in the index (HDFC, Jul 2023) keeps
+    `in_index` True on its final bar and must not look like a member
+    on every later date."""
+    lasts = [p.index[-1] for p in panels.values() if len(p)]
+    if not lasts:
+        return {}
+    day = max(lasts)
+    if as_of not in (None, "latest"):
+        cutoff = pd.Timestamp(as_of)
+        before = [p.index[p.index <= cutoff] for p in panels.values()]
+        cands = [ix[-1] for ix in before if len(ix)]
+        if not cands:
+            return {}
+        day = max(cands)
     out = {}
     for s, p in panels.items():
-        if "in_index" not in p.columns:
-            out[s] = p
+        if day not in p.index:
             continue
-        if as_of in (None, "latest"):
-            ok = bool(p["in_index"].iloc[-1]) if len(p) else False
-        else:
-            sub = p.loc[:pd.Timestamp(as_of), "in_index"]
-            ok = bool(sub.iloc[-1]) if len(sub) else False
-        if ok:
-            out[s] = p
+        if "in_index" in p.columns and not bool(p.at[day, "in_index"]):
+            continue
+        out[s] = p
     return out

@@ -159,3 +159,22 @@ def test_backtest_eligibility_requires_membership():
     p["in_index"] = [i < 10 for i in range(len(p))]
     elig = backtest.liquidity_series(p, 0.0)
     assert elig.iloc[:10].all() and not elig.iloc[10:].any()
+
+
+def test_delisted_member_is_not_a_member_later():
+    live, gone = _panel(30), _panel(10)          # gone stops trading early
+    live["in_index"] = True
+    gone["in_index"] = True                      # in the index to the end
+    panels = {"LIVE": live, "GONE": gone}
+    assert set(panel_store.members_at(panels, "latest")) == {"LIVE"}
+    later = live.index[20]
+    assert set(panel_store.members_at(panels, later)) == {"LIVE"}
+    assert set(panel_store.members_at(panels, gone.index[-1])) == {"LIVE", "GONE"}
+
+
+def test_backtest_note_reflects_point_in_time_universe():
+    p1, p2 = _panel(30), _panel(30)
+    p1["in_index"], p2["in_index"] = True, [i < 15 for i in range(30)]
+    assert backtest._point_in_time({"A": p1, "B": p2})
+    p2["in_index"] = True
+    assert not backtest._point_in_time({"A": p1, "B": p2})

@@ -89,7 +89,7 @@ def cmd_backfill(args) -> None:
 
 def cmd_update(args) -> None:
     universe_id = getattr(args, "universe", universes.DEFAULT_UNIVERSE)
-    uni = universe.fetch_universe(universe_id=universe_id)
+    uni = universe.fetch_universe(universe_id=universe_id, max_age_days=1)
     prices, report = data_ingest.update_all(uni, universe_id=universe_id)
     _write_through_panel_cache(universe_id, prices)
     print(f"Updated: {data_ingest.describe_update(report)}")

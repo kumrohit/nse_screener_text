@@ -110,7 +110,9 @@ SURVIVORSHIP_FREE_NOTE = (
     "tracked symbol stays in its cohort even if later delisted or "
     "suspended (flagged stale, never dropped). This is the one bias the "
     "backtester cannot fully remove — IS (backtest) numbers are "
-    "survivorship-flattered, OOS (cohort) numbers are small-sample. "
+    "survivorship-flattered unless point-in-time index membership is "
+    "loaded (`membership-build`, with NSE prices); OOS (cohort) numbers "
+    "are small-sample. "
     "Neither is a return forecast; both are for ranking filters."
 )
 

@@ -383,7 +383,7 @@ def load(universe_id: str = "nifty500") -> pd.DataFrame | None:
     return pd.read_parquet(path) if path.exists() else None
 
 
-REFRESH_DAYS = 7
+REFRESH_DAYS = 1      # daily, alongside the index list itself
 
 
 def refresh(current: set[str], universe_id: str = "nifty500",

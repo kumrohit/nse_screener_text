@@ -72,6 +72,24 @@ SURVIVORSHIP_NOTE = (
     "return expectations."
 )
 
+POINT_IN_TIME_NOTE = (
+    "Point-in-time universe: on each date only the stocks that were index "
+    "members that day are eligible — {n} stocks over the period, including "
+    "those since dropped, merged or delisted, so the losers are in the "
+    "average. Remaining gaps: sector and cap-tier conditions use today's "
+    "classification and skip stocks no longer in the index; cross-sectional "
+    "ranks are taken across all stocks with data that day. Use these numbers "
+    "to rank filters, not as return forecasts."
+)
+
+
+def _point_in_time(panels: dict[str, pd.DataFrame]) -> bool:
+    """Panels carry real membership history (some stock out of the
+    index on some date), not today's list projected backward."""
+    return any("in_index" in p.columns and not p["in_index"].all()
+               for p in panels.values())
+
+
 DEFAULT_HORIZONS = (5, 20, 60)
 DEFAULT_COOLDOWN = 20
 DEFAULT_COST_PCT = 0.30          # % round trip
@@ -916,7 +934,9 @@ def backtest_spec(panels: dict[str, pd.DataFrame],
         "spec_hash": dsl.spec_hash(screen),
         "english": dsl.describe(screen),
         "hypothesis": hypothesis,
-        "survivorship_note": survivorship_note or SURVIVORSHIP_NOTE,
+        "survivorship_note": (POINT_IN_TIME_NOTE.format(n=len(symbols))
+                              if _point_in_time(panels)
+                              else survivorship_note or SURVIVORSHIP_NOTE),
         "cooldown": cooldown, "cost_pct": cost_pct,
         "min_turnover_cr": min_turnover_cr, "stride": stride,
         "n_symbols": len(symbols), "n_events_total": int(len(events_df)),

@@ -253,12 +253,19 @@ def fetch_fno_eligible(force_refresh: bool = False) -> set[str]:
 
 
 def fetch_universe(force_refresh: bool = False,
-                   universe_id: str = DEFAULT_UNIVERSE) -> pd.DataFrame:
+                   universe_id: str = DEFAULT_UNIVERSE,
+                   max_age_days: float | None = None) -> pd.DataFrame:
     """Return DataFrame with columns: symbol, name, industry, yf_ticker.
     Dispatches to the right fetch source/format per `universe_id` — a
     new universe plugs in here plus a registry entry, no other caller
     needs to change (ROADMAP Item 15 Phase A)."""
     ufile = config.universe_file(universe_id)
+    if (max_age_days is not None and ufile.exists() and not force_refresh):
+        import time as _time
+        age = (_time.time() - ufile.stat().st_mtime) / 86400
+        # the index list changes on review dates (end-Mar/Sep) and on
+        # interim replacements; `update` passes max_age_days=1
+        force_refresh = age >= max_age_days
     try:
         fetcher = _FETCHERS[universe_id]
     except KeyError:

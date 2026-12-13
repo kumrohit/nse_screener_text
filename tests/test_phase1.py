@@ -627,3 +627,26 @@ def test_index_file_with_month_first_date_is_kept():
     got = ih._for_day(df, dt.date(2023, 4, 6))
     assert got["date"].iloc[0] == pd.Timestamp("2023-04-06")
     assert ih._for_day(df, dt.date(2023, 4, 7)) is None
+
+
+def test_date_continuity_ignores_weekend_sessions_for_yahoo_store():
+    days = pd.bdate_range("2026-11-02", "2026-11-13")
+    bench = pd.Series(1.0, index=days.append(pd.DatetimeIndex(["2026-11-08"]))
+                      .sort_values())                      # Muhurat Sunday
+    prices = pd.DataFrame([(s, d) for s in ("A", "B") for d in days],
+                          columns=["symbol", "date"]).assign(close=1.0)
+    assert verify.check_date_continuity(prices, bench)[1] == verify.PASS
+
+
+def test_source_agreement_check(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "BHAVCOPY_STORE", tmp_path / "b.parquet")
+    monkeypatch.setattr(config, "CORP_ACTIONS_STORE", tmp_path / "ca.parquet")
+    dates = pd.bdate_range("2026-01-01", periods=30)
+    close = np.linspace(100, 110, 30)
+    bhav = pd.DataFrame({"symbol": "A", "series": "EQ", "date": dates,
+                         "open": close, "high": close, "low": close,
+                         "close": close, "volume": 1.0, "delivery_pct": 50.0})
+    bhav.to_parquet(config.BHAVCOPY_STORE)
+    yahoo = bhav[["symbol", "date", "open", "high", "low", "close", "volume"]]
+    name, status, detail = verify.check_source_agreement(yahoo, bhav)
+    assert status == verify.PASS and "0 unexplained" in detail

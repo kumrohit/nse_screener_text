@@ -281,7 +281,7 @@ def _run_data_update(universe_id: str) -> None:
     import datetime as _dt
     from . import data_ingest, panel_store, universe as uni_mod
     try:
-        uni = uni_mod.fetch_universe(universe_id=universe_id)
+        uni = uni_mod.fetch_universe(universe_id=universe_id, max_age_days=1)
         prices, report = data_ingest.update_all(uni, universe_id=universe_id)
         panel_store.write_through(universe_id, prices)
         with _update_lock:
