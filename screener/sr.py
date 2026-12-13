@@ -83,3 +83,59 @@ def nearest_levels(panel: pd.DataFrame, i: int, **kw
     resistances = [l for l, _ in levels if l > close]
     return (max(supports) if supports else None,
             min(resistances) if resistances else None)
+
+
+def nearest_levels_series(panel: pd.DataFrame, k: int = PIVOT_K,
+                          lookback: int = SR_LOOKBACK,
+                          min_touches: int = SR_MIN_TOUCHES,
+                          tol_pct: float = SR_CLUSTER_TOL_PCT
+                          ) -> tuple[np.ndarray, np.ndarray]:
+    """`nearest_levels(panel, i)` for EVERY row i at once, for backtests
+    (2026-12-13: per-bar calls cost ~3.5 s per stock, 40+ min for a
+    Nifty 500 backtest). Same numbers: inside the window [i-lookback, i]
+    a bar is a pivot exactly when it is a pivot of the full series AND
+    lies at least k bars from both window edges (the centred window then
+    fits inside), so the pivots are found once and only the clustering
+    runs per row. Returns (support, resistance) arrays, NaN = none."""
+    n = len(panel)
+    sup = np.full(n, np.nan)
+    res = np.full(n, np.nan)
+    if n < 2 * k + 1:
+        return sup, res
+    ph, pl = find_pivots(panel, k)
+    hi = panel["high"].to_numpy(dtype=float)
+    lo_ = panel["low"].to_numpy(dtype=float)
+    close = panel["close"].to_numpy(dtype=float)
+    piv_idx = np.concatenate([np.flatnonzero(ph.to_numpy()),
+                              np.flatnonzero(pl.to_numpy())])
+    piv_px = np.concatenate([hi[ph.to_numpy()], lo_[pl.to_numpy()]])
+    order = np.argsort(piv_idx, kind="stable")
+    piv_idx, piv_px = piv_idx[order], piv_px[order]
+    for i in range(n):
+        lo = max(0, i - lookback)
+        if i - lo + 1 < 2 * k + 1:
+            continue
+        a = np.searchsorted(piv_idx, lo + k, side="left")
+        b = np.searchsorted(piv_idx, i - k, side="right")
+        if a >= b:
+            continue
+        prices = np.sort(piv_px[a:b])
+        levels = []
+        cluster = [prices[0]]
+        for p in prices[1:]:
+            if 100 * (p - cluster[-1]) / cluster[-1] <= tol_pct:
+                cluster.append(p)
+            else:
+                if len(cluster) >= min_touches:
+                    levels.append(float(np.mean(cluster)))
+                cluster = [p]
+        if len(cluster) >= min_touches:
+            levels.append(float(np.mean(cluster)))
+        c = close[i]
+        s = [l for l in levels if l <= c]
+        r = [l for l in levels if l > c]
+        if s:
+            sup[i] = max(s)
+        if r:
+            res[i] = min(r)
+    return sup, res

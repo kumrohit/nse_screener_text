@@ -178,3 +178,27 @@ def test_backtest_note_reflects_point_in_time_universe():
     assert backtest._point_in_time({"A": p1, "B": p2})
     p2["in_index"] = True
     assert not backtest._point_in_time({"A": p1, "B": p2})
+
+
+def test_vectorised_sr_conditions_match_per_bar_evaluator():
+    """backtest._vec_sr (one pass of sr.nearest_levels_series) must give
+    the same answer as the screen's per-bar functions on every bar."""
+    from screener import evaluator, indicators
+    rng = np.random.default_rng(7)
+    idx = pd.bdate_range("2023-01-02", periods=400)
+    close = 100 * np.exp(np.cumsum(rng.normal(0, 0.02, len(idx))))
+    prices = pd.DataFrame({"symbol": "X", "date": idx, "open": close,
+                           "high": close * (1 + rng.uniform(0, .02, len(idx))),
+                           "low": close * (1 - rng.uniform(0, .02, len(idx))),
+                           "close": close, "volume": 1e6})
+    p = indicators.build_panels(prices)["X"]
+    fn = {"breakout_resistance": evaluator.cond_breakout_resistance,
+          "near_support": evaluator.cond_near_support,
+          "near_resistance": evaluator.cond_near_resistance}
+    for c in ({"type": "breakout_resistance", "lookback": 5},
+              {"type": "breakout_resistance", "lookback": 3, "buffer_pct": 1},
+              {"type": "near_support", "tolerance_pct": 2},
+              {"type": "near_resistance", "tolerance_pct": 3}):
+        vec = backtest._vec_sr(p, c, c["type"], {}).to_numpy()
+        slow = np.array([fn[c["type"]](p, c, i) for i in range(len(p))])
+        assert (vec == slow).all(), c

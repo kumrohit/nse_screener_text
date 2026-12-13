@@ -488,6 +488,35 @@ def _stride_cross_section_series(panel: pd.DataFrame, c: dict, ctype: str,
 
 
 # ------------------------------------------------------------ per-symbol signal
+_SR_TYPES = ("near_support", "near_resistance", "breakout_resistance")
+
+
+def _vec_sr(panel: pd.DataFrame, c: dict, ctype: str, cache: dict
+            ) -> pd.Series:
+    """Support/resistance conditions on every bar from one pass of
+    `sr.nearest_levels_series` (same levels as the per-bar evaluator
+    functions; ~16x faster and no stride sampling)."""
+    from . import sr
+    if "sr_levels" not in cache:
+        cache["sr_levels"] = sr.nearest_levels_series(panel)
+    sup, res = cache["sr_levels"]
+    close = panel["close"].to_numpy(dtype=float)
+    with np.errstate(invalid="ignore", divide="ignore"):
+        if ctype == "near_support":
+            ok = 100 * (close - sup) / sup <= float(c["tolerance_pct"])
+        elif ctype == "near_resistance":
+            ok = 100 * (res - close) / close <= float(c["tolerance_pct"])
+        else:   # breakout_resistance: level as of `lookback` bars ago
+            lb = int(c.get("lookback", 5))
+            buf = float(c.get("buffer_pct", 0.0))
+            prior = np.full(len(close), np.nan)
+            if len(close) > lb:
+                prior[lb:] = res[:-lb]
+            prior[:min(len(close), 30 + lb)] = np.nan    # j < 30 -> False
+            ok = close > prior * (1 + buf / 100)
+    return pd.Series(np.nan_to_num(ok, nan=0).astype(bool), index=panel.index)
+
+
 def _condition_series(panel, c, *, symbol, sector_by_symbol,
                       cap_tier_by_symbol, benchmark,
                       weekly_cache, stride, dates_grid, cs_grid,
@@ -508,6 +537,8 @@ def _condition_series(panel, c, *, symbol, sector_by_symbol,
         return _vec_cap_tier(panel, c, symbol, cap_tier_by_symbol)
     if ctype == "breadth":
         return _vec_breadth(panel, c, breadth_df)
+    if ctype in _SR_TYPES:
+        return _vec_sr(panel, c, ctype, weekly_cache)
     if ctype in EXPENSIVE_SYMBOL_TYPES:
         return _stride_symbol_series(panel, c, ctype, stride)
     if ctype in EXPENSIVE_CROSS_TYPES:
