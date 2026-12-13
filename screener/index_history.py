@@ -90,6 +90,22 @@ def parse_day(text: str) -> pd.DataFrame:
     return out.dropna(subset=["index", "date", "close"])
 
 
+def _for_day(df: pd.DataFrame, d: dt.date) -> pd.DataFrame | None:
+    """Rows dated `d`. A few Apr-2023 files write the date month-first
+    (04-06-2023 for 6 Apr), which reads as 4 June: a date that is `d`
+    with day and month swapped is taken as `d` (the file was requested
+    for `d`). Anything else is a file for some other day -> None."""
+    want = pd.Timestamp(d)
+    dates = df["date"]
+    swapped = pd.to_datetime(
+        dict(year=dates.dt.year, month=dates.dt.day, day=dates.dt.month),
+        errors="coerce")
+    ok = (dates == want) | (swapped == want)
+    if not ok.any():
+        return None
+    return df[ok].assign(date=want)
+
+
 def _get_day(d: dt.date) -> pd.DataFrame | None:
     url = URL.format(d=d.strftime("%d%m%Y"))
     for attempt in range(1, MAX_RETRIES + 1):
@@ -100,11 +116,7 @@ def _get_day(d: dt.date) -> pd.DataFrame | None:
             r.raise_for_status()
             if not _norm(r.text[:40]).startswith("index name"):
                 raise ValueError(f"not an index file: {r.text[:60]!r}")
-            df = parse_day(r.text)
-            wrong = df["date"] != pd.Timestamp(d)
-            if wrong.all():
-                return None          # a file for some other day
-            return df[~wrong]
+            return _for_day(parse_day(r.text), d)
         except Exception as exc:  # noqa: BLE001
             if attempt == MAX_RETRIES:
                 raise RuntimeError(f"index file {d}: {exc}") from exc

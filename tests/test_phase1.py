@@ -618,3 +618,12 @@ def test_index_dates_in_every_nse_format():
     for raw in ("06-04-2023", "06-Apr-2023", "2023-04-06", "06/04/2023"):
         df = ih.parse_day(head + f"Nifty 500,{raw},1,1,1,14800,20,3,1.4")
         assert df["date"].iloc[0] == pd.Timestamp("2023-04-06"), raw
+
+
+def test_index_file_with_month_first_date_is_kept():
+    from screener import index_history as ih
+    df = ih.parse_day("Index Name,Index Date,Closing Index Value,Div Yield\n"
+                      "Nifty 500,04-06-2023,14800,1.4")       # = 6 Apr
+    got = ih._for_day(df, dt.date(2023, 4, 6))
+    assert got["date"].iloc[0] == pd.Timestamp("2023-04-06")
+    assert ih._for_day(df, dt.date(2023, 4, 7)) is None
