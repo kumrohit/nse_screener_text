@@ -172,6 +172,24 @@ PRIMARY_SOURCE = "bhavcopy"
 The indicator panels rebuild automatically on the next load; remove the
 line to switch back.
 
+## New dashboard (Phase 3, in progress)
+
+Open **http://127.0.0.1:8601/app** with the usual `python -m screener.webapp`.
+Today (your most-run or pinned screens), Screens (library, live-checked
+spec editor, results) and Data are built; Watchlist, Sizing and Pairs
+still link to the current interface at http://127.0.0.1:8601/. A global
+"As of" date replays every page on a past day, among that day's index
+members. Click any stock (or j/k + Enter) for its chart drawer.
+
+The built app is committed in `web/app/`, so running it needs no Node.
+To change the frontend (`frontend/`, React + TypeScript + Vite):
+
+```bash
+python scripts/export_openapi.py     # after changing an /api/v2 model
+cd frontend && npm install && npm run gen:api && npm run build
+npm run dev                          # live reload on :5173, API proxied to :8601
+```
+
 ## API v2 (Phase 2, for the new dashboard)
 
 Typed endpoints under `/api/v2`, running beside the current UI's routes

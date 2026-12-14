@@ -1502,3 +1502,11 @@ if __name__ == "__main__":
 # API v2 (Phase 2): typed routes for the React dashboard, beside v1
 from .api_v2 import router as _api_v2_router  # noqa: E402
 app.include_router(_api_v2_router)
+
+# The React dashboard (Phase 3), built from frontend/ into web/app/ by
+# `npm run build`; served at /app beside the current UI.
+from pathlib import Path as _Path  # noqa: E402
+_APP_DIR = _Path(__file__).resolve().parent.parent / "web" / "app"
+if _APP_DIR.exists():
+    from fastapi.staticfiles import StaticFiles  # noqa: E402
+    app.mount("/app", StaticFiles(directory=_APP_DIR, html=True), name="app")

@@ -54,3 +54,5 @@ data/*.xls
 data/tri_sample.json
 data/membership/
 data/logs/
+frontend/node_modules/
+frontend/dist/

@@ -1,0 +1,41 @@
+import createClient from "openapi-fetch";
+import type { components, paths } from "./schema";
+
+export const api = createClient<paths>({ baseUrl: "" });
+
+export type Schemas = components["schemas"];
+export type Status = Schemas["StatusOut"];
+export type RunOut = Schemas["RunOut"];
+export type MatchRow = Schemas["MatchRow"];
+export type Preset = Schemas["PresetOut"];
+export type Frequent = Schemas["FrequentScreen"];
+export type SymbolOut = Schemas["SymbolOut"];
+export type ValidateOut = Schemas["ValidateOut"];
+export type Spec = Record<string, unknown>;
+
+/** FastAPI errors come back as {detail: string[] | {msg}[]}. */
+export function errorText(e: unknown): string {
+  if (!e) return "Request failed";
+  const d = (e as { detail?: unknown }).detail;
+  if (Array.isArray(d))
+    return d.map((x) => (typeof x === "string" ? x : (x as { msg?: string }).msg ?? JSON.stringify(x))).join("; ");
+  if (typeof d === "string") return d;
+  return e instanceof Error ? e.message : "Request failed";
+}
+
+async function unwrap<T>(p: Promise<{ data?: T; error?: unknown }>): Promise<T> {
+  const { data, error } = await p;
+  if (error !== undefined || data === undefined) throw new Error(errorText(error));
+  return data;
+}
+
+export const fetchStatus = () => unwrap(api.GET("/api/v2/status"));
+export const fetchPresets = () => unwrap(api.GET("/api/v2/presets"));
+export const fetchFrequent = () =>
+  unwrap(api.GET("/api/v2/screens/frequent", { params: { query: { days: 120, limit: 8 } } }));
+export const runScreen = (spec: Spec, as_of: string | null) =>
+  unwrap(api.POST("/api/v2/screens/run", { body: { spec, as_of } }));
+export const validateSpec = (spec: Spec) =>
+  unwrap(api.POST("/api/v2/screens/validate", { body: { spec } }));
+export const fetchSymbol = (symbol: string, days = 250) =>
+  unwrap(api.GET("/api/v2/symbols/{symbol}", { params: { path: { symbol }, query: { days } } }));

@@ -70,3 +70,26 @@ def test_openapi_lists_v2_routes():
     for p in ("/api/v2/status", "/api/v2/catalog", "/api/v2/presets",
               "/api/v2/screens/run", "/api/v2/screens/validate"):
         assert p in paths
+
+
+def test_symbol_detail_for_the_drawer():
+    sym = client.post("/api/v2/screens/run", json={"spec": SPEC}).json()[
+        "matches"][0]["symbol"]
+    j = client.get(f"/api/v2/symbols/{sym}?days=60").json()
+    assert j["symbol"] == sym and len(j["bars"]) == 60
+    assert {"o", "h", "l", "c"} <= set(j["bars"][0])
+    assert client.get("/api/v2/symbols/NOPE").status_code == 404
+
+
+def test_frequent_screens_from_the_log(tmp_path, monkeypatch):
+    import json as _json
+    import datetime as _dt
+    log = tmp_path / "log.jsonl"
+    now = _dt.datetime.now().isoformat(timespec="seconds")
+    other = {"conditions": [{"type": "trend", "direction": "up"}]}
+    log.write_text("\n".join(_json.dumps({"ts": now, "spec": s})
+                             for s in [SPEC, SPEC, other]))
+    monkeypatch.setattr(webapp, "LOG_FILE", log)
+    j = client.get("/api/v2/screens/frequent").json()
+    assert [x["runs"] for x in j] == [2, 1]
+    assert j[0]["spec_hash"] == dsl.spec_hash(SPEC)
