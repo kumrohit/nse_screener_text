@@ -14,6 +14,8 @@ interface AppState {
   pinned: string[] | null;
   /** a spec handed from Today/presets to the Screens editor */
   openSpec: { spec: Record<string, unknown>; name: string } | null;
+  /** symbols handed to the Sizing page (from the drawer) */
+  sizeSymbols: string[] | null;
 }
 
 const PIN_KEY = "nse.pinned.v1";
@@ -39,6 +41,7 @@ let state: AppState = {
   drawerSpec: null,
   pinned: readPinned(),
   openSpec: null,
+  sizeSymbols: null,
 };
 const listeners = new Set<() => void>();
 
@@ -67,6 +70,10 @@ export const actions = {
       /* storage unavailable: keep it in memory */
     }
     set({ pinned });
+  },
+  sizeSymbols(symbols: string[]) {
+    set({ sizeSymbols: symbols, drawer: null });
+    window.location.hash = "/sizing";
   },
   editSpec(spec: Record<string, unknown>, name: string) {
     set({ openSpec: { spec, name } });

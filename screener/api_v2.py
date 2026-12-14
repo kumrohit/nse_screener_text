@@ -592,3 +592,147 @@ def watchlist_delete(item_id: str) -> dict:
         raise HTTPException(404, detail=[f"no watchlist entry {item_id!r}"])
     _wl_write(kept)
     return {"removed": True}
+
+
+# ------------------------------------------------------------------ sizing
+class SizingIn(BaseModel):
+    symbols: list[str] | None = Field(None, description="ranked; or give spec")
+    spec: dict[str, Any] | None = Field(None, description="size this screen's matches")
+    as_of: str | None = None
+    capital: float = Field(gt=0)
+    method: Literal["risk", "inverse_vol", "equal"] = "risk"
+    risk_pct: float = Field(1.0, gt=0, le=10)
+    max_positions: int = Field(10, ge=1, le=50)
+    max_position_pct: float = Field(15.0, gt=0, le=100)
+    sector_cap_pct: float = Field(30.0, gt=0, le=100)
+    min_ticket: float = Field(5000.0, ge=0)
+    heat_cap_pct: float | None = Field(6.0, gt=0, le=100,
+                                       description="total risk to stops; null = off")
+    realistic: bool = Field(True, description="Zerodha costs + gap risk")
+
+
+class PositionCosts(BaseModel):
+    buy: float
+    sell: float
+    entry: float
+    charges: float
+    slippage: float
+    total: float
+    pct: float
+
+
+class Position(BaseModel):
+    symbol: str
+    name: str | None = None
+    sector: str
+    entry: float
+    shares: int
+    value: float
+    pct_of_capital: float
+    stop_level: float
+    risk: float
+    rationale: str
+    gap_pct: float | None = None
+    turnover_cr: float | None = None
+    costs: PositionCosts | None = None
+
+
+class Excluded(BaseModel):
+    symbol: str
+    reason: str
+
+
+class SizingSummary(BaseModel):
+    deployed: float
+    cash: float
+    portfolio_risk: float
+    largest_sector: str | None = None
+    n_positions: int
+    round_trip_costs: float | None = None
+    entry_costs: float | None = None
+    heat_pct: float | None = None
+
+
+class SectorExposure(BaseModel):
+    sector: str
+    value: float
+    pct: float
+
+
+class SizingOut(BaseModel):
+    as_of: str
+    capital: float
+    method: str
+    positions: list[Position]
+    excluded: list[Excluded]
+    summary: SizingSummary
+    sectors: list[SectorExposure]
+    baseline: SizingSummary | None = Field(None, description="equal weight, same caps")
+    baseline_positions: int | None = None
+    costs_source: str
+    assumptions: list[str]
+    data_version: str
+
+
+@router.post("/sizing", response_model=SizingOut)
+def sizing(body: SizingIn) -> SizingOut:
+    from . import allocate, costs
+    st = _state()
+    uid = _universe_id()
+    as_of = body.as_of or "latest"
+    if body.symbols:
+        symbols = [s.strip().upper() for s in body.symbols if s.strip()]
+    elif body.spec:
+        ran = run(RunIn(spec=body.spec, as_of=as_of))
+        symbols = [m.symbol for m in ran.matches]
+    else:
+        raise HTTPException(422, detail=["give symbols or a spec"])
+    if not symbols:
+        raise HTTPException(422, detail=["nothing to size: the screen has no matches"])
+    panels = st.get("panels_all", st["panels"])
+    try:
+        res = allocate.allocate(
+            symbols, panels, st["universe"], body.capital, method=body.method,
+            risk_pct=body.risk_pct, max_positions=body.max_positions,
+            max_position_pct=body.max_position_pct,
+            sector_cap_pct=body.sector_cap_pct, min_ticket=body.min_ticket,
+            as_of=as_of, realistic=body.realistic,
+            heat_cap_pct=body.heat_cap_pct)
+    except ValueError as exc:
+        raise HTTPException(422, detail=[str(exc)]) from None
+    uni = st["universe"]
+    names = (dict(zip(uni["symbol"], uni["name"])) if uni is not None
+             and "name" in uni.columns else {})
+    positions = [Position(**{**p, "name": names.get(p["symbol"])})
+                 for p in res["positions"]]
+    by_sector: dict[str, float] = {}
+    for p in positions:
+        by_sector[p.sector] = by_sector.get(p.sector, 0.0) + p.value
+    sectors = sorted((SectorExposure(sector=k, value=round(v, 2),
+                                     pct=round(100 * v / body.capital, 2))
+                      for k, v in by_sector.items()), key=lambda x: -x.value)
+    base = res.get("baseline")
+    day = next((evaluator._row_at(panels[s], as_of) for s in symbols
+                if s in panels), None)
+    as_of_day = (str(panels[symbols[0]].index[day].date())
+                 if day is not None and symbols[0] in panels else str(as_of))
+    assumptions = [
+        "Stop = entry - 2 x ATR(14).",
+        ("Risk per share adds the stock's 95th-percentile overnight gap-down "
+         "(last 250 days) and round-trip costs: a stop can't fill above the "
+         "next open." if body.realistic else
+         "Risk per share = the stop distance only (no gaps, no costs)."),
+        (f"Total risk to stops is capped at {body.heat_cap_pct:g}% of capital."
+         if body.heat_cap_pct else "No portfolio heat cap."),
+        "Slippage is an estimate (half-spread by 20-day median turnover).",
+        "Equal weight under the same caps is shown for comparison.",
+    ]
+    return SizingOut(
+        as_of=as_of_day, capital=body.capital, method=body.method,
+        positions=positions,
+        excluded=[Excluded(**e) for e in res["excluded"]],
+        summary=SizingSummary(**res["summary"]), sectors=sectors,
+        baseline=SizingSummary(**base["summary"]) if base else None,
+        baseline_positions=len(base["positions"]) if base else None,
+        costs_source=costs.RATES_SOURCE, assumptions=assumptions,
+        data_version=data_version.current_id(uid))

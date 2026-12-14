@@ -443,6 +443,47 @@
      }
     }
    }
+  },
+  "/api/v2/sizing": {
+   "post": {
+    "tags": [
+     "v2"
+    ],
+    "summary": "Sizing",
+    "operationId": "sizing_api_v2_sizing_post",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/SizingIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/SizingOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
   }
  },
  "components": {
@@ -901,6 +942,24 @@
     ],
     "title": "DataVersion"
    },
+   "Excluded": {
+    "properties": {
+     "symbol": {
+      "type": "string",
+      "title": "Symbol"
+     },
+     "reason": {
+      "type": "string",
+      "title": "Reason"
+     }
+    },
+    "type": "object",
+    "required": [
+     "symbol",
+     "reason"
+    ],
+    "title": "Excluded"
+   },
    "FrequentScreen": {
     "properties": {
      "spec_hash": {
@@ -1136,6 +1195,145 @@
     ],
     "title": "ParseIn"
    },
+   "Position": {
+    "properties": {
+     "symbol": {
+      "type": "string",
+      "title": "Symbol"
+     },
+     "name": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Name"
+     },
+     "sector": {
+      "type": "string",
+      "title": "Sector"
+     },
+     "entry": {
+      "type": "number",
+      "title": "Entry"
+     },
+     "shares": {
+      "type": "integer",
+      "title": "Shares"
+     },
+     "value": {
+      "type": "number",
+      "title": "Value"
+     },
+     "pct_of_capital": {
+      "type": "number",
+      "title": "Pct Of Capital"
+     },
+     "stop_level": {
+      "type": "number",
+      "title": "Stop Level"
+     },
+     "risk": {
+      "type": "number",
+      "title": "Risk"
+     },
+     "rationale": {
+      "type": "string",
+      "title": "Rationale"
+     },
+     "gap_pct": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Gap Pct"
+     },
+     "turnover_cr": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Turnover Cr"
+     },
+     "costs": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/PositionCosts"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     }
+    },
+    "type": "object",
+    "required": [
+     "symbol",
+     "sector",
+     "entry",
+     "shares",
+     "value",
+     "pct_of_capital",
+     "stop_level",
+     "risk",
+     "rationale"
+    ],
+    "title": "Position"
+   },
+   "PositionCosts": {
+    "properties": {
+     "buy": {
+      "type": "number",
+      "title": "Buy"
+     },
+     "sell": {
+      "type": "number",
+      "title": "Sell"
+     },
+     "entry": {
+      "type": "number",
+      "title": "Entry"
+     },
+     "charges": {
+      "type": "number",
+      "title": "Charges"
+     },
+     "slippage": {
+      "type": "number",
+      "title": "Slippage"
+     },
+     "total": {
+      "type": "number",
+      "title": "Total"
+     },
+     "pct": {
+      "type": "number",
+      "title": "Pct"
+     }
+    },
+    "type": "object",
+    "required": [
+     "buy",
+     "sell",
+     "entry",
+     "charges",
+     "slippage",
+     "total",
+     "pct"
+    ],
+    "title": "PositionCosts"
+   },
    "PresetOut": {
     "properties": {
      "id": {
@@ -1317,6 +1515,310 @@
      "spec"
     ],
     "title": "ScreenIn"
+   },
+   "SectorExposure": {
+    "properties": {
+     "sector": {
+      "type": "string",
+      "title": "Sector"
+     },
+     "value": {
+      "type": "number",
+      "title": "Value"
+     },
+     "pct": {
+      "type": "number",
+      "title": "Pct"
+     }
+    },
+    "type": "object",
+    "required": [
+     "sector",
+     "value",
+     "pct"
+    ],
+    "title": "SectorExposure"
+   },
+   "SizingIn": {
+    "properties": {
+     "symbols": {
+      "anyOf": [
+       {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Symbols",
+      "description": "ranked; or give spec"
+     },
+     "spec": {
+      "anyOf": [
+       {
+        "additionalProperties": true,
+        "type": "object"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Spec",
+      "description": "size this screen's matches"
+     },
+     "as_of": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "As Of"
+     },
+     "capital": {
+      "type": "number",
+      "exclusiveMinimum": 0.0,
+      "title": "Capital"
+     },
+     "method": {
+      "type": "string",
+      "enum": [
+       "risk",
+       "inverse_vol",
+       "equal"
+      ],
+      "title": "Method",
+      "default": "risk"
+     },
+     "risk_pct": {
+      "type": "number",
+      "maximum": 10.0,
+      "exclusiveMinimum": 0.0,
+      "title": "Risk Pct",
+      "default": 1.0
+     },
+     "max_positions": {
+      "type": "integer",
+      "maximum": 50.0,
+      "minimum": 1.0,
+      "title": "Max Positions",
+      "default": 10
+     },
+     "max_position_pct": {
+      "type": "number",
+      "maximum": 100.0,
+      "exclusiveMinimum": 0.0,
+      "title": "Max Position Pct",
+      "default": 15.0
+     },
+     "sector_cap_pct": {
+      "type": "number",
+      "maximum": 100.0,
+      "exclusiveMinimum": 0.0,
+      "title": "Sector Cap Pct",
+      "default": 30.0
+     },
+     "min_ticket": {
+      "type": "number",
+      "minimum": 0.0,
+      "title": "Min Ticket",
+      "default": 5000.0
+     },
+     "heat_cap_pct": {
+      "anyOf": [
+       {
+        "type": "number",
+        "maximum": 100.0,
+        "exclusiveMinimum": 0.0
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Heat Cap Pct",
+      "description": "total risk to stops; null = off",
+      "default": 6.0
+     },
+     "realistic": {
+      "type": "boolean",
+      "title": "Realistic",
+      "description": "Zerodha costs + gap risk",
+      "default": true
+     }
+    },
+    "type": "object",
+    "required": [
+     "capital"
+    ],
+    "title": "SizingIn"
+   },
+   "SizingOut": {
+    "properties": {
+     "as_of": {
+      "type": "string",
+      "title": "As Of"
+     },
+     "capital": {
+      "type": "number",
+      "title": "Capital"
+     },
+     "method": {
+      "type": "string",
+      "title": "Method"
+     },
+     "positions": {
+      "items": {
+       "$ref": "#/components/schemas/Position"
+      },
+      "type": "array",
+      "title": "Positions"
+     },
+     "excluded": {
+      "items": {
+       "$ref": "#/components/schemas/Excluded"
+      },
+      "type": "array",
+      "title": "Excluded"
+     },
+     "summary": {
+      "$ref": "#/components/schemas/SizingSummary"
+     },
+     "sectors": {
+      "items": {
+       "$ref": "#/components/schemas/SectorExposure"
+      },
+      "type": "array",
+      "title": "Sectors"
+     },
+     "baseline": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/SizingSummary"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "equal weight, same caps"
+     },
+     "baseline_positions": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Baseline Positions"
+     },
+     "costs_source": {
+      "type": "string",
+      "title": "Costs Source"
+     },
+     "assumptions": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Assumptions"
+     },
+     "data_version": {
+      "type": "string",
+      "title": "Data Version"
+     }
+    },
+    "type": "object",
+    "required": [
+     "as_of",
+     "capital",
+     "method",
+     "positions",
+     "excluded",
+     "summary",
+     "sectors",
+     "costs_source",
+     "assumptions",
+     "data_version"
+    ],
+    "title": "SizingOut"
+   },
+   "SizingSummary": {
+    "properties": {
+     "deployed": {
+      "type": "number",
+      "title": "Deployed"
+     },
+     "cash": {
+      "type": "number",
+      "title": "Cash"
+     },
+     "portfolio_risk": {
+      "type": "number",
+      "title": "Portfolio Risk"
+     },
+     "largest_sector": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Largest Sector"
+     },
+     "n_positions": {
+      "type": "integer",
+      "title": "N Positions"
+     },
+     "round_trip_costs": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Round Trip Costs"
+     },
+     "entry_costs": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Entry Costs"
+     },
+     "heat_pct": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Heat Pct"
+     }
+    },
+    "type": "object",
+    "required": [
+     "deployed",
+     "cash",
+     "portfolio_risk",
+     "n_positions"
+    ],
+    "title": "SizingSummary"
    },
    "SpecIn": {
     "properties": {

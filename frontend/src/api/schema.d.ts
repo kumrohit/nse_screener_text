@@ -191,6 +191,23 @@ export interface paths {
         patch: operations["watchlist_patch_api_v2_watchlist__item_id__patch"];
         trace?: never;
     };
+    "/api/v2/sizing": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Sizing */
+        post: operations["sizing_api_v2_sizing_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -408,6 +425,13 @@ export interface components {
             /** Benchmark */
             benchmark: string;
         };
+        /** Excluded */
+        Excluded: {
+            /** Symbol */
+            symbol: string;
+            /** Reason */
+            reason: string;
+        };
         /** FrequentScreen */
         FrequentScreen: {
             /** Spec Hash */
@@ -482,6 +506,51 @@ export interface components {
         ParseIn: {
             /** Query */
             query: string;
+        };
+        /** Position */
+        Position: {
+            /** Symbol */
+            symbol: string;
+            /** Name */
+            name?: string | null;
+            /** Sector */
+            sector: string;
+            /** Entry */
+            entry: number;
+            /** Shares */
+            shares: number;
+            /** Value */
+            value: number;
+            /** Pct Of Capital */
+            pct_of_capital: number;
+            /** Stop Level */
+            stop_level: number;
+            /** Risk */
+            risk: number;
+            /** Rationale */
+            rationale: string;
+            /** Gap Pct */
+            gap_pct?: number | null;
+            /** Turnover Cr */
+            turnover_cr?: number | null;
+            costs?: components["schemas"]["PositionCosts"] | null;
+        };
+        /** PositionCosts */
+        PositionCosts: {
+            /** Buy */
+            buy: number;
+            /** Sell */
+            sell: number;
+            /** Entry */
+            entry: number;
+            /** Charges */
+            charges: number;
+            /** Slippage */
+            slippage: number;
+            /** Total */
+            total: number;
+            /** Pct */
+            pct: number;
         };
         /** PresetOut */
         PresetOut: {
@@ -559,6 +628,122 @@ export interface components {
             spec: {
                 [key: string]: unknown;
             };
+        };
+        /** SectorExposure */
+        SectorExposure: {
+            /** Sector */
+            sector: string;
+            /** Value */
+            value: number;
+            /** Pct */
+            pct: number;
+        };
+        /** SizingIn */
+        SizingIn: {
+            /**
+             * Symbols
+             * @description ranked; or give spec
+             */
+            symbols?: string[] | null;
+            /**
+             * Spec
+             * @description size this screen's matches
+             */
+            spec?: {
+                [key: string]: unknown;
+            } | null;
+            /** As Of */
+            as_of?: string | null;
+            /** Capital */
+            capital: number;
+            /**
+             * Method
+             * @default risk
+             * @enum {string}
+             */
+            method: "risk" | "inverse_vol" | "equal";
+            /**
+             * Risk Pct
+             * @default 1
+             */
+            risk_pct: number;
+            /**
+             * Max Positions
+             * @default 10
+             */
+            max_positions: number;
+            /**
+             * Max Position Pct
+             * @default 15
+             */
+            max_position_pct: number;
+            /**
+             * Sector Cap Pct
+             * @default 30
+             */
+            sector_cap_pct: number;
+            /**
+             * Min Ticket
+             * @default 5000
+             */
+            min_ticket: number;
+            /**
+             * Heat Cap Pct
+             * @description total risk to stops; null = off
+             * @default 6
+             */
+            heat_cap_pct: number | null;
+            /**
+             * Realistic
+             * @description Zerodha costs + gap risk
+             * @default true
+             */
+            realistic: boolean;
+        };
+        /** SizingOut */
+        SizingOut: {
+            /** As Of */
+            as_of: string;
+            /** Capital */
+            capital: number;
+            /** Method */
+            method: string;
+            /** Positions */
+            positions: components["schemas"]["Position"][];
+            /** Excluded */
+            excluded: components["schemas"]["Excluded"][];
+            summary: components["schemas"]["SizingSummary"];
+            /** Sectors */
+            sectors: components["schemas"]["SectorExposure"][];
+            /** @description equal weight, same caps */
+            baseline?: components["schemas"]["SizingSummary"] | null;
+            /** Baseline Positions */
+            baseline_positions?: number | null;
+            /** Costs Source */
+            costs_source: string;
+            /** Assumptions */
+            assumptions: string[];
+            /** Data Version */
+            data_version: string;
+        };
+        /** SizingSummary */
+        SizingSummary: {
+            /** Deployed */
+            deployed: number;
+            /** Cash */
+            cash: number;
+            /** Portfolio Risk */
+            portfolio_risk: number;
+            /** Largest Sector */
+            largest_sector?: string | null;
+            /** N Positions */
+            n_positions: number;
+            /** Round Trip Costs */
+            round_trip_costs?: number | null;
+            /** Entry Costs */
+            entry_costs?: number | null;
+            /** Heat Pct */
+            heat_pct?: number | null;
         };
         /** SpecIn */
         SpecIn: {
@@ -1126,6 +1311,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["WatchItem"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    sizing_api_v2_sizing_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SizingIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SizingOut"];
                 };
             };
             /** @description Validation Error */

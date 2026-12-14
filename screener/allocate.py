@@ -81,12 +81,34 @@ def _gather_candidates(symbols: list[str], panels: dict[str, pd.DataFrame],
                          "never sized blind",
             })
             continue
+        turnover = (panel["turnover_cr"].iloc[max(0, i - 19): i + 1].median()
+                    if "turnover_cr" in panel.columns else float("nan"))
         candidates.append({
             "symbol": sym, "entry": float(entry), "atr": float(atr),
             "atr_pct": float(atr_pct) if pd.notna(atr_pct) else None,
             "sector": _sector_label(sector_by_symbol.get(sym)),
+            "turnover_cr": float(turnover) if pd.notna(turnover) else None,
+            "gap_pct": _gap_down_p95(panel, i),
         })
     return candidates, excluded
+
+
+GAP_WINDOW = 250
+GAP_QUANTILE = 0.95
+
+
+def _gap_down_p95(panel: pd.DataFrame, i: int) -> float:
+    """95th percentile of overnight gap-downs (1 - open / prior close,
+    gap-ups count as 0) over the last GAP_WINDOW bars up to row i, in %.
+    A stop-loss order can't fill above the next open: a stock that gaps
+    through the stop loses more than the stop distance."""
+    lo = max(1, i - GAP_WINDOW + 1)
+    o = panel["open"].iloc[lo: i + 1].to_numpy(dtype=float)
+    pc = panel["close"].iloc[lo - 1: i].to_numpy(dtype=float)
+    if len(o) < 20:
+        return 0.0
+    gaps = pd.Series(1 - o / pc).clip(lower=0).dropna()
+    return round(100 * float(gaps.quantile(GAP_QUANTILE)), 3) if len(gaps) else 0.0
 
 
 UNCLASSIFIED = "Unclassified"
@@ -99,8 +121,23 @@ def _sector_label(raw) -> str:
     return raw if isinstance(raw, str) and raw.strip() else UNCLASSIFIED
 
 
+def _risk_per_share(c: dict, realistic: bool) -> float:
+    """Loss per share if stopped out. Classic: the 2xATR stop distance.
+    Realistic (v2): stop distance + the stock's p95 overnight gap-down
+    (stop gapped through) + round-trip costs per share."""
+    stop = 2 * c["atr"]
+    if not realistic:
+        return stop
+    from . import costs
+    gap = c["entry"] * c.get("gap_pct", 0.0) / 100
+    rt = c["entry"] * (costs.buy_cost_rate(c.get("turnover_cr"))
+                       + costs.buy_cost_rate(c.get("turnover_cr")))
+    return stop + gap + rt
+
+
 def _target_values(candidates: list[dict], capital: float, method: str,
-                   risk_pct: float, max_positions: int) -> None:
+                   risk_pct: float, max_positions: int,
+                   realistic: bool = False) -> None:
     """Mutates each candidate in place: sets target_value (pre-cap ₹
     the method would deploy) and a rationale prefix describing how.
     Weights are sized for the `max_positions` slots; a ranked name
@@ -124,8 +161,9 @@ def _target_values(candidates: list[dict], capital: float, method: str,
         risk_amount = capital * risk_pct / 100
         for c in candidates:
             c["stop_distance"] = 2 * c["atr"]
-            shares_raw = (math.floor(risk_amount / c["stop_distance"])
-                         if c["stop_distance"] > 0 else 0)
+            c["risk_per_share"] = _risk_per_share(c, realistic)
+            shares_raw = (math.floor(risk_amount / c["risk_per_share"])
+                         if c["risk_per_share"] > 0 else 0)
             c["target_value"] = shares_raw * c["entry"]
             c["risk_amount"] = risk_amount
 
@@ -134,7 +172,11 @@ def _apply_caps_and_build(candidates: list[dict], capital: float,
                           method: str, max_position_pct: float,
                           sector_cap_pct: float, min_ticket: float,
                           excluded: list[dict],
-                          max_positions: int) -> list[dict]:
+                          max_positions: int, realistic: bool = False,
+                          heat_cap_pct: float | None = None) -> list[dict]:
+    from . import costs as _costs
+    heat_budget = (capital * heat_cap_pct / 100) if heat_cap_pct else None
+    heat_used = 0.0
     max_position_value = capital * max_position_pct / 100
     sector_budget = capital * sector_cap_pct / 100
     sector_deployed: dict[str, float] = {}
@@ -167,11 +209,25 @@ def _apply_caps_and_build(candidates: list[dict], capital: float,
         if target_value > max(capital_room, 0.0):
             target_value = max(capital_room, 0.0)
             cap_reason = "remaining capital"
-        shares = math.floor(target_value / c["entry"]) if c["entry"] > 0 \
-            else 0
+        # realistic: entry charges + slippage come out of the same budget,
+        # so shares are bought at entry x (1 + buy cost rate)
+        unit = c["entry"] * ((1 + _costs.buy_cost_rate(c.get("turnover_cr")))
+                             if realistic else 1)
+        risk_ps = c.get("risk_per_share") or _risk_per_share(c, realistic)
+        shares = math.floor(target_value / unit) if unit > 0 else 0
+        if heat_budget is not None and risk_ps > 0:
+            heat_room = max(heat_budget - heat_used, 0.0)
+            if shares * risk_ps > heat_room:
+                shares = math.floor(heat_room / risk_ps)
+                cap_reason = f"{heat_cap_pct:g}% portfolio heat cap"
         value = shares * c["entry"]
         if shares <= 0 or value < min_ticket:
-            if shares <= 0 and capital_room <= 0:
+            if (shares <= 0 and heat_budget is not None
+                    and heat_budget - heat_used < risk_ps):
+                reason = (f"portfolio heat cap ({heat_cap_pct:g}%) used up — "
+                          f"₹{max(heat_budget - heat_used, 0):,.0f} of risk "
+                          f"left, one share risks ₹{risk_ps:,.0f}")
+            elif shares <= 0 and capital_room <= 0:
                 reason = "capital fully deployed"
             elif shares <= 0 and room <= 0:
                 reason = "sector cap exhausted"
@@ -182,21 +238,26 @@ def _apply_caps_and_build(candidates: list[dict], capital: float,
             excluded.append({"symbol": c["symbol"], "reason": reason})
             continue
 
-        risk_amt = shares * stop_distance
+        risk_amt = shares * (risk_ps if realistic else stop_distance)
         stop_level = c["entry"] - stop_distance
         pct_of_capital = 100 * value / capital
+        rt = _costs.round_trip(value, c.get("turnover_cr")) if realistic else None
         sector_deployed[sector] = sector_deployed.get(sector, 0.0) + value
-        capital_deployed += value
+        capital_deployed += value + (rt["entry"] if rt else 0.0)
+        heat_used += risk_amt
 
         # The rationale must show the arithmetic that actually produced
         # the share count. When a cap binds, the risk formula's raw share
         # count differs from the final one — say so, and show the
         # effective (reduced) risk, or the ledger lies.
         if method == "risk":
-            shares_raw = (math.floor(c["risk_amount"] / stop_distance)
-                          if stop_distance > 0 else 0)
-            base = (f"risk ₹{c['risk_amount']:,.0f} ÷ stop "
-                    f"distance ₹{stop_distance:,.2f} = {shares_raw} shares")
+            per = risk_ps if realistic else stop_distance
+            shares_raw = (math.floor(c["risk_amount"] / per) if per > 0 else 0)
+            what = ("risk per share ₹{:,.2f} (stop ₹{:,.2f} + gap {:.2f}% "
+                    "+ costs)".format(per, stop_distance, c.get("gap_pct", 0))
+                    if realistic else f"stop distance ₹{stop_distance:,.2f}")
+            base = (f"risk ₹{c['risk_amount']:,.0f} ÷ {what} "
+                    f"= {shares_raw} shares")
             if cap_reason and shares < shares_raw:
                 rationale = (f"{base} → {cap_reason} limits to {shares} "
                              f"shares = ₹{value:,.0f} "
@@ -220,12 +281,16 @@ def _apply_caps_and_build(candidates: list[dict], capital: float,
             "stop_level": round(stop_level, 2),
             "risk": round(risk_amt, 2),
             "rationale": rationale,
+            **({"gap_pct": c.get("gap_pct"),
+                "turnover_cr": c.get("turnover_cr"),
+                "costs": rt} if realistic else {}),
         })
     return positions
 
 
 def _summarize(positions: list[dict], capital: float) -> dict:
     deployed = sum(p["value"] for p in positions)
+    rt = [p["costs"] for p in positions if p.get("costs")]
     sector_totals: dict[str, float] = {}
     for p in positions:
         sector_totals[p["sector"]] = sector_totals.get(p["sector"], 0.0) \
@@ -237,6 +302,11 @@ def _summarize(positions: list[dict], capital: float) -> dict:
         "largest_sector": (max(sector_totals, key=sector_totals.get)
                           if sector_totals else None),
         "n_positions": len(positions),
+        **({"round_trip_costs": round(sum(r["total"] for r in rt), 2),
+            "entry_costs": round(sum(r["entry"] for r in rt), 2),
+            "cash": round(capital - deployed - sum(r["entry"] for r in rt), 2),
+            "heat_pct": round(100 * sum(p["risk"] for p in positions)
+                              / capital, 2)} if rt else {}),
     }
 
 
@@ -244,16 +314,18 @@ def _run_method(symbols: list[str], panels: dict[str, pd.DataFrame],
                 sector_by_symbol: pd.Series, capital: float, method: str,
                 risk_pct: float, max_positions: int, max_position_pct: float,
                 sector_cap_pct: float, min_ticket: float,
-                as_of: str | None) -> dict:
+                as_of: str | None, realistic: bool = False,
+                heat_cap_pct: float | None = None) -> dict:
     candidates, excluded = _gather_candidates(
         symbols, panels, sector_by_symbol, max_positions, as_of)
     if not candidates:
         return {"method": method, "positions": [], "excluded": excluded,
                "summary": _summarize([], capital)}
-    _target_values(candidates, capital, method, risk_pct, max_positions)
+    _target_values(candidates, capital, method, risk_pct, max_positions,
+                   realistic)
     positions = _apply_caps_and_build(
         candidates, capital, method, max_position_pct, sector_cap_pct,
-        min_ticket, excluded, max_positions)
+        min_ticket, excluded, max_positions, realistic, heat_cap_pct)
     return {"method": method, "positions": positions, "excluded": excluded,
            "summary": _summarize(positions, capital)}
 
@@ -265,7 +337,9 @@ def allocate(symbols: list[str], panels: dict[str, pd.DataFrame],
             max_position_pct: float = DEFAULT_MAX_POSITION_PCT,
             sector_cap_pct: float = DEFAULT_SECTOR_CAP_PCT,
             min_ticket: float = DEFAULT_MIN_TICKET,
-            as_of: str | None = "latest") -> dict:
+            as_of: str | None = "latest",
+            realistic: bool = False,
+            heat_cap_pct: float | None = None) -> dict:
     """(ranked symbols, panels, universe, capital, params) -> allocation
     table + summary + an always-computed equal-weight baseline for
     comparison. `symbols` must already be ranked by whatever priority
@@ -283,14 +357,15 @@ def allocate(symbols: list[str], panels: dict[str, pd.DataFrame],
 
     result = _run_method(symbols, panels, sector_by_symbol, capital, method,
                          risk_pct, max_positions, max_position_pct,
-                         sector_cap_pct, min_ticket, as_of)
+                         sector_cap_pct, min_ticket, as_of, realistic,
+                         heat_cap_pct)
     result["capital"] = capital
 
     if method != "equal":
         baseline = _run_method(symbols, panels, sector_by_symbol, capital,
                                "equal", risk_pct, max_positions,
                                max_position_pct, sector_cap_pct, min_ticket,
-                               as_of)
+                               as_of, realistic, heat_cap_pct)
         result["baseline"] = baseline
 
     return result

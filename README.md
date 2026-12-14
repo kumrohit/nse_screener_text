@@ -176,8 +176,17 @@ line to switch back.
 
 Open **http://127.0.0.1:8601/app** with the usual `python -m screener.webapp`.
 Today (your most-run or pinned screens), Screens (library, live-checked
-spec editor, results), Watchlist and Data are built; Sizing and Pairs
-still link to the current interface at http://127.0.0.1:8601/.
+spec editor, results), Watchlist, Sizing and Data are built; Pairs
+still links to the current interface at http://127.0.0.1:8601/.
+Sizing: pick a screen, your watchlist or a list of symbols (or press **s**
+in a chart drawer), set capital, method, risk per trade and the caps. With
+"Zerodha costs and gap risk" on (the default), delivery charges
+(`screener/costs.py`, rates dated in the file) and a turnover-tiered
+slippage estimate come out before shares are bought, each stock's stop
+distance adds its 95th-percentile overnight gap-down, and total risk to
+stops is held under a portfolio heat cap (6% by default). Results show
+heat, round-trip costs, sector exposure against the cap, an equal-weight
+comparison, everything left out with its reason, and a CSV export.
 Watchlist: press **w** (or Watch) in any chart drawer; the entry keeps
 the screen you opened it from and re-checks each condition daily, with
 return since tag vs the index, worst/best since, and an optional stop

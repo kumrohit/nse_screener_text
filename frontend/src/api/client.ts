@@ -49,3 +49,8 @@ export const patchWatch = (id: string, body: { stop?: number | null; note?: stri
   unwrap(api.PATCH("/api/v2/watchlist/{item_id}", { params: { path: { item_id: id } }, body }));
 export const deleteWatch = (id: string) =>
   unwrap(api.DELETE("/api/v2/watchlist/{item_id}", { params: { path: { item_id: id } } }));
+
+export type SizingIn = Schemas["SizingIn"];
+export type SizingOut = Schemas["SizingOut"];
+export type Position = Schemas["Position"];
+export const runSizing = (body: SizingIn) => unwrap(api.POST("/api/v2/sizing", { body }));

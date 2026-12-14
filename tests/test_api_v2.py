@@ -130,3 +130,19 @@ def test_watchlist_round_trip(tmp_path, monkeypatch):
     assert client.delete(f"/api/v2/watchlist/{b['id']}").status_code == 200
     assert len(client.get("/api/v2/watchlist").json()["items"]) == 1
     assert client.delete("/api/v2/watchlist/nope").status_code == 404
+
+
+def test_sizing_from_a_screen_with_costs_and_heat():
+    r = client.post("/api/v2/sizing", json={"spec": SPEC, "capital": 1_000_000,
+                                            "risk_pct": 1.0, "heat_cap_pct": 6})
+    assert r.status_code == 200, r.text
+    j = r.json()
+    assert j["positions"] and j["positions"][0]["costs"]["total"] > 0
+    assert j["summary"]["heat_pct"] <= 6.0001
+    assert abs(sum(s["pct"] for s in j["sectors"])
+               - 100 * j["summary"]["deployed"] / 1_000_000) < 0.05
+    assert j["baseline"] is not None and j["costs_source"].startswith("Zerodha")
+    classic = client.post("/api/v2/sizing", json={"spec": SPEC, "capital": 1_000_000,
+                                                  "realistic": False, "heat_cap_pct": None}).json()
+    assert classic["positions"][0]["costs"] is None
+    assert client.post("/api/v2/sizing", json={"capital": 1}).status_code == 422

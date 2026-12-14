@@ -87,10 +87,15 @@ export function SymbolDrawer() {
   const symbol = useApp((s) => s.drawer);
   const q = useQuery({ queryKey: ["symbol", symbol], queryFn: () => fetchSymbol(symbol!), enabled: !!symbol });
   useEffect(() => {
-    const close = (e: KeyboardEvent) => e.key === "Escape" && actions.openSymbol(null);
-    window.addEventListener("keydown", close);
-    return () => window.removeEventListener("keydown", close);
-  }, []);
+    const key = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement;
+      if (t.tagName === "INPUT" || t.tagName === "TEXTAREA") return;
+      if (e.key === "Escape") actions.openSymbol(null);
+      if (e.key === "s" && symbol) actions.sizeSymbols([symbol]);
+    };
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+  }, [symbol]);
   if (!symbol) return null;
   const d = q.data;
   return (
@@ -105,6 +110,7 @@ export function SymbolDrawer() {
         </div>
         <div className="flex shrink-0 items-center gap-2">
           <WatchButton symbol={symbol} />
+          <Button onClick={() => actions.sizeSymbols([symbol])} title="Size a position (s)">Size</Button>
           <button type="button" onClick={() => actions.openSymbol(null)} className="rounded px-2 py-1 text-sm text-muted hover:bg-raised hover:text-fg" aria-label="Close">
             ✕
           </button>
@@ -135,7 +141,7 @@ export function SymbolDrawer() {
               <Stat label="Turnover">₹{fmt(d.last.turnover_cr)} cr</Stat>
             </div>
             <p className="mt-4 text-[11px] text-faint">
-              Latest bar · data {d.data_version}. Press w to watch; the Size action arrives with the Sizing page.
+              Latest bar · data {d.data_version}. Press w to watch, or Size to work out a position.
             </p>
           </>
         )}
