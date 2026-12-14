@@ -93,3 +93,15 @@ def test_frequent_screens_from_the_log(tmp_path, monkeypatch):
     j = client.get("/api/v2/screens/frequent").json()
     assert [x["runs"] for x in j] == [2, 1]
     assert j[0]["spec_hash"] == dsl.spec_hash(SPEC)
+
+
+def test_routes_are_registered_before_the_server_starts():
+    """`python -m screener.webapp` runs the __main__ block as soon as it
+    is reached: anything registered below it (2026-12-14: the /api/v2
+    router and the /app mount) never existed on the real server."""
+    import pathlib
+    src = pathlib.Path(webapp.__file__).read_text()
+    main = src.index('if __name__ == "__main__":')
+    assert src.index("app.include_router(") < main
+    assert src.index('app.mount("/app"') < main
+    assert "screener.webapp:app" in src[main:]

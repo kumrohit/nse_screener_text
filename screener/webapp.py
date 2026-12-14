@@ -1492,11 +1492,6 @@ def _resolve_port(argv: list[str] | None = None) -> int:
     return ap.parse_args(argv).port
 
 
-if __name__ == "__main__":
-    import uvicorn
-    port = _resolve_port()
-    print(f"NSE screener on http://127.0.0.1:{port}")
-    uvicorn.run(app, host="127.0.0.1", port=port)
 
 
 # API v2 (Phase 2): typed routes for the React dashboard, beside v1
@@ -1510,3 +1505,16 @@ _APP_DIR = _Path(__file__).resolve().parent.parent / "web" / "app"
 if _APP_DIR.exists():
     from fastapi.staticfiles import StaticFiles  # noqa: E402
     app.mount("/app", StaticFiles(directory=_APP_DIR, html=True), name="app")
+
+
+# Keep this block LAST: everything above (v2 routes, the /app mount) must
+# be registered before the server starts. Serve the imported module's app
+# ("screener.webapp:app"), not this __main__ copy, so api_v2's
+# `from . import webapp` sees the same app state instead of loading the
+# panels a second time.
+if __name__ == "__main__":
+    import uvicorn
+    port = _resolve_port()
+    print(f"NSE screener on http://127.0.0.1:{port}")
+    print(f"New dashboard:  http://127.0.0.1:{port}/app/")
+    uvicorn.run("screener.webapp:app", host="127.0.0.1", port=port)
