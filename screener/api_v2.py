@@ -364,3 +364,231 @@ def frequent(days: int = 90, limit: int = 8) -> list[FrequentScreen]:
                                   spec=r["spec"], english=eng, runs=r["runs"],
                                   last_run=r["last"]))
     return out
+
+
+# ------------------------------------------------------------------ watchlist
+# Same file and line format as v1 (webapp.WATCHLIST_FILE), so both UIs see
+# one watchlist. v2 adds optional `stop` and `note`; an entry added from
+# the chart drawer has spec = None (no screen to re-check).
+class ConditionState(BaseModel):
+    english: str
+    holds: bool | None
+
+
+class WatchItem(BaseModel):
+    id: str
+    symbol: str
+    name: str | None = None
+    industry: str | None = None
+    tagged_date: str
+    days_held: int = Field(description="trading days since the tag")
+    close_at_tag: float
+    close: float | None = None
+    last_bar: str | None = None
+    move_pct: float | None = None
+    bench_move_pct: float | None = None
+    excess_pct: float | None = Field(None, description="move minus benchmark")
+    worst_pct: float | None = Field(None, description="lowest low since tag")
+    best_pct: float | None = Field(None, description="highest high since tag")
+    stop: float | None = None
+    to_stop_pct: float | None = Field(None, description="close to stop, % (negative = stop hit)")
+    stop_hit: bool = False
+    note: str | None = None
+    screen: str | None = Field(None, description="English of the tagging screen")
+    spec_hash: str | None = None
+    still_holds: bool | None = None
+    conditions: list[ConditionState] = []
+    in_index_today: bool = True
+
+
+class WatchlistOut(BaseModel):
+    items: list[WatchItem]
+    benchmark_label: str
+    data_version: str
+
+
+class WatchAddIn(BaseModel):
+    symbol: str
+    spec: dict[str, Any] | None = None
+    as_of: str | None = None
+    stop: float | None = Field(None, gt=0)
+    note: str | None = Field(None, max_length=500)
+
+
+class WatchPatchIn(BaseModel):
+    stop: float | None = Field(None, ge=0, description="0 clears the stop")
+    note: str | None = Field(None, max_length=500)
+
+
+def _wl_path():
+    from . import webapp
+    return webapp.WATCHLIST_FILE
+
+
+def _wl_read() -> list[dict]:
+    import json as _json
+    p = _wl_path()
+    if not p.exists():
+        return []
+    out = []
+    for line in p.read_text().splitlines():
+        try:
+            out.append(_json.loads(line))
+        except ValueError:
+            continue
+    return out
+
+
+def _wl_write(entries: list[dict]) -> None:
+    """Whole-file rewrite, atomically (temp file + replace)."""
+    import json as _json
+    p = _wl_path()
+    p.parent.mkdir(parents=True, exist_ok=True)
+    tmp = p.with_suffix(".tmp")
+    tmp.write_text("".join(_json.dumps(e) + "\n" for e in entries))
+    tmp.replace(p)
+
+
+def _bench_move(bench, start, end) -> float | None:
+    if bench is None or len(bench) == 0:
+        return None
+    b = bench.sort_index()
+    a = b.loc[:start]
+    z = b.loc[:end]
+    if not len(a) or not len(z) or not a.iloc[-1]:
+        return None
+    return round(100 * (float(z.iloc[-1]) / float(a.iloc[-1]) - 1), 2)
+
+
+def _enrich(entry: dict, st: dict) -> WatchItem:
+    from . import data_ingest  # noqa: F401  (benchmark already in state)
+    sym = entry["symbol"]
+    panel = st.get("panels_all", st["panels"]).get(sym)
+    uni = st["universe"]
+    meta = {}
+    if uni is not None:
+        row = uni[uni["symbol"] == sym]
+        meta = row.iloc[0].to_dict() if len(row) else {}
+    spec_d = entry.get("spec") or None
+    item = dict(id=entry["id"], symbol=sym, name=meta.get("name"),
+                industry=meta.get("industry"),
+                tagged_date=entry["tagged_date"], days_held=0,
+                close_at_tag=entry["close_at_tag"],
+                stop=entry.get("stop"), note=entry.get("note"),
+                spec_hash=entry.get("spec_hash"),
+                screen=dsl.describe(spec_d) if spec_d else None)
+    if panel is None or panel.empty:
+        return WatchItem(**item, in_index_today=False)
+    tag = pd.Timestamp(entry["tagged_date"])
+    after = panel.loc[panel.index > tag]
+    last = panel.iloc[-1]
+    close = float(last["close"])
+    base = float(entry["close_at_tag"])
+    item.update(
+        close=round(close, 2), last_bar=str(panel.index[-1].date()),
+        days_held=int(len(after)),
+        move_pct=round(100 * (close / base - 1), 2),
+        in_index_today=bool(last.get("in_index", True)))
+    if len(after):
+        item["worst_pct"] = round(100 * (float(after["low"].min()) / base - 1), 2)
+        item["best_pct"] = round(100 * (float(after["high"].max()) / base - 1), 2)
+    bm = _bench_move(st["benchmark"], tag, panel.index[-1])
+    if bm is not None:
+        item["bench_move_pct"] = bm
+        item["excess_pct"] = round(item["move_pct"] - bm, 2)
+    stop = entry.get("stop")
+    if stop:
+        item["to_stop_pct"] = round(100 * (close / float(stop) - 1), 2)
+        item["stop_hit"] = bool(len(after) and float(after["low"].min()) <= float(stop))
+    if spec_d:
+        fresh = {**spec_d, "as_of": "latest"}
+        try:
+            ctx = evaluator._cross_sectional_context(
+                fresh, st["panels"], st["universe"], "latest")
+            sector, cap, xs, breadth = ctx
+
+            def holds(spec):
+                return bool(evaluator.evaluate_symbol(
+                    panel, spec, "latest", benchmark=st["benchmark"],
+                    symbol=sym, sector_by_symbol=sector,
+                    cap_tier_by_symbol=cap, cross_section=xs,
+                    breadth=breadth))
+            item["still_holds"] = holds(fresh)
+            item["conditions"] = [
+                ConditionState(english=dsl.describe_condition(c),
+                               holds=holds({"logic": "AND", "conditions": [c],
+                                            "as_of": "latest"}))
+                for c in spec_d.get("conditions", [])]
+        except Exception:  # noqa: BLE001 — a stale spec must not hide the row
+            item["still_holds"] = None
+    return WatchItem(**item)
+
+
+@router.get("/watchlist", response_model=WatchlistOut)
+def watchlist() -> WatchlistOut:
+    from . import data_ingest
+    st = _state()
+    items = [_enrich(e, st) for e in _wl_read()]
+    items.sort(key=lambda i: i.tagged_date, reverse=True)
+    return WatchlistOut(items=items,
+                        benchmark_label=data_ingest.benchmark_label(),
+                        data_version=data_version.current_id(_universe_id()))
+
+
+@router.post("/watchlist", response_model=WatchItem)
+def watchlist_add(body: WatchAddIn) -> WatchItem:
+    import datetime as _dt
+    import uuid as _uuid
+    st = _state()
+    sym = body.symbol.strip().upper()
+    panel = st.get("panels_all", st["panels"]).get(sym)
+    if panel is None or panel.empty:
+        raise HTTPException(404, detail=[f"no data for {sym!r}"])
+    spec_d = None
+    if body.spec:
+        try:
+            spec_d = spec.parse({k: v for k, v in body.spec.items()
+                                 if k != "as_of"}).to_dict()
+        except spec.SpecError as exc:
+            raise HTTPException(422, detail=exc.messages) from None
+    as_of = body.as_of or "latest"
+    i = evaluator._row_at(panel, as_of)
+    if i is None:
+        raise HTTPException(422, detail=[f"no data for {sym} on or before {as_of}"])
+    if any(e["symbol"] == sym and e.get("spec_hash") == (
+            dsl.spec_hash(spec_d) if spec_d else None) for e in _wl_read()):
+        raise HTTPException(409, detail=[f"{sym} is already on the watchlist"
+                                         + (" for this screen" if spec_d else "")])
+    entry = {"id": _uuid.uuid4().hex[:12],
+             "ts": _dt.datetime.now().isoformat(timespec="seconds"),
+             "symbol": sym, "tagged_date": str(panel.index[i].date()),
+             "spec": ({**spec_d, "as_of": "latest"} if spec_d else None),
+             "spec_hash": dsl.spec_hash(spec_d) if spec_d else None,
+             "close_at_tag": round(float(panel["close"].iloc[i]), 2),
+             "stop": body.stop, "note": body.note}
+    _wl_write(_wl_read() + [entry])
+    return _enrich(entry, st)
+
+
+@router.patch("/watchlist/{item_id}", response_model=WatchItem)
+def watchlist_patch(item_id: str, body: WatchPatchIn) -> WatchItem:
+    entries = _wl_read()
+    for e in entries:
+        if e.get("id") == item_id:
+            if body.stop is not None:
+                e["stop"] = body.stop or None
+            if body.note is not None:
+                e["note"] = body.note.strip() or None
+            _wl_write(entries)
+            return _enrich(e, _state())
+    raise HTTPException(404, detail=[f"no watchlist entry {item_id!r}"])
+
+
+@router.delete("/watchlist/{item_id}")
+def watchlist_delete(item_id: str) -> dict:
+    entries = _wl_read()
+    kept = [e for e in entries if e.get("id") != item_id]
+    if len(kept) == len(entries):
+        raise HTTPException(404, detail=[f"no watchlist entry {item_id!r}"])
+    _wl_write(kept)
+    return {"removed": True}

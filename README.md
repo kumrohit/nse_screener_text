@@ -176,8 +176,12 @@ line to switch back.
 
 Open **http://127.0.0.1:8601/app** with the usual `python -m screener.webapp`.
 Today (your most-run or pinned screens), Screens (library, live-checked
-spec editor, results) and Data are built; Watchlist, Sizing and Pairs
-still link to the current interface at http://127.0.0.1:8601/. A global
+spec editor, results), Watchlist and Data are built; Sizing and Pairs
+still link to the current interface at http://127.0.0.1:8601/.
+Watchlist: press **w** (or Watch) in any chart drawer; the entry keeps
+the screen you opened it from and re-checks each condition daily, with
+return since tag vs the index, worst/best since, and an optional stop
+and note. It shares data/watchlist.jsonl with the current interface. A global
 "As of" date replays every page on a past day, among that day's index
 members. Click any stock (or j/k + Enter) for its chart drawer.
 

@@ -1363,6 +1363,14 @@ def watchlist_list():
             continue
         i = evaluator._row_at(panel, "latest")
         current_close = float(panel["close"].iloc[i])
+        if not entry.get("spec"):
+            # added from the new dashboard's chart drawer, no screen
+            row.update(current_close=round(current_close, 2),
+                       move_pct=round(100 * (current_close
+                                             / entry["close_at_tag"] - 1), 2),
+                       still_holds=None)
+            out.append(row)
+            continue
         fresh_spec = {**entry["spec"], "as_of": "latest"}
         sector_by_symbol, cap_tier_by_symbol, cross_section, breadth = (
             evaluator._cross_sectional_context(

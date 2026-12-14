@@ -39,3 +39,13 @@ export const validateSpec = (spec: Spec) =>
   unwrap(api.POST("/api/v2/screens/validate", { body: { spec } }));
 export const fetchSymbol = (symbol: string, days = 250) =>
   unwrap(api.GET("/api/v2/symbols/{symbol}", { params: { path: { symbol }, query: { days } } }));
+
+export type WatchItem = Schemas["WatchItem"];
+export type Watchlist = Schemas["WatchlistOut"];
+export const fetchWatchlist = () => unwrap(api.GET("/api/v2/watchlist"));
+export const addWatch = (body: { symbol: string; spec?: Spec | null; stop?: number | null; note?: string | null }) =>
+  unwrap(api.POST("/api/v2/watchlist", { body }));
+export const patchWatch = (id: string, body: { stop?: number | null; note?: string | null }) =>
+  unwrap(api.PATCH("/api/v2/watchlist/{item_id}", { params: { path: { item_id: id } }, body }));
+export const deleteWatch = (id: string) =>
+  unwrap(api.DELETE("/api/v2/watchlist/{item_id}", { params: { path: { item_id: id } } }));

@@ -8,6 +8,8 @@ interface AppState {
   /** null = latest; else YYYY-MM-DD, replayed on every page */
   asOf: string | null;
   drawer: string | null;
+  /** the screen the drawer was opened from (used by "Watch") */
+  drawerSpec: { spec: Record<string, unknown>; name: string } | null;
   /** spec hashes pinned to Today; null = use your most-run screens */
   pinned: string[] | null;
   /** a spec handed from Today/presets to the Screens editor */
@@ -34,6 +36,7 @@ let state: AppState = {
   page: pageFromHash(),
   asOf: null,
   drawer: null,
+  drawerSpec: null,
   pinned: readPinned(),
   openSpec: null,
 };
@@ -53,8 +56,8 @@ export const actions = {
   setAsOf(asOf: string | null) {
     set({ asOf });
   },
-  openSymbol(symbol: string | null) {
-    set({ drawer: symbol });
+  openSymbol(symbol: string | null, from?: { spec: Record<string, unknown>; name: string } | null) {
+    set({ drawer: symbol, drawerSpec: symbol ? from ?? null : null });
   },
   setPinned(pinned: string[] | null) {
     try {

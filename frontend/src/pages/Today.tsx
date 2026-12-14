@@ -27,7 +27,7 @@ function ScreenCard({ pin, asOf }: { pin: Pin; asOf: string | null }) {
             <ul className="divide-y divide-line/60">
               {top.map((m) => (
                 <li key={m.symbol}>
-                  <button type="button" onClick={() => actions.openSymbol(m.symbol)} className="flex w-full items-center gap-2 py-1.5 text-left text-[12.5px] hover:text-accent">
+                  <button type="button" onClick={() => actions.openSymbol(m.symbol, { spec: pin.spec, name: tidy(pin.name) })} className="flex w-full items-center gap-2 py-1.5 text-left text-[12.5px] hover:text-accent">
                     <span className="w-28 shrink-0 font-mono">{m.symbol}</span>
                     <span className="min-w-0 flex-1 truncate text-muted">{m.industry ?? ""}</span>
                     <span className="w-16 text-right"><Pct v={m.ret_3m_pct} /></span>

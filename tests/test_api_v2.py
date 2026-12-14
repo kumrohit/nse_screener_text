@@ -105,3 +105,28 @@ def test_routes_are_registered_before_the_server_starts():
     assert src.index("app.include_router(") < main
     assert src.index('app.mount("/app"') < main
     assert "screener.webapp:app" in src[main:]
+
+
+def test_watchlist_round_trip(tmp_path, monkeypatch):
+    monkeypatch.setattr(webapp, "WATCHLIST_FILE", tmp_path / "wl.jsonl")
+    sym = client.post("/api/v2/screens/run", json={"spec": SPEC}).json()[
+        "matches"][0]["symbol"]
+    a = client.post("/api/v2/watchlist", json={"symbol": sym, "spec": SPEC})
+    assert a.status_code == 200, a.text
+    item = a.json()
+    assert item["still_holds"] is True and len(item["conditions"]) == 1
+    # same symbol + same screen twice -> 409; from the drawer (no spec) ok
+    assert client.post("/api/v2/watchlist",
+                       json={"symbol": sym, "spec": SPEC}).status_code == 409
+    b = client.post("/api/v2/watchlist", json={"symbol": sym}).json()
+    assert b["screen"] is None and b["still_holds"] is None
+    p = client.patch(f"/api/v2/watchlist/{item['id']}",
+                     json={"stop": item["close"] * 0.9, "note": "base breakout"}).json()
+    assert p["note"] == "base breakout" and p["to_stop_pct"] > 0
+    lst = client.get("/api/v2/watchlist").json()
+    assert len(lst["items"]) == 2
+    # v1 still reads the same file, including the drawer entry
+    assert len(client.get("/api/watchlist").json()) == 2
+    assert client.delete(f"/api/v2/watchlist/{b['id']}").status_code == 200
+    assert len(client.get("/api/v2/watchlist").json()["items"]) == 1
+    assert client.delete("/api/v2/watchlist/nope").status_code == 404

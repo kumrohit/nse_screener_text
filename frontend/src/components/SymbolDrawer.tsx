@@ -1,11 +1,11 @@
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   CandlestickSeries, ColorType, createChart, HistogramSeries, LineSeries, LineStyle, type Time,
 } from "lightweight-charts";
 import { useEffect, useRef } from "react";
-import { fetchSymbol, type SymbolOut } from "../api/client";
+import { addWatch, fetchSymbol, fetchWatchlist, type SymbolOut } from "../api/client";
 import { actions, useApp } from "../state";
-import { Badge, ErrorBox, fmt, Pct, Spinner } from "./ui";
+import { Badge, Button, ErrorBox, fmt, Pct, Spinner } from "./ui";
 
 const C = { up: "#22c55e", down: "#ef4444", line: "#222b36", muted: "#8a96a8", accent: "#f5a524" };
 
@@ -54,6 +54,35 @@ function Stat({ label, children }: { label: string; children: React.ReactNode })
   );
 }
 
+function WatchButton({ symbol }: { symbol: string }) {
+  const from = useApp((s) => s.drawerSpec);
+  const qc = useQueryClient();
+  const wl = useQuery({ queryKey: ["watchlist"], queryFn: fetchWatchlist });
+  const add = useMutation({
+    mutationFn: () => addWatch({ symbol, spec: from?.spec ?? null }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["watchlist"] }),
+  });
+  const watched = wl.data?.items.some((i) => i.symbol === symbol && (!from || i.screen !== null));
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement;
+      if (e.key === "w" && !watched && !add.isPending && t.tagName !== "INPUT" && t.tagName !== "TEXTAREA") add.mutate();
+    };
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+  }, [watched, add]);
+  if (add.isSuccess || watched) return <Badge tone="up">Watching</Badge>;
+  return (
+    <div className="flex items-center gap-2">
+      {add.error && <span className="max-w-60 truncate text-[11px] text-down" title={String(add.error.message)}>{add.error.message}</span>}
+      <Button onClick={() => add.mutate()} disabled={add.isPending}
+        title={from ? `Watch, re-checking “${from.name}” daily (w)` : "Watch (w)"}>
+        {add.isPending ? "Adding…" : "Watch"}
+      </Button>
+    </div>
+  );
+}
+
 export function SymbolDrawer() {
   const symbol = useApp((s) => s.drawer);
   const q = useQuery({ queryKey: ["symbol", symbol], queryFn: () => fetchSymbol(symbol!), enabled: !!symbol });
@@ -74,9 +103,12 @@ export function SymbolDrawer() {
           </div>
           <p className="truncate text-xs text-muted">{d ? `${d.name ?? ""}${d.industry ? ` · ${d.industry}` : ""}` : " "}</p>
         </div>
-        <button type="button" onClick={() => actions.openSymbol(null)} className="rounded px-2 py-1 text-sm text-muted hover:bg-raised hover:text-fg" aria-label="Close">
-          ✕
-        </button>
+        <div className="flex shrink-0 items-center gap-2">
+          <WatchButton symbol={symbol} />
+          <button type="button" onClick={() => actions.openSymbol(null)} className="rounded px-2 py-1 text-sm text-muted hover:bg-raised hover:text-fg" aria-label="Close">
+            ✕
+          </button>
+        </div>
       </header>
       <div className="min-h-0 flex-1 overflow-auto p-4">
         {q.isLoading && <Spinner label="Loading chart" />}
@@ -103,7 +135,7 @@ export function SymbolDrawer() {
               <Stat label="Turnover">₹{fmt(d.last.turnover_cr)} cr</Stat>
             </div>
             <p className="mt-4 text-[11px] text-faint">
-              Latest bar · data {d.data_version}. Watch and Size actions arrive with the Watchlist and Sizing pages.
+              Latest bar · data {d.data_version}. Press w to watch; the Size action arrives with the Sizing page.
             </p>
           </>
         )}

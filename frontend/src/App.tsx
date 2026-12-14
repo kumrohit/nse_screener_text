@@ -4,6 +4,7 @@ import { Data } from "./pages/Data";
 import { Later } from "./pages/Later";
 import { Screens } from "./pages/Screens";
 import { Today } from "./pages/Today";
+import { Watchlist } from "./pages/Watchlist";
 import { useApp } from "./state";
 
 export function App() {
@@ -13,7 +14,8 @@ export function App() {
       {page === "today" && <Today />}
       {page === "screens" && <Screens />}
       {page === "data" && <Data />}
-      {(page === "watchlist" || page === "sizing" || page === "pairs") && <Later page={page} />}
+      {page === "watchlist" && <Watchlist />}
+      {(page === "sizing" || page === "pairs") && <Later page={page} />}
       <SymbolDrawer />
     </Shell>
   );

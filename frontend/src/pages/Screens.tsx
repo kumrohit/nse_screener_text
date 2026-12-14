@@ -150,7 +150,7 @@ export function Screens() {
             right={`${run.data.as_of} · ${run.data.universe_size} index members · data ${run.data.data_version}`}
             className="min-h-0"
           >
-            <Table rows={run.data.matches} columns={COLUMNS} rowKey={(r) => r.symbol} onOpen={(r) => actions.openSymbol(r.symbol)}
+            <Table rows={run.data.matches} columns={COLUMNS} rowKey={(r) => r.symbol} onOpen={(r) => actions.openSymbol(r.symbol, parsed.spec ? { spec: parsed.spec, name } : null)}
               initialSort={{ key: "ret_3m_pct", desc: true }} empty="No stock matched on that day." />
           </Panel>
         )}

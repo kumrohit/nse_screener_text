@@ -289,6 +289,160 @@
      }
     }
    }
+  },
+  "/api/v2/watchlist": {
+   "get": {
+    "tags": [
+     "v2"
+    ],
+    "summary": "Watchlist",
+    "operationId": "watchlist_api_v2_watchlist_get",
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/WatchlistOut"
+        }
+       }
+      }
+     }
+    }
+   },
+   "post": {
+    "tags": [
+     "v2"
+    ],
+    "summary": "Watchlist Add",
+    "operationId": "watchlist_add_api_v2_watchlist_post",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/WatchAddIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/WatchItem"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v2/watchlist/{item_id}": {
+   "patch": {
+    "tags": [
+     "v2"
+    ],
+    "summary": "Watchlist Patch",
+    "operationId": "watchlist_patch_api_v2_watchlist__item_id__patch",
+    "parameters": [
+     {
+      "name": "item_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Item Id"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/WatchPatchIn"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/WatchItem"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   },
+   "delete": {
+    "tags": [
+     "v2"
+    ],
+    "summary": "Watchlist Delete",
+    "operationId": "watchlist_delete_api_v2_watchlist__item_id__delete",
+    "parameters": [
+     {
+      "name": "item_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Item Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": true,
+         "title": "Response Watchlist Delete Api V2 Watchlist  Item Id  Delete"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
   }
  },
  "components": {
@@ -676,6 +830,31 @@
      "json_schema"
     ],
     "title": "ConditionInfo"
+   },
+   "ConditionState": {
+    "properties": {
+     "english": {
+      "type": "string",
+      "title": "English"
+     },
+     "holds": {
+      "anyOf": [
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Holds"
+     }
+    },
+    "type": "object",
+    "required": [
+     "english",
+     "holds"
+    ],
+    "title": "ConditionState"
    },
    "DataVersion": {
     "properties": {
@@ -1494,6 +1673,319 @@
     ],
     "title": "ValidationError"
    },
+   "WatchAddIn": {
+    "properties": {
+     "symbol": {
+      "type": "string",
+      "title": "Symbol"
+     },
+     "spec": {
+      "anyOf": [
+       {
+        "additionalProperties": true,
+        "type": "object"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Spec"
+     },
+     "as_of": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "As Of"
+     },
+     "stop": {
+      "anyOf": [
+       {
+        "type": "number",
+        "exclusiveMinimum": 0.0
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Stop"
+     },
+     "note": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 500
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Note"
+     }
+    },
+    "type": "object",
+    "required": [
+     "symbol"
+    ],
+    "title": "WatchAddIn"
+   },
+   "WatchItem": {
+    "properties": {
+     "id": {
+      "type": "string",
+      "title": "Id"
+     },
+     "symbol": {
+      "type": "string",
+      "title": "Symbol"
+     },
+     "name": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Name"
+     },
+     "industry": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Industry"
+     },
+     "tagged_date": {
+      "type": "string",
+      "title": "Tagged Date"
+     },
+     "days_held": {
+      "type": "integer",
+      "title": "Days Held",
+      "description": "trading days since the tag"
+     },
+     "close_at_tag": {
+      "type": "number",
+      "title": "Close At Tag"
+     },
+     "close": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Close"
+     },
+     "last_bar": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Last Bar"
+     },
+     "move_pct": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Move Pct"
+     },
+     "bench_move_pct": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Bench Move Pct"
+     },
+     "excess_pct": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Excess Pct",
+      "description": "move minus benchmark"
+     },
+     "worst_pct": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Worst Pct",
+      "description": "lowest low since tag"
+     },
+     "best_pct": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Best Pct",
+      "description": "highest high since tag"
+     },
+     "stop": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Stop"
+     },
+     "to_stop_pct": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "To Stop Pct",
+      "description": "close to stop, % (negative = stop hit)"
+     },
+     "stop_hit": {
+      "type": "boolean",
+      "title": "Stop Hit",
+      "default": false
+     },
+     "note": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Note"
+     },
+     "screen": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Screen",
+      "description": "English of the tagging screen"
+     },
+     "spec_hash": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Spec Hash"
+     },
+     "still_holds": {
+      "anyOf": [
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Still Holds"
+     },
+     "conditions": {
+      "items": {
+       "$ref": "#/components/schemas/ConditionState"
+      },
+      "type": "array",
+      "title": "Conditions",
+      "default": []
+     },
+     "in_index_today": {
+      "type": "boolean",
+      "title": "In Index Today",
+      "default": true
+     }
+    },
+    "type": "object",
+    "required": [
+     "id",
+     "symbol",
+     "tagged_date",
+     "days_held",
+     "close_at_tag"
+    ],
+    "title": "WatchItem"
+   },
+   "WatchPatchIn": {
+    "properties": {
+     "stop": {
+      "anyOf": [
+       {
+        "type": "number",
+        "minimum": 0.0
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Stop",
+      "description": "0 clears the stop"
+     },
+     "note": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 500
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Note"
+     }
+    },
+    "type": "object",
+    "title": "WatchPatchIn"
+   },
    "WatchlistIn": {
     "properties": {
      "symbol": {
@@ -1512,6 +2004,32 @@
      "spec"
     ],
     "title": "WatchlistIn"
+   },
+   "WatchlistOut": {
+    "properties": {
+     "items": {
+      "items": {
+       "$ref": "#/components/schemas/WatchItem"
+      },
+      "type": "array",
+      "title": "Items"
+     },
+     "benchmark_label": {
+      "type": "string",
+      "title": "Benchmark Label"
+     },
+     "data_version": {
+      "type": "string",
+      "title": "Data Version"
+     }
+    },
+    "type": "object",
+    "required": [
+     "items",
+     "benchmark_label",
+     "data_version"
+    ],
+    "title": "WatchlistOut"
    }
   }
  }
