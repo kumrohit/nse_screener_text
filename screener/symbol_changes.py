@@ -23,6 +23,7 @@ import datetime as dt
 import io
 import sys
 
+import numpy as np
 import pandas as pd
 import requests
 
@@ -108,7 +109,9 @@ def to_current(df: pd.DataFrame, changes: pd.DataFrame | None = None,
     link = changes.drop_duplicates("old", keep="last").set_index("old")
     sym = df["symbol"].to_numpy(dtype=object).copy()
     when = df[date_col].to_numpy()
-    renamed = pd.Series(False, index=range(len(df))).to_numpy()
+    # a fresh, writable array: with pandas copy-on-write (pandas 3) a
+    # Series.to_numpy() view is read-only and writing into it fails
+    renamed = np.zeros(len(df), dtype=bool)
     for _ in range(10):                       # chain depth
         hit = pd.Series(sym).isin(link.index).to_numpy()
         if not hit.any():
