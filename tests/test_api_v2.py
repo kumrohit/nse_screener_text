@@ -1,0 +1,72 @@
+"""API v2 (Phase 2) — runs on the demo data like the v1 webapp tests."""
+from __future__ import annotations
+
+from fastapi.testclient import TestClient
+
+from screener import dsl, webapp
+
+client = TestClient(webapp.app)
+
+SPEC = {"logic": "AND", "conditions": [
+    {"type": "compare", "left": "close", "op": ">", "right": "ema_50"}]}
+
+
+def test_status_reports_data_version_and_membership():
+    r = client.get("/api/v2/status")
+    assert r.status_code == 200
+    j = r.json()
+    assert j["mode"] == "demo"
+    assert "." in j["data_version"]["id"]
+    assert j["membership"]["mode"] in ("point_in_time", "current_list")
+    assert j["config_hash"]
+
+
+def test_catalog_covers_every_condition_type():
+    j = client.get("/api/v2/catalog").json()
+    assert {c["type"] for c in j["conditions"]} == dsl.CONDITION_TYPES
+    assert "close" in j["fields_daily"] and "ema_40" in j["fields_weekly"]
+    assert j["defaults"]["breakout_resistance"]["lookback"] == 5
+
+
+def test_screen_schema_is_a_discriminated_union():
+    j = client.get("/api/v2/schema/screen").json()
+    assert "discriminator" in str(j)
+
+
+def test_validate_ok_and_errors():
+    ok = client.post("/api/v2/screens/validate", json={"spec": SPEC}).json()
+    assert ok["ok"] and ok["spec_hash"] == dsl.spec_hash(SPEC)
+    bad = client.post("/api/v2/screens/validate", json={"spec": {
+        "conditions": [{"type": "change", "field": "close", "window": -5,
+                        "op": ">", "value_pct": 3}]}}).json()
+    assert not bad["ok"] and any("window" in e for e in bad["errors"])
+
+
+def test_presets_listed_with_hash_and_english():
+    j = client.get("/api/v2/presets").json()
+    assert len(j) > 10
+    assert all(p["spec_hash"] == dsl.spec_hash(p["spec"]) for p in j)
+
+
+def test_run_latest_and_past_date():
+    r = client.post("/api/v2/screens/run", json={"spec": SPEC})
+    assert r.status_code == 200, r.text
+    j = r.json()
+    assert j["n_matches"] == len(j["matches"]) and j["universe_size"] > 0
+    assert j["data_version"] and j["as_of"]
+    past = client.post("/api/v2/screens/run",
+                       json={"spec": SPEC, "as_of": "2025-06-02"}).json()
+    assert past["as_of"] <= "2025-06-02"
+
+
+def test_run_rejects_invalid_spec_with_422():
+    r = client.post("/api/v2/screens/run", json={"spec": {
+        "conditions": [{"type": "trend", "direction": "sideways"}]}})
+    assert r.status_code == 422
+
+
+def test_openapi_lists_v2_routes():
+    paths = client.get("/openapi.json").json()["paths"]
+    for p in ("/api/v2/status", "/api/v2/catalog", "/api/v2/presets",
+              "/api/v2/screens/run", "/api/v2/screens/validate"):
+        assert p in paths

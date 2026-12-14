@@ -172,6 +172,26 @@ PRIMARY_SOURCE = "bhavcopy"
 The indicator panels rebuild automatically on the next load; remove the
 line to switch back.
 
+## API v2 (Phase 2, for the new dashboard)
+
+Typed endpoints under `/api/v2`, running beside the current UI's routes
+(browse them at http://127.0.0.1:8601/docs):
+
+| Endpoint | What it gives |
+|---|---|
+| `GET /api/v2/status` | data version, freshness, price source, benchmark, membership mode |
+| `GET /api/v2/catalog` | every condition type with its schema, fields, sectors, defaults |
+| `GET /api/v2/schema/screen` | JSON Schema of a screen spec |
+| `GET /api/v2/presets` | presets with English description and spec hash |
+| `POST /api/v2/screens/validate` | `{spec}` → ok / readable errors |
+| `POST /api/v2/screens/run` | `{spec, as_of?}` → matches among that day's index members |
+
+Screen specs are typed models (`screener/spec.py`, one per condition
+type); a test keeps them in agreement with `dsl.validate` on every preset
+and logged screen. Every result carries a **data version**
+(`<latest bar>.<fingerprint>`, `screener/data_version.py`) naming the
+exact data it came from, next to the config hash.
+
 ## First live run (checklist)
 
 ```bash

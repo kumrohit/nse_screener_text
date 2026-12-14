@@ -437,6 +437,14 @@ def refresh_cohort(cohort: dict, panels: dict[str, pd.DataFrame],
     return cohort
 
 
+def _data_version_id(universe_id: str) -> str | None:
+    try:
+        from . import data_version
+        return data_version.current_id(universe_id)
+    except Exception:  # noqa: BLE001 — never block creating a cohort
+        return None
+
+
 def create_cohort(*, universe_id: str, spec: dict, symbols: list[str],
                   weights: dict, notes: str = "", name: str = "",
                   created_ts: str | None = None,
@@ -502,6 +510,8 @@ def create_cohort(*, universe_id: str, spec: dict, symbols: list[str],
         "mode": mode,
         "as_of": resolved_as_of,
         "schema_version": SCHEMA_VERSION,
+        # which data it was created from (older cohorts lack the key)
+        "data_version": _data_version_id(universe_id),
     }
     cohorts = _load_all(universe_id)
     cohorts.append(cohort)

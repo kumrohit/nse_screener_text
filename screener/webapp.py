@@ -40,7 +40,7 @@ from fastapi import FastAPI
 from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel
 
-from . import (allocate, backtest, cohort_perf, cohorts as cohorts_mod,
+from . import (allocate, backtest, cohort_perf, cohorts as cohorts_mod, data_ingest,
               config, dsl, evaluator, explain, panel_store, universes)
 
 app = FastAPI(title="NSE Text Screener")
@@ -227,6 +227,15 @@ def set_active_universe(body: UniverseIn):
            "as_of": st["as_of"], "universe_size": len(st["panels"])}
 
 
+def _data_version() -> str | None:
+    """Which data a result came from (screener/data_version.py)."""
+    try:
+        from . import data_version
+        return data_version.current_id(_ACTIVE_UNIVERSE)
+    except Exception:  # noqa: BLE001 — never fail a request over a label
+        return None
+
+
 def _git_version() -> str:
     import subprocess
     try:
@@ -258,6 +267,7 @@ def health():
                        if config.DATA_DIR.exists() else False,
         "version": _git_version(),
         "config_hash": config.config_hash(),
+                "data_version": _data_version(),
     }
 
 
@@ -479,13 +489,18 @@ def _run_screen(spec: dict) -> dict:
             "data": ("Synthetic demo data — run `python -m screener.cli "
                      "backfill` for live Nifty 500 prices"
                      if st["mode"] == "demo" else
-                     f"NSE daily bars via Yahoo Finance, split/bonus "
-                     f"adjusted, {config.HISTORY_YEARS}y history"),
+                     (f"NSE daily files (bhavcopy), adjusted for splits, "
+                      f"bonuses and demergers from NSE corporate actions"
+                      if config.PRIMARY_SOURCE == "bhavcopy" else
+                      f"NSE daily bars via Yahoo Finance, split/bonus "
+                      f"adjusted") + f", {config.HISTORY_YEARS}y history; "
+                     f"benchmark {data_ingest.benchmark_label()}"),
             "liquidity_gate": f"20-day median turnover ≥ "
                               f"₹{config.liquidity_gate_cr(st['universe_id'])} cr",
             "nan_policy": "any missing input ⇒ condition fails "
                           "(insufficient history never matches)",
             "config_hash": config.config_hash(),
+                "data_version": _data_version(),
         },
     }
 
@@ -571,6 +586,7 @@ def _log_allocation(body: "AllocateIn", result: dict) -> None:
                 "min_ticket": body.min_ticket,
                 "as_of": result.get("as_of"),
                 "config_hash": config.config_hash(),
+                "data_version": _data_version(),
                 "positions": result["positions"],
                 "summary": result["summary"],
             }) + "\n")
@@ -668,6 +684,7 @@ def _log_backtest(body: "BacktestIn", result: dict,
                 "n_events_total": result["n_events_total"],
                 "horizons": result["horizons"],
                 "config_hash": config.config_hash(),
+                "data_version": _data_version(),
                 "schema_version": BACKTEST_LOG_SCHEMA_VERSION,
             }) + "\n")
     except OSError:
@@ -1215,6 +1232,7 @@ def _log_run(spec: dict, as_of: str, stats: dict, matches: list,
                 "ts": _dt.datetime.now().isoformat(timespec="seconds"),
                 "as_of": as_of, "spec": spec, "english": dsl.describe(spec),
                 "stats": stats, "config_hash": config.config_hash(),
+                "data_version": _data_version(),
                 "spec_hash": spec_h, "universe": universe_id,
                 "matched": [m["symbol"] for m in matches],
                 "schema_version": SCREEN_LOG_SCHEMA_VERSION,
@@ -1479,3 +1497,8 @@ if __name__ == "__main__":
     port = _resolve_port()
     print(f"NSE screener on http://127.0.0.1:{port}")
     uvicorn.run(app, host="127.0.0.1", port=port)
+
+
+# API v2 (Phase 2): typed routes for the React dashboard, beside v1
+from .api_v2 import router as _api_v2_router  # noqa: E402
+app.include_router(_api_v2_router)
