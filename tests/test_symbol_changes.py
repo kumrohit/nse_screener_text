@@ -81,12 +81,15 @@ def test_bhavcopy_adjusted_follows_renames(tmp_path, monkeypatch):
 def test_works_with_pandas_copy_on_write(changes):
     """pandas 3 turns copy-on-write on: Series.to_numpy() views are
     read-only (2026-12-14 crash in `update` on the user's Mac)."""
-    old = pd.options.mode.copy_on_write
-    pd.options.mode.copy_on_write = True
+    legacy = int(pd.__version__.split(".")[0]) < 3   # pandas 3: always on
+    if legacy:
+        old = pd.options.mode.copy_on_write
+        pd.options.mode.copy_on_write = True
     try:
         out = symbol_changes.to_current(
             _bars([("TATAMOTORS", "2025-10-20", 1.0),
                    ("TMPV", "2025-10-27", 2.0)]), changes)
     finally:
-        pd.options.mode.copy_on_write = old
+        if legacy:
+            pd.options.mode.copy_on_write = old
     assert out["symbol"].tolist() == ["TMPV", "TMPV"]

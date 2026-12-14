@@ -286,8 +286,8 @@ def check_date_continuity(prices: pd.DataFrame,
     # sessions — Diwali Muhurat, budget Saturdays/Sundays, DR drills —
     # which Yahoo carries only sometimes (1 Feb 2025 yes, Muhurat no):
     # weekend sessions count only where the store has any bar at all
-    held = set(prices.loc[prices["date"].dt.dayofweek >= 5, "date"].unique())
-    calendar = calendar[(calendar.dayofweek < 5) | calendar.isin(held)]
+    held = set(prices.loc[prices["date"].dt.day_of_week >= 5, "date"].unique())
+    calendar = calendar[(calendar.day_of_week < 5) | calendar.isin(held)]
     if len(calendar) == 0:
         return ("date continuity", WARN,
                 "no overlapping benchmark dates to check the store against")

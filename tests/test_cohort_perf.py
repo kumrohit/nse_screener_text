@@ -127,7 +127,7 @@ class TestReplayMode:
                                   weights=cohorts.weights_from_symbols(
                                       ["SYM0"]),
                                   as_of=str(weekend.date()), panels=panels)
-        assert pd.Timestamp(c["as_of"]).dayofweek < 5
+        assert pd.Timestamp(c["as_of"]).day_of_week < 5
 
     def test_old_records_without_mode_default_to_forward(
             self, tmp_data_dir):
@@ -394,7 +394,7 @@ class TestWindowResolution:
         # Mon-Fri only) — the Saturday right after it is the non-trading
         # day, and that Friday is the correct "prior bar" it resolves to.
         friday = next(d for d in panels["SYM0"].index[entry_pos + 5:]
-                     if d.dayofweek == 4)
+                     if d.day_of_week == 4)
         saturday = friday + pd.Timedelta(days=1)
         perf = cohort_perf.evaluate_performance(
             c, panels, list(panels.keys()), 0,

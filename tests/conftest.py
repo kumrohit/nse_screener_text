@@ -72,6 +72,6 @@ def last_bday(ts=None):
     """
     import pandas as pd
     ts = pd.Timestamp.today().normalize() if ts is None else ts
-    if ts.dayofweek >= 5:
+    if ts.day_of_week >= 5:
         ts -= pd.offsets.BDay(1)
     return ts

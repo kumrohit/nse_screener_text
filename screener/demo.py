@@ -19,7 +19,7 @@ def _panel(closes: np.ndarray, vol_last_ratio: float = 1.0,
     n = len(closes)
     if end is None:
         end = pd.Timestamp.today().normalize()
-        if end.dayofweek >= 5:              # weekend → last business day
+        if end.day_of_week >= 5:              # weekend → last business day
             end -= pd.offsets.BDay(1)
     dates = pd.bdate_range(end=end, periods=n)
     close = pd.Series(closes, index=dates)
