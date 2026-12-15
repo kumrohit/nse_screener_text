@@ -79,3 +79,21 @@ export const fetchMovers = (as_of: string | null, watchlist_only = false) =>
 export const fetchWatchEvents = () => unwrap(api.GET("/api/v2/events/watchlist"));
 export const fetchIntraday = (symbol: string, interval: string, days: number) =>
   unwrap(api.GET("/api/v2/symbols/{symbol}/intraday", { params: { path: { symbol }, query: { interval, days } } }));
+
+export type CohortItem = Schemas["CohortItem"];
+export type TradeMgmt = Schemas["TradeMgmtOut"];
+export type StrategyOut = Schemas["StrategyOut"];
+export type ScreenTradeMgmt = Schemas["ScreenTradeMgmtOut"];
+export type CustomRules = {
+  stop_mult?: number; trail?: "chandelier" | "turtle"; trail_mult?: number; channel_exit?: number;
+  add_step?: number; max_units?: number; add_size?: "equal" | "halving"; trigger?: "intraday" | "close";
+};
+export const fetchCohorts = () => unwrap(api.GET("/api/v2/cohorts"));
+export const fetchTradeMgmt = (id: string, horizon: number | null, custom: CustomRules | null) =>
+  unwrap(api.GET("/api/v2/cohorts/{cohort_id}/trade-management", {
+    params: { path: { cohort_id: id }, query: { ...(horizon ? { horizon } : {}), ...(custom ?? {}) } },
+  }));
+export const fetchScreenTradeMgmt = (spec_hash: string, horizon: number | null, include_replay: boolean) =>
+  unwrap(api.GET("/api/v2/cohorts/screen/{spec_hash}/trade-management", {
+    params: { path: { spec_hash }, query: { horizon: horizon ?? 20, include_replay } },
+  }));

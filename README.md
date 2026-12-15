@@ -224,6 +224,47 @@ whole universe. For long intraday backtests a broker feed is the upgrade
 1-minute bars from 2015 for ₹500/month; Upstox has 1-minute from 2022,
 free with an account.
 
+### Cohorts: ATR stops and pyramiding
+
+The dashboard's **Cohorts** page replays each cohort's names (same entry,
+next open after the cohort was made; same window) under five fixed rule
+sets next to plain holding, all net of Zerodha costs and turnover-tiered
+slippage:
+
+| Rules | What it does |
+|---|---|
+| Hold | the cohort's own return |
+| Fixed 2 ATR stop | stop 2 × ATR(20) below entry, never moved |
+| Chandelier 3 ATR | LeBeau: trail 3 × ATR(22) below the highest high since entry |
+| Turtle | Faith's rules: 2N stop, +1 unit every ½N up to 4, every unit's stop raised to 2N below the latest add, exit on a 20-day low |
+| Chandelier + pyramid | chandelier exit, adds every 1N, each add half the last, max 3 units |
+
+Plus "Your rules" from the editor. Results are per rupee of the first unit
+and in R (1R = 2 × ATR(20) at entry, the same unit for every rule set),
+with win rate, share stopped out, days held and peak capital (how much
+more money a pyramid put to work). The screen-level table pools every
+forward cohort of a screen, since one cohort proves nothing.
+
+Fills are conservative: a gap through a stop fills at the open; if one bar
+reaches an add level and the stop, the add is assumed to fill first;
+trailing levels use data up to the previous close. A test checks that on
+random walks no rule beats holding, which is what theory says and what a
+look-ahead bug would break.
+
+What the research says, and why the grid is small and wide:
+Kaminski & Lo, "When do stop-loss rules stop losses?" (J. Financial
+Markets 2014): stops can't add expected return under a random walk, and
+can when returns persist. Lo & Remorov, "Stop-loss strategies with serial
+correlation, regime switching, and transaction costs" (J. Financial
+Markets 2017): on individual US stocks, tight stops lag buy-and-hold
+mostly because of costs. Han, Zhou & Zhu, "Taming momentum crashes"
+(2016): stops cut momentum's worst months sharply (gross of costs). Clare,
+Seaton, Smith & Thomas, "Breaking into the blackbox" (J. Asset Management
+2013): popular stop rules added nothing to an S&P 500 trend rule. Faith,
+"Way of the Turtle" (2007) for the Turtle rules; LeBeau for the chandelier
+exit. So a rule only earns its place if it beats Hold across many forward
+cohorts, net of costs.
+
 ### Development checks
 
 `pytest` (the same suite CI runs on the locked versions, the newest

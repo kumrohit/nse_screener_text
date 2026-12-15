@@ -340,6 +340,66 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v2/cohorts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Cohorts List */
+        get: operations["cohorts_list_api_v2_cohorts_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/cohorts/{cohort_id}/trade-management": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Cohort Trade Management
+         * @description Hold vs a fixed ATR stop vs a chandelier trail vs Turtle pyramiding
+         *     vs chandelier + a lighter pyramid (+ your own rules, if any of the
+         *     rule parameters are given), on one cohort's names and window.
+         */
+        get: operations["cohort_trade_management_api_v2_cohorts__cohort_id__trade_management_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/cohorts/screen/{spec_hash}/trade-management": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Screen Trade Management
+         * @description Every name from every cohort of one screen, pooled: does managing
+         *     the trades beat holding them, across cohorts rather than on one?
+         */
+        get: operations["screen_trade_management_api_v2_cohorts_screen__spec_hash__trade_management_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -515,10 +575,58 @@ export interface components {
             /** As Of */
             as_of?: string | null;
         };
+        /** CohortItem */
+        CohortItem: {
+            /** Cohort Id */
+            cohort_id: string;
+            /** Label */
+            label: string;
+            /** English */
+            english: string;
+            /** Spec Hash */
+            spec_hash: string;
+            /**
+             * Mode
+             * @enum {string}
+             */
+            mode: "forward" | "replay";
+            /** Status */
+            status: string;
+            /** Created */
+            created: string;
+            /** Entry Date */
+            entry_date: string | null;
+            /** N Symbols */
+            n_symbols: number;
+            /**
+             * Current Net
+             * @description hold, entry to latest close, net of the tracker's cost
+             */
+            current_net?: number | null;
+            /**
+             * Milestones
+             * @description frozen net return at 5/20/60 bars
+             */
+            milestones?: {
+                [key: string]: number | null;
+            };
+        };
         /** CohortRenameIn */
         CohortRenameIn: {
             /** Name */
             name: string;
+        };
+        /** CohortsOut */
+        CohortsOut: {
+            /** Cohorts */
+            cohorts: components["schemas"]["CohortItem"][];
+            /**
+             * Screens
+             * @description spec_hash -> number of cohorts
+             */
+            screens: {
+                [key: string]: number;
+            };
         };
         /** ConditionInfo */
         ConditionInfo: {
@@ -976,6 +1084,11 @@ export interface components {
             /** Query */
             query: string;
         };
+        /** PooledStrategy */
+        PooledStrategy: {
+            rules: components["schemas"]["RulesOut"];
+            summary: components["schemas"]["StrategySummary"];
+        };
         /** Position */
         Position: {
             /** Symbol */
@@ -1044,6 +1157,33 @@ export interface components {
                 [key: string]: unknown;
             } | null;
         };
+        /** RulesOut */
+        RulesOut: {
+            /** Key */
+            key: string;
+            /** Label */
+            label: string;
+            /** Description */
+            description: string;
+            /** Stop Mult */
+            stop_mult: number | null;
+            /** Trail */
+            trail: string | null;
+            /** Trail Mult */
+            trail_mult: number;
+            /** Channel Exit */
+            channel_exit: number | null;
+            /** Add Step */
+            add_step: number | null;
+            /** Max Units */
+            max_units: number;
+            /** Add Size */
+            add_size: string;
+            /** Trigger */
+            trigger: string;
+            /** Atr Period */
+            atr_period: number;
+        };
         /** RunIn */
         RunIn: {
             /** Spec */
@@ -1097,6 +1237,25 @@ export interface components {
             spec: {
                 [key: string]: unknown;
             };
+        };
+        /** ScreenTradeMgmtOut */
+        ScreenTradeMgmtOut: {
+            /** Spec Hash */
+            spec_hash: string;
+            /** Label */
+            label: string;
+            /** Horizon */
+            horizon: number | null;
+            /** N Cohorts */
+            n_cohorts: number;
+            /** N Forward */
+            n_forward: number;
+            /** N Replay */
+            n_replay: number;
+            /** Strategies */
+            strategies: components["schemas"]["PooledStrategy"][];
+            /** Notes */
+            notes: string[];
         };
         /** SectorExposure */
         SectorExposure: {
@@ -1256,6 +1415,58 @@ export interface components {
             /** Config Hash */
             config_hash: string;
         };
+        /** StrategyOut */
+        StrategyOut: {
+            rules: components["schemas"]["RulesOut"];
+            summary: components["schemas"]["StrategySummary"];
+            /** Curve */
+            curve: components["schemas"]["LinePoint"][];
+            /** Trades */
+            trades: components["schemas"]["TradeRow"][];
+        };
+        /** StrategySummary */
+        StrategySummary: {
+            /** N */
+            n: number;
+            /**
+             * Ret
+             * @description weighted return per rupee of first units, net of costs
+             */
+            ret?: number | null;
+            /** Vs Hold */
+            vs_hold?: number | null;
+            /**
+             * Mean R
+             * @description mean P&L in R (1R = 2 x 20-day ATR at entry)
+             */
+            mean_r?: number | null;
+            /** Median R */
+            median_r?: number | null;
+            /** Win Rate */
+            win_rate?: number | null;
+            /** Worst */
+            worst?: number | null;
+            /** Best */
+            best?: number | null;
+            /**
+             * Stopped
+             * @description share of names exited by a stop or channel
+             */
+            stopped?: number | null;
+            /** Days Held */
+            days_held?: number | null;
+            /**
+             * Peak Capital
+             * @description peak money deployed per rupee of first units
+             */
+            peak_capital?: number | null;
+            /** Ret On Peak */
+            ret_on_peak?: number | null;
+            /** Costs */
+            costs?: number | null;
+            /** Thin */
+            thin: boolean;
+        };
         /** SymbolEventsOut */
         SymbolEventsOut: {
             /** Symbol */
@@ -1299,6 +1510,61 @@ export interface components {
             resistance?: number | null;
             /** Data Version */
             data_version: string;
+        };
+        /** TradeMgmtOut */
+        TradeMgmtOut: {
+            cohort: components["schemas"]["CohortItem"];
+            /** Entry Date */
+            entry_date: string;
+            /** End Date */
+            end_date: string;
+            /** Horizon */
+            horizon: number | null;
+            /** Horizon Not Reached */
+            horizon_not_reached: boolean;
+            /** Strategies */
+            strategies: components["schemas"]["StrategyOut"][];
+            /** Notes */
+            notes: string[];
+            /** Costs Source */
+            costs_source: string;
+        };
+        /** TradeRow */
+        TradeRow: {
+            /** Symbol */
+            symbol: string;
+            /** Entry Px */
+            entry_px: number;
+            /** Atr */
+            atr: number;
+            /** Initial Stop */
+            initial_stop: number | null;
+            /** Exit Date */
+            exit_date: string;
+            /** Exit Px */
+            exit_px: number;
+            /** Exit Reason */
+            exit_reason: string;
+            /** Days Held */
+            days_held: number;
+            /** Units */
+            units: number;
+            /** Avg Cost */
+            avg_cost: number;
+            /** Ret */
+            ret: number;
+            /** R */
+            r: number;
+            /** Mfe */
+            mfe: number;
+            /** Mae */
+            mae: number;
+            /** Peak Capital */
+            peak_capital: number;
+            /** Adds */
+            adds: {
+                [key: string]: unknown;
+            }[];
         };
         /** UniverseIn */
         UniverseIn: {
@@ -2121,6 +2387,101 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["IntradayOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    cohorts_list_api_v2_cohorts_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CohortsOut"];
+                };
+            };
+        };
+    };
+    cohort_trade_management_api_v2_cohorts__cohort_id__trade_management_get: {
+        parameters: {
+            query?: {
+                horizon?: number | null;
+                stop_mult?: number | null;
+                trail?: string | null;
+                trail_mult?: number | null;
+                channel_exit?: number | null;
+                add_step?: number | null;
+                max_units?: number | null;
+                add_size?: string | null;
+                trigger?: string | null;
+            };
+            header?: never;
+            path: {
+                cohort_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TradeMgmtOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    screen_trade_management_api_v2_cohorts_screen__spec_hash__trade_management_get: {
+        parameters: {
+            query?: {
+                horizon?: number | null;
+                include_replay?: boolean;
+            };
+            header?: never;
+            path: {
+                spec_hash: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScreenTradeMgmtOut"];
                 };
             };
             /** @description Validation Error */

@@ -1244,3 +1244,257 @@ def symbol_intraday(symbol: str, interval: str = "5m",
         notes=["Yahoo intraday data is delayed and can miss bars; volume is "
                "NSE-only. History beyond Yahoo's window builds up in the "
                "local cache as you use it."])
+
+
+# ------------------------------------------------------------------ cohorts: trade management
+# Cohorts frozen by the cohort tracker, replayed under ATR stops and
+# pyramiding (screener/trade_mgmt.py) next to plain holding.
+class CohortItem(BaseModel):
+    cohort_id: str
+    label: str
+    english: str
+    spec_hash: str
+    mode: Literal["forward", "replay"]
+    status: str
+    created: str
+    entry_date: str | None
+    n_symbols: int
+    current_net: float | None = Field(None, description="hold, entry to latest close, net of the tracker's cost")
+    milestones: dict[str, float | None] = Field(default_factory=dict, description="frozen net return at 5/20/60 bars")
+
+
+class CohortsOut(BaseModel):
+    cohorts: list[CohortItem]
+    screens: dict[str, int] = Field(description="spec_hash -> number of cohorts")
+
+
+class RulesOut(BaseModel):
+    key: str
+    label: str
+    description: str
+    stop_mult: float | None
+    trail: str | None
+    trail_mult: float
+    channel_exit: int | None
+    add_step: float | None
+    max_units: int
+    add_size: str
+    trigger: str
+    atr_period: int
+
+
+class StrategySummary(BaseModel):
+    n: int
+    ret: float | None = Field(None, description="weighted return per rupee of first units, net of costs")
+    vs_hold: float | None = None
+    mean_r: float | None = Field(None, description="mean P&L in R (1R = 2 x 20-day ATR at entry)")
+    median_r: float | None = None
+    win_rate: float | None = None
+    worst: float | None = None
+    best: float | None = None
+    stopped: float | None = Field(None, description="share of names exited by a stop or channel")
+    days_held: float | None = None
+    peak_capital: float | None = Field(None, description="peak money deployed per rupee of first units")
+    ret_on_peak: float | None = None
+    costs: float | None = None
+    thin: bool
+
+
+class TradeRow(BaseModel):
+    symbol: str
+    entry_px: float
+    atr: float
+    initial_stop: float | None
+    exit_date: str
+    exit_px: float
+    exit_reason: str
+    days_held: int
+    units: int
+    avg_cost: float
+    ret: float
+    r: float
+    mfe: float
+    mae: float
+    peak_capital: float
+    adds: list[dict]
+
+
+class StrategyOut(BaseModel):
+    rules: RulesOut
+    summary: StrategySummary
+    curve: list[LinePoint]
+    trades: list[TradeRow]
+
+
+class TradeMgmtOut(BaseModel):
+    cohort: CohortItem
+    entry_date: str
+    end_date: str
+    horizon: int | None
+    horizon_not_reached: bool
+    strategies: list[StrategyOut]
+    notes: list[str]
+    costs_source: str
+
+
+class PooledStrategy(BaseModel):
+    rules: RulesOut
+    summary: StrategySummary
+
+
+class ScreenTradeMgmtOut(BaseModel):
+    spec_hash: str
+    label: str
+    horizon: int | None
+    n_cohorts: int
+    n_forward: int
+    n_replay: int
+    strategies: list[PooledStrategy]
+    notes: list[str]
+
+
+_TM_NOTES = [
+    "Same names, same entry (next open after the cohort was made), same window as the cohort; "
+    "only the exits and add-ons differ. Hold is the cohort's own return, net of the same costs.",
+    "Research: stops add value only when returns persist; under a random walk they can't "
+    "(Kaminski & Lo 2014). On individual stocks, tight stops lost to buy-and-hold mostly "
+    "through costs (Lo & Remorov 2017), so only wide, ATR-scaled stops are tested here.",
+    "Conservative fills: a gap through a stop fills at the open; if one bar hits both an add "
+    "and the stop, the add is assumed to fill first. Trailing levels use data up to the "
+    "previous close only.",
+    "These rule sets are fixed in advance, not tuned to your data. A rule that beats Hold "
+    "on one cohort is noise until it does so across many (see the screen-level table).",
+]
+
+
+def _cohort_label(c: dict) -> tuple[str, str]:
+    english = dsl.describe(c["spec"]) if c.get("spec") else ""
+    name = (c.get("name") or c.get("notes") or "").strip()
+    if not name:
+        for p in presets.PRESETS if isinstance(presets.PRESETS, list) else presets.PRESETS.values():
+            if dsl.spec_hash(p["spec"]) == c["spec_hash"]:
+                name = p["name"]
+                break
+    return (name or english[:80] or c["cohort_id"]), english
+
+
+def _cohort_item(c: dict, panels: dict) -> CohortItem:
+    from . import cohorts as cohorts_mod
+    label, english = _cohort_label(c)
+    cur = cohorts_mod.current_snapshot(c, panels) if c.get("entry_date") else None
+    return CohortItem(
+        cohort_id=c["cohort_id"], label=label, english=english, spec_hash=c["spec_hash"],
+        mode=c.get("mode", "forward"), status=c.get("status", ""),
+        created=str(c.get("created_ts", ""))[:16], entry_date=c.get("entry_date"),
+        n_symbols=len(c.get("symbols", [])),
+        current_net=(cur or {}).get("net"),
+        milestones={k: (v or {}).get("net") if isinstance(v, dict) else None
+                    for k, v in (c.get("milestones") or {}).items()})
+
+
+def _cohorts_list(st: dict) -> list[dict]:
+    from . import cohorts as cohorts_mod
+    return cohorts_mod.list_cohorts(_universe_id(), st.get("panels_all", st["panels"]),
+                                    config.liquidity_gate_cr(_universe_id()))
+
+
+def _rule_sets(custom: dict) -> list:
+    from . import trade_mgmt as tm
+    sets = list(tm.PRESETS.values())
+    if any(v is not None for v in custom.values()):
+        sets.append(tm.custom_rules(**custom))
+    return sets
+
+
+def _rules_out(r) -> RulesOut:
+    from . import trade_mgmt as tm
+    return RulesOut(**tm.rules_dict(r))
+
+
+@router.get("/cohorts", response_model=CohortsOut)
+def cohorts_list() -> CohortsOut:
+    st = _state()
+    items = [_cohort_item(c, st.get("panels_all", st["panels"])) for c in _cohorts_list(st)]
+    items.sort(key=lambda x: x.created, reverse=True)
+    counts: dict[str, int] = {}
+    for i in items:
+        counts[i.spec_hash] = counts.get(i.spec_hash, 0) + 1
+    return CohortsOut(cohorts=items, screens=counts)
+
+
+@router.get("/cohorts/{cohort_id}/trade-management", response_model=TradeMgmtOut)
+def cohort_trade_management(
+        cohort_id: str, horizon: int | None = None,
+        stop_mult: float | None = None, trail: str | None = None,
+        trail_mult: float | None = None, channel_exit: int | None = None,
+        add_step: float | None = None, max_units: int | None = None,
+        add_size: str | None = None, trigger: str | None = None) -> TradeMgmtOut:
+    """Hold vs a fixed ATR stop vs a chandelier trail vs Turtle pyramiding
+    vs chandelier + a lighter pyramid (+ your own rules, if any of the
+    rule parameters are given), on one cohort's names and window."""
+    from . import costs as costs_mod
+    from . import trade_mgmt as tm
+    st = _state()
+    panels = st.get("panels_all", st["panels"])
+    c = next((x for x in _cohorts_list(st) if x["cohort_id"] == cohort_id), None)
+    if c is None:
+        raise HTTPException(404, f"no cohort {cohort_id}")
+    if not c.get("entry_date"):
+        raise HTTPException(409, "cohort is still pending: no entry bar yet")
+    custom = dict(stop_mult=stop_mult, trail=trail, trail_mult=trail_mult,
+                  channel_exit=channel_exit, add_step=add_step, max_units=max_units,
+                  add_size=add_size, trigger=trigger)
+    res = tm.run_cohort(c, panels, _rule_sets(custom), horizon=horizon)
+    weights = (c.get("weights") or {}).get("by_symbol") or {}
+    strategies = []
+    for s in res["strategies"]:
+        strategies.append(StrategyOut(
+            rules=_rules_out(s["rules"]), summary=StrategySummary(**s["summary"]),
+            curve=[LinePoint(t=d, v=round(v, 5)) for d, v in tm.equity_curve(s["trades"], weights)],
+            trades=[TradeRow(symbol=sym, **{k: v for k, v in t.items()
+                                            if k in TradeRow.model_fields})
+                    for sym, t in sorted(s["trades"].items(), key=lambda kv: kv[1]["ret"])]))
+    notes = list(_TM_NOTES)
+    if res["horizon_not_reached"]:
+        notes.insert(0, f"This cohort hasn't reached {horizon} bars yet: results run to the latest bar.")
+    if c.get("mode") == "replay":
+        notes.insert(0, "Replay cohort: in-sample, like a backtest.")
+    return TradeMgmtOut(cohort=_cohort_item(c, panels), entry_date=res["entry_date"],
+                        end_date=res["end_date"], horizon=horizon,
+                        horizon_not_reached=res["horizon_not_reached"],
+                        strategies=strategies, notes=notes,
+                        costs_source=costs_mod.RATES_SOURCE)
+
+
+@router.get("/cohorts/screen/{spec_hash}/trade-management", response_model=ScreenTradeMgmtOut)
+def screen_trade_management(spec_hash: str, horizon: int | None = 20,
+                            include_replay: bool = False) -> ScreenTradeMgmtOut:
+    """Every name from every cohort of one screen, pooled: does managing
+    the trades beat holding them, across cohorts rather than on one?"""
+    from . import trade_mgmt as tm
+    st = _state()
+    panels = st.get("panels_all", st["panels"])
+    cs = [c for c in _cohorts_list(st) if c["spec_hash"] == spec_hash and c.get("entry_date")]
+    if not cs:
+        raise HTTPException(404, "no cohorts with an entry yet for this screen")
+    fwd = [c for c in cs if c.get("mode", "forward") == "forward"]
+    used = cs if include_replay else fwd
+    cache: dict = {}
+    results = [tm.run_cohort(c, panels, list(tm.PRESETS.values()), horizon, cache)
+               for c in used]
+    pooled = tm.aggregate(results)
+    order = list(tm.PRESETS)
+    notes = [f"{sum(1 for _ in used)} cohort(s), each name equally weighted, "
+             f"{'to ' + str(horizon) + ' bars' if horizon else 'to the latest bar'}."]
+    if not include_replay:
+        notes.append("Forward cohorts only (out of sample). Replay cohorts are excluded "
+                     "because they were made with the outcome already in the data.")
+    if any(p["summary"]["thin"] for p in pooled.values()):
+        notes.append(f"Fewer than {tm.MIN_NAMES} names: treat differences as noise.")
+    return ScreenTradeMgmtOut(
+        spec_hash=spec_hash, label=_cohort_label(cs[0])[0], horizon=horizon,
+        n_cohorts=len(used), n_forward=len(fwd), n_replay=len(cs) - len(fwd),
+        strategies=[PooledStrategy(rules=_rules_out(pooled[k]["rules"]),
+                                   summary=StrategySummary(**pooled[k]["summary"]))
+                    for k in order if k in pooled],
+        notes=notes)

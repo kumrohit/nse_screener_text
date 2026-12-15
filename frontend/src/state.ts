@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from "react";
 
-export type Page = "today" | "screens" | "watchlist" | "sizing" | "pairs" | "data";
-export const PAGES: Page[] = ["today", "screens", "watchlist", "sizing", "pairs", "data"];
+export type Page = "today" | "screens" | "watchlist" | "sizing" | "pairs" | "cohorts" | "data";
+export const PAGES: Page[] = ["today", "screens", "watchlist", "sizing", "pairs", "cohorts", "data"];
 
 interface AppState {
   page: Page;

@@ -3,6 +3,7 @@ import { Shell } from "./components/Shell";
 import { SymbolDrawer } from "./components/SymbolDrawer";
 import { Data } from "./pages/Data";
 import { Screens } from "./pages/Screens";
+import { Cohorts } from "./pages/Cohorts";
 import { Pairs } from "./pages/Pairs";
 import { Sizing } from "./pages/Sizing";
 import { Today } from "./pages/Today";
@@ -21,6 +22,7 @@ export function App() {
         {page === "watchlist" && <Watchlist />}
         {page === "sizing" && <Sizing />}
         {page === "pairs" && <Pairs />}
+        {page === "cohorts" && <Cohorts />}
       </ErrorBoundary>
       <ErrorBoundary label="chart drawer" resetKey={drawer ?? ""}>
         <SymbolDrawer />

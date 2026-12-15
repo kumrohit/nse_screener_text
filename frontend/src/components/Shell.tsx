@@ -9,10 +9,11 @@ const ICONS: Record<Page, ReactNode> = {
   watchlist: <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z" />,
   sizing: <path d="M4 20V10M10 20V4M16 20v-7M22 20H2" />,
   pairs: <path d="M7 7h10M7 7l3-3M7 7l3 3M17 17H7M17 17l-3-3M17 17l-3 3" />,
+  cohorts: <path d="M12 3 3 8l9 5 9-5-9-5zM3 13l9 5 9-5M3 17.5l9 5 9-5" />,
   data: <path d="M4 6c0-1.7 3.6-3 8-3s8 1.3 8 3-3.6 3-8 3-8-1.3-8-3zm0 0v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3" />,
 };
 const LABELS: Record<Page, string> = {
-  today: "Today", screens: "Screens", watchlist: "Watchlist", sizing: "Sizing", pairs: "Pairs", data: "Data",
+  today: "Today", screens: "Screens", watchlist: "Watchlist", sizing: "Sizing", pairs: "Pairs", cohorts: "Cohorts", data: "Data",
 };
 
 function Icon({ page }: { page: Page }) {

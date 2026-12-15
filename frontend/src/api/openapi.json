@@ -962,6 +962,284 @@
      }
     }
    }
+  },
+  "/api/v2/cohorts": {
+   "get": {
+    "tags": [
+     "v2"
+    ],
+    "summary": "Cohorts List",
+    "operationId": "cohorts_list_api_v2_cohorts_get",
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/CohortsOut"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v2/cohorts/{cohort_id}/trade-management": {
+   "get": {
+    "tags": [
+     "v2"
+    ],
+    "summary": "Cohort Trade Management",
+    "description": "Hold vs a fixed ATR stop vs a chandelier trail vs Turtle pyramiding\nvs chandelier + a lighter pyramid (+ your own rules, if any of the\nrule parameters are given), on one cohort's names and window.",
+    "operationId": "cohort_trade_management_api_v2_cohorts__cohort_id__trade_management_get",
+    "parameters": [
+     {
+      "name": "cohort_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Cohort Id"
+      }
+     },
+     {
+      "name": "horizon",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "integer"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Horizon"
+      }
+     },
+     {
+      "name": "stop_mult",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "number"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Stop Mult"
+      }
+     },
+     {
+      "name": "trail",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Trail"
+      }
+     },
+     {
+      "name": "trail_mult",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "number"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Trail Mult"
+      }
+     },
+     {
+      "name": "channel_exit",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "integer"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Channel Exit"
+      }
+     },
+     {
+      "name": "add_step",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "number"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Add Step"
+      }
+     },
+     {
+      "name": "max_units",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "integer"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Max Units"
+      }
+     },
+     {
+      "name": "add_size",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Add Size"
+      }
+     },
+     {
+      "name": "trigger",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Trigger"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/TradeMgmtOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v2/cohorts/screen/{spec_hash}/trade-management": {
+   "get": {
+    "tags": [
+     "v2"
+    ],
+    "summary": "Screen Trade Management",
+    "description": "Every name from every cohort of one screen, pooled: does managing\nthe trades beat holding them, across cohorts rather than on one?",
+    "operationId": "screen_trade_management_api_v2_cohorts_screen__spec_hash__trade_management_get",
+    "parameters": [
+     {
+      "name": "spec_hash",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Spec Hash"
+      }
+     },
+     {
+      "name": "horizon",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "integer"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "default": 20,
+       "title": "Horizon"
+      }
+     },
+     {
+      "name": "include_replay",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "boolean",
+       "default": false,
+       "title": "Include Replay"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ScreenTradeMgmtOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
   }
  },
  "components": {
@@ -1313,6 +1591,97 @@
     ],
     "title": "CohortCreateIn"
    },
+   "CohortItem": {
+    "properties": {
+     "cohort_id": {
+      "type": "string",
+      "title": "Cohort Id"
+     },
+     "label": {
+      "type": "string",
+      "title": "Label"
+     },
+     "english": {
+      "type": "string",
+      "title": "English"
+     },
+     "spec_hash": {
+      "type": "string",
+      "title": "Spec Hash"
+     },
+     "mode": {
+      "type": "string",
+      "enum": [
+       "forward",
+       "replay"
+      ],
+      "title": "Mode"
+     },
+     "status": {
+      "type": "string",
+      "title": "Status"
+     },
+     "created": {
+      "type": "string",
+      "title": "Created"
+     },
+     "entry_date": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Entry Date"
+     },
+     "n_symbols": {
+      "type": "integer",
+      "title": "N Symbols"
+     },
+     "current_net": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Current Net",
+      "description": "hold, entry to latest close, net of the tracker's cost"
+     },
+     "milestones": {
+      "additionalProperties": {
+       "anyOf": [
+        {
+         "type": "number"
+        },
+        {
+         "type": "null"
+        }
+       ]
+      },
+      "type": "object",
+      "title": "Milestones",
+      "description": "frozen net return at 5/20/60 bars"
+     }
+    },
+    "type": "object",
+    "required": [
+     "cohort_id",
+     "label",
+     "english",
+     "spec_hash",
+     "mode",
+     "status",
+     "created",
+     "entry_date",
+     "n_symbols"
+    ],
+    "title": "CohortItem"
+   },
    "CohortRenameIn": {
     "properties": {
      "name": {
@@ -1325,6 +1694,31 @@
      "name"
     ],
     "title": "CohortRenameIn"
+   },
+   "CohortsOut": {
+    "properties": {
+     "cohorts": {
+      "items": {
+       "$ref": "#/components/schemas/CohortItem"
+      },
+      "type": "array",
+      "title": "Cohorts"
+     },
+     "screens": {
+      "additionalProperties": {
+       "type": "integer"
+      },
+      "type": "object",
+      "title": "Screens",
+      "description": "spec_hash -> number of cohorts"
+     }
+    },
+    "type": "object",
+    "required": [
+     "cohorts",
+     "screens"
+    ],
+    "title": "CohortsOut"
    },
    "ConditionInfo": {
     "properties": {
@@ -2658,6 +3052,22 @@
     ],
     "title": "ParseIn"
    },
+   "PooledStrategy": {
+    "properties": {
+     "rules": {
+      "$ref": "#/components/schemas/RulesOut"
+     },
+     "summary": {
+      "$ref": "#/components/schemas/StrategySummary"
+     }
+    },
+    "type": "object",
+    "required": [
+     "rules",
+     "summary"
+    ],
+    "title": "PooledStrategy"
+   },
    "Position": {
     "properties": {
      "symbol": {
@@ -2865,6 +3275,102 @@
     ],
     "title": "PresetOut"
    },
+   "RulesOut": {
+    "properties": {
+     "key": {
+      "type": "string",
+      "title": "Key"
+     },
+     "label": {
+      "type": "string",
+      "title": "Label"
+     },
+     "description": {
+      "type": "string",
+      "title": "Description"
+     },
+     "stop_mult": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Stop Mult"
+     },
+     "trail": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Trail"
+     },
+     "trail_mult": {
+      "type": "number",
+      "title": "Trail Mult"
+     },
+     "channel_exit": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Channel Exit"
+     },
+     "add_step": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Add Step"
+     },
+     "max_units": {
+      "type": "integer",
+      "title": "Max Units"
+     },
+     "add_size": {
+      "type": "string",
+      "title": "Add Size"
+     },
+     "trigger": {
+      "type": "string",
+      "title": "Trigger"
+     },
+     "atr_period": {
+      "type": "integer",
+      "title": "Atr Period"
+     }
+    },
+    "type": "object",
+    "required": [
+     "key",
+     "label",
+     "description",
+     "stop_mult",
+     "trail",
+     "trail_mult",
+     "channel_exit",
+     "add_step",
+     "max_units",
+     "add_size",
+     "trigger",
+     "atr_period"
+    ],
+    "title": "RulesOut"
+   },
    "RunIn": {
     "properties": {
      "spec": {
@@ -2978,6 +3484,67 @@
      "spec"
     ],
     "title": "ScreenIn"
+   },
+   "ScreenTradeMgmtOut": {
+    "properties": {
+     "spec_hash": {
+      "type": "string",
+      "title": "Spec Hash"
+     },
+     "label": {
+      "type": "string",
+      "title": "Label"
+     },
+     "horizon": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Horizon"
+     },
+     "n_cohorts": {
+      "type": "integer",
+      "title": "N Cohorts"
+     },
+     "n_forward": {
+      "type": "integer",
+      "title": "N Forward"
+     },
+     "n_replay": {
+      "type": "integer",
+      "title": "N Replay"
+     },
+     "strategies": {
+      "items": {
+       "$ref": "#/components/schemas/PooledStrategy"
+      },
+      "type": "array",
+      "title": "Strategies"
+     },
+     "notes": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Notes"
+     }
+    },
+    "type": "object",
+    "required": [
+     "spec_hash",
+     "label",
+     "horizon",
+     "n_cohorts",
+     "n_forward",
+     "n_replay",
+     "strategies",
+     "notes"
+    ],
+    "title": "ScreenTradeMgmtOut"
    },
    "SectorExposure": {
     "properties": {
@@ -3411,6 +3978,192 @@
     ],
     "title": "StatusOut"
    },
+   "StrategyOut": {
+    "properties": {
+     "rules": {
+      "$ref": "#/components/schemas/RulesOut"
+     },
+     "summary": {
+      "$ref": "#/components/schemas/StrategySummary"
+     },
+     "curve": {
+      "items": {
+       "$ref": "#/components/schemas/LinePoint"
+      },
+      "type": "array",
+      "title": "Curve"
+     },
+     "trades": {
+      "items": {
+       "$ref": "#/components/schemas/TradeRow"
+      },
+      "type": "array",
+      "title": "Trades"
+     }
+    },
+    "type": "object",
+    "required": [
+     "rules",
+     "summary",
+     "curve",
+     "trades"
+    ],
+    "title": "StrategyOut"
+   },
+   "StrategySummary": {
+    "properties": {
+     "n": {
+      "type": "integer",
+      "title": "N"
+     },
+     "ret": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Ret",
+      "description": "weighted return per rupee of first units, net of costs"
+     },
+     "vs_hold": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Vs Hold"
+     },
+     "mean_r": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Mean R",
+      "description": "mean P&L in R (1R = 2 x 20-day ATR at entry)"
+     },
+     "median_r": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Median R"
+     },
+     "win_rate": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Win Rate"
+     },
+     "worst": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Worst"
+     },
+     "best": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Best"
+     },
+     "stopped": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Stopped",
+      "description": "share of names exited by a stop or channel"
+     },
+     "days_held": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Days Held"
+     },
+     "peak_capital": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Peak Capital",
+      "description": "peak money deployed per rupee of first units"
+     },
+     "ret_on_peak": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Ret On Peak"
+     },
+     "costs": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Costs"
+     },
+     "thin": {
+      "type": "boolean",
+      "title": "Thin"
+     }
+    },
+    "type": "object",
+    "required": [
+     "n",
+     "thin"
+    ],
+    "title": "StrategySummary"
+   },
    "SymbolEventsOut": {
     "properties": {
      "symbol": {
@@ -3577,6 +4330,165 @@
      "data_version"
     ],
     "title": "SymbolOut"
+   },
+   "TradeMgmtOut": {
+    "properties": {
+     "cohort": {
+      "$ref": "#/components/schemas/CohortItem"
+     },
+     "entry_date": {
+      "type": "string",
+      "title": "Entry Date"
+     },
+     "end_date": {
+      "type": "string",
+      "title": "End Date"
+     },
+     "horizon": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Horizon"
+     },
+     "horizon_not_reached": {
+      "type": "boolean",
+      "title": "Horizon Not Reached"
+     },
+     "strategies": {
+      "items": {
+       "$ref": "#/components/schemas/StrategyOut"
+      },
+      "type": "array",
+      "title": "Strategies"
+     },
+     "notes": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Notes"
+     },
+     "costs_source": {
+      "type": "string",
+      "title": "Costs Source"
+     }
+    },
+    "type": "object",
+    "required": [
+     "cohort",
+     "entry_date",
+     "end_date",
+     "horizon",
+     "horizon_not_reached",
+     "strategies",
+     "notes",
+     "costs_source"
+    ],
+    "title": "TradeMgmtOut"
+   },
+   "TradeRow": {
+    "properties": {
+     "symbol": {
+      "type": "string",
+      "title": "Symbol"
+     },
+     "entry_px": {
+      "type": "number",
+      "title": "Entry Px"
+     },
+     "atr": {
+      "type": "number",
+      "title": "Atr"
+     },
+     "initial_stop": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Initial Stop"
+     },
+     "exit_date": {
+      "type": "string",
+      "title": "Exit Date"
+     },
+     "exit_px": {
+      "type": "number",
+      "title": "Exit Px"
+     },
+     "exit_reason": {
+      "type": "string",
+      "title": "Exit Reason"
+     },
+     "days_held": {
+      "type": "integer",
+      "title": "Days Held"
+     },
+     "units": {
+      "type": "integer",
+      "title": "Units"
+     },
+     "avg_cost": {
+      "type": "number",
+      "title": "Avg Cost"
+     },
+     "ret": {
+      "type": "number",
+      "title": "Ret"
+     },
+     "r": {
+      "type": "number",
+      "title": "R"
+     },
+     "mfe": {
+      "type": "number",
+      "title": "Mfe"
+     },
+     "mae": {
+      "type": "number",
+      "title": "Mae"
+     },
+     "peak_capital": {
+      "type": "number",
+      "title": "Peak Capital"
+     },
+     "adds": {
+      "items": {
+       "additionalProperties": true,
+       "type": "object"
+      },
+      "type": "array",
+      "title": "Adds"
+     }
+    },
+    "type": "object",
+    "required": [
+     "symbol",
+     "entry_px",
+     "atr",
+     "initial_stop",
+     "exit_date",
+     "exit_px",
+     "exit_reason",
+     "days_held",
+     "units",
+     "avg_cost",
+     "ret",
+     "r",
+     "mfe",
+     "mae",
+     "peak_capital",
+     "adds"
+    ],
+    "title": "TradeRow"
    },
    "UniverseIn": {
     "properties": {
