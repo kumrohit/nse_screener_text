@@ -736,3 +736,239 @@ def sizing(body: SizingIn) -> SizingOut:
         baseline_positions=len(base["positions"]) if base else None,
         costs_source=costs.RATES_SOURCE, assumptions=assumptions,
         data_version=data_version.current_id(uid))
+
+
+# ------------------------------------------------------------------ pairs
+# Discovery and monitoring only: formation stats, live z against frozen
+# formation stats, the out-of-sample record, and the hand-off CSV.
+# Execution, stops and P&L stay in the pairstrader repo.
+class PairRow(BaseModel):
+    pair: str
+    sector: str
+    short_leg: str
+    long_leg: str
+    hedge_ratio: float = Field(description="elasticity: log(short) on log(long)")
+    hedge_units: float | None = Field(
+        None, description="long shares per short share at the last close")
+    coint_p: float | None = Field(None, description="Engle-Granger p-value")
+    coint_q: float | None = Field(
+        None, description="Benjamini-Hochberg q-value across this formation run")
+    ssd: float
+    half_life: float | None
+    half_life_tradable: bool
+    convergence_rate: float | None = Field(
+        None, description="in-sample: share of |z|>=2 excursions back to |z|<=0.5 in 20 bars")
+    n_excursions: int
+    stab_windows: int | None = None
+    stab_coint: float | None = None
+    stab_hedge: float | None = None
+    stab_half_life: float | None = None
+    oos_convergence: float | None = None
+    oos_excursions: int | None = None
+    oos_std_ratio: float | None = None
+    z_now: float | None = None
+    signal: bool = False
+    tradeable: bool | None = None
+    direction: str | None = None
+    days_in_signal: int | None = None
+    z_trail: list[float] = Field(default_factory=list, description="last 60 z values")
+    short_lot: int | None = None
+    lot_notional: float | None = Field(
+        None, description="short-leg value of one lot at the last close, rupees")
+    formation_end: str
+
+
+class PairsFormation(BaseModel):
+    n_formed: int
+    n_p05: int = Field(description="pairs with Engle-Granger p < 0.05")
+    expected_by_chance: float = Field(description="5% of n_formed")
+    n_q05: int = Field(description="pairs passing BH false-discovery control (q < 0.05)")
+    formation_window: int
+    formation_end: str | None
+    formed_at: str | None
+    stability_step: int
+    stability_shortlist: int
+    fno_file_date: str | None
+    n_fno: int
+
+
+class PairsOut(BaseModel):
+    method: Literal["distance", "cointegration"]
+    entry_z: float
+    formation: PairsFormation
+    n_signals: int
+    pairs: list[PairRow]
+    notes: list[str]
+    data_version: str
+
+
+class PairPoint(BaseModel):
+    time: str
+    z: float
+    short: float = Field(description="short leg, rebased to 100 at the first date")
+    long: float = Field(description="long leg, rebased to 100")
+
+
+class PairDetailOut(BaseModel):
+    row: PairRow
+    points: list[PairPoint]
+    formation_start: str
+    formation_end: str
+    entry_z: float
+    exit_z: float
+    short_close: float
+    long_close: float
+    long_lot: int | None
+    long_shares_per_lot: float | None = Field(
+        None, description="long shares to hedge one short lot")
+    long_notional_per_lot: float | None
+    data_version: str
+
+
+def _pairs_inputs():
+    from . import pairs as pairs_mod, universe as universe_mod
+    uid = _universe_id()
+    if uid not in pairs_mod.SUPPORTED_UNIVERSES:
+        raise HTTPException(422, f"pairs need sector data; only "
+                                 f"{list(pairs_mod.SUPPORTED_UNIVERSES)} have it")
+    st = _state()
+    uni = universe_mod.fetch_universe(universe_id=uid)
+    fno = universe_mod.fetch_fno_eligible()
+    formed = pairs_mod.load_or_form(uid, st["panels"], uni,
+                                    config.liquidity_gate_cr(uid), fno)
+    return st, formed, fno, universe_mod.fno_lot_sizes()
+
+
+def _pair_row(r: dict, lots: dict) -> PairRow:
+    from . import pairs as pairs_mod
+    ev = pairs_mod.pair_evidence(r)
+    sc, lc = _num(r.get("short_close")), _num(r.get("long_close"))
+    lot = lots.get(r["short_leg"])
+    units = (pairs_mod.hedge_units(r["hedge_ratio"], sc, lc)
+             if sc and lc else None)
+    clean = {k: (None if isinstance(v, float) and math.isnan(v) else v)
+             for k, v in ev.items()}
+    for k in ("stab_windows", "oos_excursions", "n_excursions", "days_in_signal"):
+        if clean.get(k) is not None:
+            clean[k] = int(clean[k])
+    clean["half_life_tradable"] = bool(clean.get("half_life_tradable"))
+    if clean.get("tradeable") is not None:
+        clean["tradeable"] = bool(clean["tradeable"])
+    return PairRow(
+        **{k: clean.get(k) for k in PairRow.model_fields
+           if k in clean and k not in ("z_trail",)},
+        hedge_units=round(units, 4) if units else None,
+        signal=bool(r.get("signal", False)),
+        z_trail=[float(v) for v in (r.get("z_trajectory") or [])],
+        short_lot=lot, lot_notional=round(lot * sc, 0) if lot and sc else None)
+
+
+@router.get("/pairs", response_model=PairsOut)
+def pairs_list(method: Literal["distance", "cointegration"] = "distance",
+               entry_z: float = 2.0, limit: int = 100,
+               signals_only: bool = False) -> PairsOut:
+    """The top `limit` pairs by the chosen ranking with their live z.
+    Live z is computed for those rows only: a signal on a pair that
+    ranks nowhere is not one worth showing."""
+    from . import pairs as pairs_mod, universe as universe_mod
+    st, formed, fno, lots = _pairs_inputs()
+    ranked = pairs_mod.rank_pairs(formed, method=method).head(max(1, min(limit, 500)))
+    live = pairs_mod.live_state(ranked, st["panels"], entry_z=entry_z)
+    rows = live.to_dict("records") if not live.empty else []
+    if signals_only:
+        rows = [r for r in rows if r.get("signal")]
+    n = len(formed)
+    n_p = int((formed["coint_p"] < pairs_mod.ADF_P_GATE).sum()) if n else 0
+    n_q = int((formed["coint_q"] < pairs_mod.FDR_Q_GATE).sum()) if n else 0
+    store = config.pairs_store(_universe_id())
+    import datetime as dt
+    formation = PairsFormation(
+        n_formed=n, n_p05=n_p, expected_by_chance=round(0.05 * n, 2), n_q05=n_q,
+        formation_window=pairs_mod.FORMATION_WINDOW,
+        formation_end=(str(formed["formation_end"].max()) if n else None),
+        formed_at=(dt.datetime.fromtimestamp(store.stat().st_mtime)
+                   .isoformat(timespec="minutes") if store.exists() else None),
+        stability_step=pairs_mod.STABILITY_STEP,
+        stability_shortlist=pairs_mod.STABILITY_SHORTLIST,
+        fno_file_date=universe_mod.fno_file_date(), n_fno=len(fno))
+    notes = [
+        "Same-sector pairs, both legs liquid, short leg F&O-eligible. Spread = "
+        "log(short) - (intercept + hedge ratio x log(long)), with mean, std and "
+        "hedge ratio frozen at formation.",
+        f"Out-of-sample record: the pair re-formed on up to "
+        f"{pairs_mod.STABILITY_MAX_WINDOWS} earlier {pairs_mod.FORMATION_WINDOW}-bar "
+        f"windows, each judged on the {pairs_mod.STABILITY_STEP} bars after it.",
+        "Discovery and monitoring only: no fills, costs, stops or P&L "
+        "(those belong to pairstrader).",
+    ]
+    if method == "cointegration" and n_q == 0:
+        notes.insert(0, f"No pair passes false-discovery control: {n_p} of {n} "
+                        f"pass p < 0.05, about the {0.05 * n:.0f} chance alone "
+                        f"would give.")
+    return PairsOut(method=method, entry_z=entry_z, formation=formation,
+                    n_signals=sum(1 for r in rows if r.get("signal")),
+                    pairs=[_pair_row(r, lots) for r in rows], notes=notes,
+                    data_version=data_version.current_id())
+
+
+@router.get("/pairs/detail", response_model=PairDetailOut)
+def pair_detail(short: str, long: str, days: int = 500,
+                entry_z: float = 2.0) -> PairDetailOut:
+    import numpy as np
+    from . import pairs as pairs_mod
+    st, formed, fno, lots = _pairs_inputs()
+    hit = formed[(formed["short_leg"] == short) & (formed["long_leg"] == long)]
+    if hit.empty:
+        raise HTTPException(404, f"{short} / {long} is not a formed pair")
+    panels = st["panels"]
+    live = pairs_mod.live_state(hit, panels, entry_z=entry_z)
+    if live.empty:
+        raise HTTPException(404, "no overlapping prices for this pair")
+    r = live.iloc[0].to_dict()
+    common = panels[short].index.intersection(panels[long].index)
+    s, l = panels[short].loc[common, "close"], panels[long].loc[common, "close"]
+    ok = s.notna() & l.notna() & (s > 0) & (l > 0)
+    s, l = s[ok].tail(days), l[ok].tail(days)
+    z = (pairs_mod.spread_series(r, s, l) - r["spread_mean"]) / r["spread_std"]
+    f_end = pd.Timestamp(r["formation_end"])
+    in_form = common[common <= f_end][-pairs_mod.FORMATION_WINDOW:]
+    sc, lc = float(s.iloc[-1]), float(l.iloc[-1])
+    lot, long_lot = lots.get(short), lots.get(long)
+    per_lot = pairs_mod.hedge_units(r["hedge_ratio"], sc, lc) * lot if lot else None
+    return PairDetailOut(
+        row=_pair_row(r, lots),
+        points=[PairPoint(time=str(d.date()), z=round(float(zv), 3),
+                          short=round(float(100 * sv / s.iloc[0]), 2),
+                          long=round(float(100 * lv / l.iloc[0]), 2))
+                for d, zv, sv, lv in zip(s.index, z, s, l) if np.isfinite(zv)],
+        formation_start=str(in_form[0].date()), formation_end=r["formation_end"],
+        entry_z=entry_z, exit_z=pairs_mod.CONVERGENCE_EXIT_Z,
+        short_close=sc, long_close=lc, long_lot=long_lot,
+        long_shares_per_lot=round(per_lot, 1) if per_lot else None,
+        long_notional_per_lot=round(per_lot * lc, 0) if per_lot else None,
+        data_version=data_version.current_id())
+
+
+@router.get("/pairs/export.csv")
+def pairs_export(method: Literal["distance", "cointegration"] = "distance",
+                 entry_z: float = 2.0, limit: int = 100,
+                 signals_only: bool = True):
+    """The pairstrader hand-off CSV (draft contract, see pairs.py)."""
+    import io
+    from fastapi.responses import Response
+    from . import pairs as pairs_mod
+    st, formed, fno, lots = _pairs_inputs()
+    ranked = pairs_mod.rank_pairs(formed, method=method).head(max(1, min(limit, 500)))
+    live = pairs_mod.live_state(ranked, st["panels"], entry_z=entry_z)
+    if signals_only and not live.empty:
+        live = live[live["signal"]]
+    if not live.empty:
+        live = live.assign(short_lot=[lots.get(x) for x in live["short_leg"]])
+    buf = io.StringIO()
+    if live.empty:
+        buf.write(",".join(pairs_mod.PAIRSTRADER_CSV_COLUMNS) + "\n")
+    else:
+        pairs_mod.export_pairstrader_csv(live, buf)
+    name = f"pairs_{method}_{st['as_of']}.csv"
+    return Response(buf.getvalue(), media_type="text/csv",
+                    headers={"Content-Disposition": f'attachment; filename="{name}"'})

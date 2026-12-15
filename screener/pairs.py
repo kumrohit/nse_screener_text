@@ -73,8 +73,13 @@ CONVERGENCE_ENTRY_Z = 2.0
 CONVERGENCE_EXIT_Z = 0.5
 CONVERGENCE_LOOKAHEAD = 20
 HALF_LIFE_BAND = (5, 40)
-ADF_P_GATE = 0.05
-SCHEMA_VERSION = 1
+ADF_P_GATE = 0.05          # Engle-Granger p-value gate (name kept: callers use it)
+FDR_Q_GATE = 0.05          # Benjamini-Hochberg q-value gate for "cointegration" ranking
+STABILITY_STEP = 63        # out-of-sample test length / roll step (bars)
+STABILITY_MAX_WINDOWS = 8  # earlier formation windows checked (~2 years)
+STABILITY_HEDGE_TOL = 0.25 # hedge ratio "held" if within +/-25% next window
+STABILITY_SHORTLIST = 150  # stability is computed for the top pairs by each method
+SCHEMA_VERSION = 2         # v2: log prices, Engle-Granger coint p, BH q, stability
 
 # ROADMAP Item 21 follow-up (v0.20.0's own "perf gate missed" note,
 # TECHNICAL_DESIGN.md §12o): formation's dominant cost is per-pair
@@ -178,21 +183,66 @@ def _ssd(norm_a: pd.Series, norm_b: pd.Series) -> float:
 
 def _engle_granger(short_px: pd.Series, long_px: pd.Series
                    ) -> tuple[float, float, float, pd.Series]:
-    """OLS short_px = intercept + hedge_ratio * long_px + spread, then
-    an ADF test on the residual spread. short_px is deliberately the
-    dependent variable — it's the leg that actually gets shorted in the
-    trade, so hedge_ratio reads directly as "units of the long leg per
-    unit of the short leg." Returns (hedge_ratio, intercept, adf_p,
-    spread)."""
-    from statsmodels.tsa.stattools import adfuller
+    """OLS log(short) = intercept + hedge_ratio * log(long) + spread,
+    then the Engle-Granger cointegration test (statsmodels `coint`,
+    MacKinnon critical values for a residual from an estimated
+    regression — a plain ADF p-value on that residual is too lenient,
+    because the regression has already picked the most stationary
+    combination). v2 (2026-12-15): log prices, so the hedge ratio is an
+    elasticity and the spread is a log-price ratio, comparable across
+    price levels; units of the long leg per short share are
+    hedge_ratio * P_short / P_long (see `hedge_units`). short_px is the
+    dependent variable — it's the leg that actually gets shorted.
+    Returns (hedge_ratio, intercept, coint_p, spread)."""
+    from statsmodels.tsa.stattools import coint
 
-    x = np.column_stack([np.ones(len(long_px)), long_px.to_numpy()])
-    y = short_px.to_numpy()
-    coeffs, *_ = np.linalg.lstsq(x, y, rcond=None)
+    ls, ll = np.log(short_px), np.log(long_px)
+    x = np.column_stack([np.ones(len(ll)), ll.to_numpy()])
+    coeffs, *_ = np.linalg.lstsq(x, ls.to_numpy(), rcond=None)
     intercept, hedge_ratio = float(coeffs[0]), float(coeffs[1])
-    spread = short_px - (intercept + hedge_ratio * long_px)
-    adf_p = float(adfuller(spread.to_numpy(), autolag="AIC")[1])
-    return hedge_ratio, intercept, adf_p, spread
+    spread = ls - (intercept + hedge_ratio * ll)
+    coint_p = float(coint(ls.to_numpy(), ll.to_numpy(), trend="c",
+                          autolag="aic")[1])
+    return hedge_ratio, intercept, coint_p, spread
+
+
+def spread_series(row, short_close: pd.Series, long_close: pd.Series
+                  ) -> pd.Series:
+    """The pair's log spread on any dates, against its FROZEN formation
+    intercept/hedge ratio — the one construction formation, screening
+    and charts all share."""
+    return np.log(short_close) - (row["intercept"]
+                                  + row["hedge_ratio"] * np.log(long_close))
+
+
+def hedge_units(hedge_ratio: float, short_price: float,
+                long_price: float) -> float:
+    """Shares of the long leg per share shorted, for a log-price hedge
+    ratio: a 1% move in the short leg's value is matched by
+    hedge_ratio x 1% of the long leg's value."""
+    return hedge_ratio * short_price / long_price
+
+
+def bh_qvalues(p: pd.Series) -> pd.Series:
+    """Benjamini-Hochberg adjusted p-values (q-values) over one
+    formation run's family of tests — every candidate pair that was
+    actually tested. With hundreds of same-sector pairs, ~5% of
+    unrelated pairs clear p < 0.05 by chance; q < 0.05 caps the
+    expected share of false discoveries among those kept at 5%."""
+    p = pd.Series(p, dtype=float)
+    ok = p.notna()
+    vals = p[ok].to_numpy()
+    n = len(vals)
+    q = pd.Series(np.nan, index=p.index)
+    if not n:
+        return q
+    order = np.argsort(vals)
+    ranked = vals[order] * n / np.arange(1, n + 1)
+    ranked = np.minimum.accumulate(ranked[::-1])[::-1]
+    out = np.empty(n)
+    out[order] = np.minimum(ranked, 1.0)
+    q[ok] = out
+    return q
 
 
 _HALF_LIFE_LAMBDA_EPS = 1e-8  # see docstring: floating-point noise floor
@@ -259,11 +309,15 @@ def _convergence_diagnostic(z: pd.Series, entry: float = CONVERGENCE_ENTRY_Z,
 
 
 # ------------------------------------------------------------ formation
+_STABILITY_COLUMNS = ["stab_windows", "stab_coint", "stab_hedge",
+                      "stab_half_life", "oos_convergence", "oos_excursions",
+                      "oos_std_ratio"]
 _FORM_COLUMNS = ["symbol_a", "symbol_b", "sector", "short_leg", "long_leg",
-                "both_fno", "hedge_ratio", "intercept", "adf_p", "ssd",
-                "half_life", "half_life_tradable", "convergence_rate",
-                "n_excursions", "spread_mean", "spread_std", "n_bars",
-                "formation_end"]
+                "both_fno", "hedge_ratio", "intercept", "coint_p", "coint_q",
+                "adf_p", "ssd", "half_life", "half_life_tradable",
+                "convergence_rate", "n_excursions", "spread_mean",
+                "spread_std", "n_bars", "formation_end",
+                *_STABILITY_COLUMNS]
 
 
 def _form_one_pair(symbol_a: str, symbol_b: str, sector: str,
@@ -297,7 +351,9 @@ def _form_one_pair(symbol_a: str, symbol_b: str, sector: str,
     norm_b = panel_b.loc[window, "close"] / panel_b.loc[window[0], "close"]
     ssd = _ssd(norm_a, norm_b)
 
-    hedge_ratio, intercept, adf_p, spread = _engle_granger(
+    if (close_short <= 0).any() or (close_long <= 0).any():
+        return None
+    hedge_ratio, intercept, coint_p, spread = _engle_granger(
         close_short, close_long)
     half_life = _half_life(spread)
     tradable_hl = (half_life is not None
@@ -312,12 +368,112 @@ def _form_one_pair(symbol_a: str, symbol_b: str, sector: str,
         "short_leg": short_leg, "long_leg": long_leg,
         "both_fno": symbol_a in fno_symbols and symbol_b in fno_symbols,
         "hedge_ratio": hedge_ratio, "intercept": intercept,
-        "adf_p": adf_p, "ssd": ssd, "half_life": half_life,
+        "coint_p": coint_p, "adf_p": coint_p, "ssd": ssd,
+        "half_life": half_life,
         "half_life_tradable": tradable_hl,
         "convergence_rate": conv_rate, "n_excursions": n_exc,
         "spread_mean": spread_mean, "spread_std": spread_std,
         "n_bars": len(window), "formation_end": str(window[-1].date()),
     }
+
+
+def _stability(short_close: pd.Series, long_close: pd.Series,
+               formation_window: int, step: int = STABILITY_STEP,
+               max_windows: int = STABILITY_MAX_WINDOWS) -> dict:
+    """Out-of-sample record from earlier history: form the pair on each
+    earlier `formation_window` (ending `step`, 2*step, ... bars before
+    the current one), then look at the `step` bars that followed with
+    THAT window's frozen stats, and at the formation `step` bars later.
+        stab_coint      of windows cointegrated (p < ADF_P_GATE), the
+                        share still cointegrated one window later
+        stab_hedge      share of consecutive windows whose hedge ratio
+                        stayed within +/-STABILITY_HEDGE_TOL
+        stab_half_life  of windows with a tradable half-life, the share
+                        still tradable one window later
+        oos_convergence |z| >= 2 excursions inside the out-of-sample
+                        bars that reverted to |z| <= 0.5 within 20 bars
+        oos_std_ratio   median out-of-sample spread std / formation std
+                        (above ~1.5: the spread got wider than formed)
+    None (not 0) where there was nothing to measure."""
+    n = len(short_close)
+    ends = [n - step * k for k in range(0, max_windows + 1)
+            if n - step * k - formation_window >= 0]
+    empty = {c: None for c in _STABILITY_COLUMNS}
+    empty["stab_windows"] = 0
+    if len(ends) < 2:
+        return empty
+    fits = {}
+    for e in ends:
+        s = short_close.iloc[e - formation_window:e]
+        l = long_close.iloc[e - formation_window:e]
+        hr, ic, p, spread = _engle_granger(s, l)
+        hl = _half_life(spread)
+        fits[e] = {"hr": hr, "ic": ic, "p": p, "mean": float(spread.mean()),
+                   "std": float(spread.std()),
+                   "hl_ok": hl is not None and
+                   HALF_LIFE_BAND[0] <= hl <= HALF_LIFE_BAND[1]}
+    coint_kept = coint_n = hedge_kept = hl_kept = hl_n = 0
+    reverted = excursions = 0
+    ratios = []
+    for e in ends[1:]:                       # an earlier window ...
+        f, nxt = fits[e], fits[e + step]     # ... and the one after it
+        if f["p"] < ADF_P_GATE:
+            coint_n += 1
+            coint_kept += nxt["p"] < ADF_P_GATE
+        if f["hr"] and abs(nxt["hr"] / f["hr"] - 1) <= STABILITY_HEDGE_TOL:
+            hedge_kept += 1
+        if f["hl_ok"]:
+            hl_n += 1
+            hl_kept += nxt["hl_ok"]
+        if f["std"]:
+            # excursions STARTING in the test bars; each still gets its
+            # full 20-bar lookahead (into later bars where they exist),
+            # so late-window excursions aren't cut short and miscounted
+            end = min(n, e + step + CONVERGENCE_LOOKAHEAD)
+            spread = (np.log(short_close.iloc[e:end])
+                      - (f["ic"] + f["hr"] * np.log(long_close.iloc[e:end])))
+            z = ((spread - f["mean"]) / f["std"]).to_numpy()
+            extreme = np.abs(z) >= CONVERGENCE_ENTRY_Z
+            for i in range(min(step, len(z))):
+                if extreme[i] and (i == 0 or not extreme[i - 1]):
+                    excursions += 1
+                    window = z[i + 1:i + 1 + CONVERGENCE_LOOKAHEAD]
+                    reverted += bool(len(window) and
+                                     (np.abs(window) <= CONVERGENCE_EXIT_Z).any())
+            ratios.append(float(spread.iloc[:step].std()) / f["std"])
+    pairs_n = len(ends) - 1
+    return {
+        "stab_windows": pairs_n,
+        "stab_coint": coint_kept / coint_n if coint_n else None,
+        "stab_hedge": hedge_kept / pairs_n,
+        "stab_half_life": hl_kept / hl_n if hl_n else None,
+        "oos_convergence": reverted / excursions if excursions else None,
+        "oos_excursions": excursions,
+        "oos_std_ratio": float(np.median(ratios)) if ratios else None,
+    }
+
+
+def _shortlist(formed: pd.DataFrame, top: int = STABILITY_SHORTLIST
+               ) -> pd.Index:
+    """Rows worth an out-of-sample check: the top `top` by distance and
+    every pair passing the FDR gate (capped at `top` by q)."""
+    by_ssd = formed.nsmallest(top, "ssd").index
+    gated = formed[formed["coint_q"] < FDR_Q_GATE].nsmallest(top, "coint_q").index
+    return by_ssd.union(gated)
+
+
+def _stability_task(task) -> tuple[int, dict]:
+    idx, short_leg, long_leg, formation_window = task
+    panels = _POOL_STATE[0]
+    return idx, _stability_for(panels, short_leg, long_leg, formation_window)
+
+
+def _stability_for(panels, short_leg, long_leg, formation_window) -> dict:
+    common = panels[short_leg].index.intersection(panels[long_leg].index)
+    s = panels[short_leg].loc[common, "close"]
+    l = panels[long_leg].loc[common, "close"]
+    ok = s.notna() & l.notna() & (s > 0) & (l > 0)
+    return _stability(s[ok], l[ok], formation_window)
 
 
 # Process-pool state (v0.20.2 parallelization). Set once per worker
@@ -395,19 +551,44 @@ def form_pairs(universe_id: str, panels: dict[str, pd.DataFrame],
                                   require_fno, formation_window)
                   for a, b, sector in candidates]
     rows = [r for r in results if r is not None]
-    return pd.DataFrame(rows, columns=_FORM_COLUMNS)
+    formed = pd.DataFrame(rows, columns=_FORM_COLUMNS)
+    if formed.empty:
+        return formed
+    formed["coint_q"] = bh_qvalues(formed["coint_p"])
+    formed["stab_windows"] = 0
+    tasks = [(i, formed.at[i, "short_leg"], formed.at[i, "long_leg"],
+              formation_window) for i in _shortlist(formed)]
+    if len(tasks) >= 50 and len(candidates) >= PARALLEL_MIN_CANDIDATES:
+        slim = {s: panels[s][["close"]] for s in liquid}
+        workers = max_workers or min(os.cpu_count() or 4, 8)
+        with ProcessPoolExecutor(
+                max_workers=workers, initializer=_pool_init,
+                initargs=(slim, fno_symbols, require_fno, formation_window)
+                ) as ex:
+            stab = list(ex.map(_stability_task, tasks,
+                               chunksize=max(1, len(tasks) // (workers * 4))))
+    else:
+        stab = [(i, _stability_for(panels, s, l, w)) for i, s, l, w in tasks]
+    for i, d in stab:
+        for k, v in d.items():
+            formed.at[i, k] = v
+    return formed
 
 
 def rank_pairs(formed: pd.DataFrame, method: str = "distance") -> pd.DataFrame:
     """A sorted VIEW of `form_pairs()`'s output — both methods' stats
     already exist on every row; this only orders them. "cointegration"
-    additionally filters to the ADF gate (p < 0.05), since ranking by
+    additionally filters to the FDR gate (BH q < 0.05), since ranking by
     a p-value that failed the gate isn't a meaningful ordering;
     "distance" does not filter on ADF at all — GGR's own method never
     required cointegration to begin with."""
     if method == "cointegration":
-        return (formed[formed["adf_p"] < ADF_P_GATE]
-                .sort_values("adf_p").reset_index(drop=True))
+        # v2: gate on the Benjamini-Hochberg q-value (false-discovery
+        # control across the whole formation run), sort by p
+        gate = (formed["coint_q"] < FDR_Q_GATE if "coint_q" in formed
+                else formed["adf_p"] < ADF_P_GATE)
+        key = "coint_p" if "coint_p" in formed else "adf_p"
+        return formed[gate].sort_values(key).reset_index(drop=True)
     if method == "distance":
         return formed.sort_values("ssd").reset_index(drop=True)
     raise ValueError(f"method must be 'distance' or 'cointegration', "
@@ -477,8 +658,16 @@ def load_or_form(universe_id: str, panels: dict[str, pd.DataFrame],
 
 
 # ------------------------------------------------------------ live screening
+def live_state(formed: pd.DataFrame, panels: dict[str, pd.DataFrame],
+               entry_z: float = ENTRY_Z) -> pd.DataFrame:
+    """Every formed pair with its current z against the frozen
+    formation stats (see `screen_pairs`), without the |z| filter."""
+    return screen_pairs(formed, panels, entry_z=entry_z, keep_all=True)
+
+
 def screen_pairs(formed: pd.DataFrame, panels: dict[str, pd.DataFrame],
-                 entry_z: float = ENTRY_Z) -> pd.DataFrame:
+                 entry_z: float = ENTRY_Z,
+                 keep_all: bool = False) -> pd.DataFrame:
     """Current z-score for every formed pair, against the FROZEN
     formation mean/std/hedge_ratio (never recomputed live — the same
     "frozen at signal/formation time" discipline `cohorts.py` uses).
@@ -503,12 +692,12 @@ def screen_pairs(formed: pd.DataFrame, panels: dict[str, pd.DataFrame],
             continue
         close_short = panels[short_leg].loc[common, "close"]
         close_long = panels[long_leg].loc[common, "close"]
-        spread = close_short - (row["intercept"] + row["hedge_ratio"] * close_long)
-        if not row["spread_std"]:
+        spread = spread_series(row, close_short, close_long).dropna()
+        if not row["spread_std"] or spread.empty:
             continue
         z = (spread - row["spread_mean"]) / row["spread_std"]
         z_now = float(z.iloc[-1])
-        if abs(z_now) < entry_z:
+        if abs(z_now) < entry_z and not keep_all:
             continue
         tradeable = bool(z_now > 0)
         direction = (f"short {short_leg} / long {long_leg}" if tradeable
@@ -523,6 +712,9 @@ def screen_pairs(formed: pd.DataFrame, panels: dict[str, pd.DataFrame],
         r = row.to_dict()
         r.update(z_now=round(z_now, 3), direction=direction,
                  tradeable=tradeable, days_in_signal=days_in_signal,
+                 signal=abs(z_now) >= entry_z,
+                 short_close=float(close_short.iloc[-1]),
+                 long_close=float(close_long.iloc[-1]),
                  z_trajectory=[round(float(v), 3) for v in z.tail(60)])
         out_rows.append(r)
     return pd.DataFrame(out_rows)
@@ -537,7 +729,10 @@ def pair_evidence(row: dict) -> dict:
         "sector": row["sector"],
         "short_leg": row["short_leg"], "long_leg": row["long_leg"],
         "hedge_ratio": round(row["hedge_ratio"], 4),
-        "adf_p": round(row["adf_p"], 4),
+        "coint_p": _r(row.get("coint_p", row.get("adf_p")), 4),
+        "coint_q": _r(row.get("coint_q"), 4),
+        # legacy key for the v1 page: since v2 this is the Engle-Granger p
+        "adf_p": _r(row.get("coint_p", row.get("adf_p")), 4),
         "ssd": round(row["ssd"], 4),
         "half_life": (round(row["half_life"], 1)
                      if row["half_life"] is not None else None),
@@ -552,7 +747,19 @@ def pair_evidence(row: dict) -> dict:
         "z_now": row.get("z_now"), "direction": row.get("direction"),
         "tradeable": row.get("tradeable"),
         "days_in_signal": row.get("days_in_signal"),
+        **{c: _r(row.get(c), 3) for c in _STABILITY_COLUMNS},
     }
+
+
+def _r(v, d):
+    if v is None:
+        return None
+    try:
+        if pd.isna(v):
+            return None
+    except (TypeError, ValueError):
+        pass
+    return round(float(v), d) if isinstance(v, (float, np.floating)) else v
 
 
 # ------------------------------------------------------------ export
@@ -560,7 +767,8 @@ PAIRSTRADER_CSV_COLUMNS = [
     "short_leg", "long_leg", "sector", "hedge_ratio", "intercept",
     "spread_mean", "spread_std", "z_now", "direction", "tradeable",
     "days_in_signal", "half_life", "convergence_rate", "adf_p", "ssd",
-    "formation_end",
+    "formation_end", "price_space", "coint_q", "hedge_units",
+    "short_lot", "stab_coint", "stab_hedge", "oos_convergence",
 ]
 
 
@@ -573,5 +781,14 @@ def export_pairstrader_csv(screened: pd.DataFrame, path) -> None:
     session has no access to) — treat as a draft contract until
     confirmed there, same "flag it, don't silently assume" posture as
     every other cross-repo/cross-team boundary in this project."""
+    screened = screened.copy()
+    # v2: the spread is log(short) - (intercept + hedge_ratio*log(long));
+    # hedge_units = long shares per short share at the last close
+    screened["price_space"] = "log"
+    if {"short_close", "long_close"} <= set(screened.columns):
+        screened["hedge_units"] = [
+            hedge_units(h, s, l) for h, s, l in zip(
+                screened["hedge_ratio"], screened["short_close"],
+                screened["long_close"])]
     cols = [c for c in PAIRSTRADER_CSV_COLUMNS if c in screened.columns]
     screened.to_csv(path, columns=cols, index=False)

@@ -219,7 +219,8 @@ _FETCHERS = {
 NSE_FNO_URL = "https://nsearchives.nseindia.com/content/fo/fo_mktlots.csv"
 
 
-def fetch_fno_eligible(force_refresh: bool = False) -> set[str]:
+def fetch_fno_eligible(force_refresh: bool = False,
+                       max_age_days: float | None = None) -> set[str]:
     """The raw set of F&O-eligible underlying SYMBOLs — includes index
     futures (NIFTY, BANKNIFTY, ...) as well as individual stocks, left
     unfiltered rather than hand-maintaining an index blocklist that
@@ -228,6 +229,11 @@ def fetch_fno_eligible(force_refresh: bool = False) -> set[str]:
     candidate-pair step), so an index name in this set is simply never
     looked up and therefore harmless to leave in."""
     ufile = config.fno_list_file()
+    if (max_age_days is not None and ufile.exists() and not force_refresh):
+        import time as _time
+        # NSE adds/drops F&O stocks and revises lot sizes a few times a
+        # year; `update` passes max_age_days=7
+        force_refresh = (_time.time() - ufile.stat().st_mtime) / 86400 >= max_age_days
     if ufile.exists() and not force_refresh:
         raw = pd.read_csv(ufile)
     else:
@@ -250,6 +256,34 @@ def fetch_fno_eligible(force_refresh: bool = False) -> set[str]:
             raw.to_csv(ufile, index=False)
     raw.columns = [c.strip() for c in raw.columns]
     return set(raw["SYMBOL"].astype(str).str.strip())
+
+
+def fno_lot_sizes() -> dict[str, int]:
+    """{SYMBOL: lot size} from the cached F&O market-lot file, taking
+    the nearest expiry month that has a lot (the first non-blank month
+    column). Empty dict if the file isn't there yet."""
+    ufile = config.fno_list_file()
+    if not ufile.exists():
+        return {}
+    raw = pd.read_csv(ufile, dtype=str)
+    raw.columns = [c.strip() for c in raw.columns]
+    months = [c for c in raw.columns if c not in ("UNDERLYING", "SYMBOL")]
+    out = {}
+    for _, r in raw.iterrows():
+        for m in months:
+            v = str(r[m]).strip()
+            if v and v.lower() != "nan" and v.isdigit():
+                out[str(r["SYMBOL"]).strip()] = int(v)
+                break
+    return out
+
+
+def fno_file_date() -> str | None:
+    ufile = config.fno_list_file()
+    if not ufile.exists():
+        return None
+    import datetime as _dt
+    return _dt.date.fromtimestamp(ufile.stat().st_mtime).isoformat()
 
 
 def fetch_universe(force_refresh: bool = False,

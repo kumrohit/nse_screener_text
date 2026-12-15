@@ -358,8 +358,8 @@ class TestScreenPairs:
         target_z = 2.5
         target_spread = row["spread_mean"] + target_z * row["spread_std"]
         last_long_close = panels[long_leg]["close"].iloc[-1]
-        target_short_close = (target_spread + row["intercept"]
-                              + row["hedge_ratio"] * last_long_close)
+        target_short_close = np.exp(target_spread + row["intercept"]
+                                    + row["hedge_ratio"] * np.log(last_long_close))
 
         # append one more bar with the engineered shock on the short leg
         new_date = panels[short_leg].index[-1] + pd.tseries.offsets.BDay(1)
@@ -395,8 +395,8 @@ class TestScreenPairs:
         target_z = -2.5
         target_spread = row["spread_mean"] + target_z * row["spread_std"]
         last_long_close = panels[long_leg]["close"].iloc[-1]
-        target_short_close = (target_spread + row["intercept"]
-                              + row["hedge_ratio"] * last_long_close)
+        target_short_close = np.exp(target_spread + row["intercept"]
+                                    + row["hedge_ratio"] * np.log(last_long_close))
         new_date = panels[short_leg].index[-1] + pd.tseries.offsets.BDay(1)
         shocked = panels[short_leg]["close"].copy()
         shocked.loc[new_date] = target_short_close
@@ -443,13 +443,17 @@ class TestExport:
             "spread_std": 1.0, "z_now": 2.5, "direction": "short A / long B",
             "tradeable": True, "days_in_signal": 1, "half_life": 5.0,
             "convergence_rate": 0.8, "adf_p": 0.01, "ssd": 1.2,
-            "formation_end": "2026-01-01",
+            "formation_end": "2026-01-01", "coint_q": 0.02,
+            "short_close": 200.0, "long_close": 100.0, "short_lot": 500,
+            "stab_coint": 0.75, "stab_hedge": 1.0, "oos_convergence": 0.6,
         }])
         out = tmp_path / "export.csv"
         pairs.export_pairstrader_csv(screened, out)
         written = pd.read_csv(out)
         assert list(written.columns) == pairs.PAIRSTRADER_CSV_COLUMNS
         assert written.iloc[0]["short_leg"] == "A"
+        assert written.iloc[0]["price_space"] == "log"
+        assert written.iloc[0]["hedge_units"] == pytest.approx(2.0)
 
 
 class TestPairsScreenLog:
@@ -505,3 +509,63 @@ class TestPairEvidence:
         assert ev["hedge_ratio"] == 1.2345
         assert ev["tradeable"] is True
         assert ev["days_in_signal"] == 2
+
+
+class TestFdrAndStability:
+    def test_bh_qvalues_match_hand_computation(self):
+        p = pd.Series([0.01, 0.04, 0.03, 0.20])
+        # sorted 0.01,0.03,0.04,0.20 -> x4/1,4/2,4/3,4/4 = .04,.06,.0533,.20
+        # monotone from the top -> .04,.0533,.0533,.20
+        q = pairs.bh_qvalues(p)
+        assert q.round(4).tolist() == [0.04, 0.0533, 0.0533, 0.2]
+
+    def test_bh_qvalues_keep_nan_and_cap_at_one(self):
+        q = pairs.bh_qvalues(pd.Series([0.9, np.nan, 0.95]))
+        assert np.isnan(q.iloc[1]) and q.max() <= 1.0
+
+    def test_cointegration_rank_gates_on_q_not_p(self):
+        df = pd.DataFrame({"ssd": [1.0, 2.0], "coint_p": [0.01, 0.04],
+                           "adf_p": [0.01, 0.04], "coint_q": [0.02, 0.08]})
+        ranked = pairs.rank_pairs(df, method="cointegration")
+        assert ranked["coint_p"].tolist() == [0.01]
+
+    def test_stability_on_a_stable_pair(self):
+        pa, pb, _ = _cointegrated_prices(n=252 + 63 * 4, phi=0.8,
+                                         noise_std=0.5, seed=5)
+        s = pd.Series(pa, index=pd.bdate_range("2022-01-03", periods=len(pa)))
+        l = pd.Series(pb, index=s.index)
+        st = pairs._stability(s, l, 252)
+        assert st["stab_windows"] == 4
+        assert st["stab_coint"] is not None and st["stab_coint"] >= 0.75
+        assert st["stab_hedge"] >= 0.75
+        assert st["oos_std_ratio"] < 1.5
+
+    def test_stability_needs_history(self):
+        pa, pb, _ = _cointegrated_prices(n=260, seed=6)
+        s = pd.Series(pa, index=pd.bdate_range("2022-01-03", periods=260))
+        st = pairs._stability(s, pd.Series(pb, index=s.index), 252)
+        assert st["stab_windows"] == 0 and st["stab_coint"] is None
+
+    def test_formation_fills_q_and_stability_for_shortlist(self):
+        pa, pb, _ = _cointegrated_prices(n=252 + 63 * 2, seed=7)
+        panels = {"A": _mk_panel(pa), "B": _mk_panel(pb)}
+        uni = _universe_df([("A", "Tech"), ("B", "Tech")])
+        row = pairs.form_pairs("nifty500", panels, uni, 0, {"A"}).iloc[0]
+        assert row["coint_q"] == pytest.approx(row["coint_p"])  # family of one
+        assert row["stab_windows"] == 2
+        ev = pairs.pair_evidence(row.to_dict())
+        assert ev["coint_p"] == ev["adf_p"] and "stab_hedge" in ev
+
+    def test_hedge_units(self):
+        # 1.0 elasticity, short at 200, long at 100 -> 2 long shares per short
+        assert pairs.hedge_units(1.0, 200.0, 100.0) == pytest.approx(2.0)
+
+
+def test_fno_lot_sizes_reads_nearest_month(tmp_path, monkeypatch):
+    from screener import universe
+    f = tmp_path / "fno.csv"
+    f.write_text("UNDERLYING,SYMBOL,DEC-26,JAN-27\n"
+                 "Reliance                ,RELIANCE  ,500  ,500\n"
+                 "New stock               ,NEWCO     ,     ,1200\n")
+    monkeypatch.setattr(config, "fno_list_file", lambda: f)
+    assert universe.fno_lot_sizes() == {"RELIANCE": 500, "NEWCO": 1200}

@@ -1374,7 +1374,7 @@ function renderPairDetail(row){
     : sp.error ? `<div class="mini">spread unavailable: ${sp.error}</div>`
     : spark({spark:{...sp, series:{}}});
   return `<div style="padding:8px 10px;border-top:1px dashed var(--line);background:var(--panel-2,transparent)">
-    <div class="mini">hedge ratio ${row.hedge_ratio}  ·  ADF p ${row.adf_p}  ·  SSD ${row.ssd}  ·  `+
+    <div class="mini">hedge ratio ${row.hedge_ratio}  ·  EG p ${row.adf_p}  ·  SSD ${row.ssd}  ·  `+
       `half-life ${row.half_life ?? "—"}${row.half_life_tradable?"":" (outside 5–40 tradable band)"}  ·  `+
       `convergence ${row.convergence_rate!==null?(row.convergence_rate*100).toFixed(0)+"%":"—"} `+
       `(${row.n_excursions} excursion${row.n_excursions===1?"":"s"})</div>

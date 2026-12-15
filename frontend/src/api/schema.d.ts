@@ -208,6 +208,65 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v2/pairs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Pairs List
+         * @description The top `limit` pairs by the chosen ranking with their live z.
+         *     Live z is computed for those rows only: a signal on a pair that
+         *     ranks nowhere is not one worth showing.
+         */
+        get: operations["pairs_list_api_v2_pairs_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/pairs/detail": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Pair Detail */
+        get: operations["pair_detail_api_v2_pairs_detail_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/pairs/export.csv": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Pairs Export
+         * @description The pairstrader hand-off CSV (draft contract, see pairs.py).
+         */
+        get: operations["pairs_export_api_v2_pairs_export_csv_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -501,6 +560,190 @@ export interface components {
             members_today: number;
             /** Ever Members */
             ever_members: number;
+        };
+        /** PairDetailOut */
+        PairDetailOut: {
+            row: components["schemas"]["PairRow"];
+            /** Points */
+            points: components["schemas"]["PairPoint"][];
+            /** Formation Start */
+            formation_start: string;
+            /** Formation End */
+            formation_end: string;
+            /** Entry Z */
+            entry_z: number;
+            /** Exit Z */
+            exit_z: number;
+            /** Short Close */
+            short_close: number;
+            /** Long Close */
+            long_close: number;
+            /** Long Lot */
+            long_lot: number | null;
+            /**
+             * Long Shares Per Lot
+             * @description long shares to hedge one short lot
+             */
+            long_shares_per_lot?: number | null;
+            /** Long Notional Per Lot */
+            long_notional_per_lot: number | null;
+            /** Data Version */
+            data_version: string;
+        };
+        /** PairPoint */
+        PairPoint: {
+            /** Time */
+            time: string;
+            /** Z */
+            z: number;
+            /**
+             * Short
+             * @description short leg, rebased to 100 at the first date
+             */
+            short: number;
+            /**
+             * Long
+             * @description long leg, rebased to 100
+             */
+            long: number;
+        };
+        /** PairRow */
+        PairRow: {
+            /** Pair */
+            pair: string;
+            /** Sector */
+            sector: string;
+            /** Short Leg */
+            short_leg: string;
+            /** Long Leg */
+            long_leg: string;
+            /**
+             * Hedge Ratio
+             * @description elasticity: log(short) on log(long)
+             */
+            hedge_ratio: number;
+            /**
+             * Hedge Units
+             * @description long shares per short share at the last close
+             */
+            hedge_units?: number | null;
+            /**
+             * Coint P
+             * @description Engle-Granger p-value
+             */
+            coint_p?: number | null;
+            /**
+             * Coint Q
+             * @description Benjamini-Hochberg q-value across this formation run
+             */
+            coint_q?: number | null;
+            /** Ssd */
+            ssd: number;
+            /** Half Life */
+            half_life: number | null;
+            /** Half Life Tradable */
+            half_life_tradable: boolean;
+            /**
+             * Convergence Rate
+             * @description in-sample: share of |z|>=2 excursions back to |z|<=0.5 in 20 bars
+             */
+            convergence_rate?: number | null;
+            /** N Excursions */
+            n_excursions: number;
+            /** Stab Windows */
+            stab_windows?: number | null;
+            /** Stab Coint */
+            stab_coint?: number | null;
+            /** Stab Hedge */
+            stab_hedge?: number | null;
+            /** Stab Half Life */
+            stab_half_life?: number | null;
+            /** Oos Convergence */
+            oos_convergence?: number | null;
+            /** Oos Excursions */
+            oos_excursions?: number | null;
+            /** Oos Std Ratio */
+            oos_std_ratio?: number | null;
+            /** Z Now */
+            z_now?: number | null;
+            /**
+             * Signal
+             * @default false
+             */
+            signal: boolean;
+            /** Tradeable */
+            tradeable?: boolean | null;
+            /** Direction */
+            direction?: string | null;
+            /** Days In Signal */
+            days_in_signal?: number | null;
+            /**
+             * Z Trail
+             * @description last 60 z values
+             */
+            z_trail?: number[];
+            /** Short Lot */
+            short_lot?: number | null;
+            /**
+             * Lot Notional
+             * @description short-leg value of one lot at the last close, rupees
+             */
+            lot_notional?: number | null;
+            /** Formation End */
+            formation_end: string;
+        };
+        /** PairsFormation */
+        PairsFormation: {
+            /** N Formed */
+            n_formed: number;
+            /**
+             * N P05
+             * @description pairs with Engle-Granger p < 0.05
+             */
+            n_p05: number;
+            /**
+             * Expected By Chance
+             * @description 5% of n_formed
+             */
+            expected_by_chance: number;
+            /**
+             * N Q05
+             * @description pairs passing BH false-discovery control (q < 0.05)
+             */
+            n_q05: number;
+            /** Formation Window */
+            formation_window: number;
+            /** Formation End */
+            formation_end: string | null;
+            /** Formed At */
+            formed_at: string | null;
+            /** Stability Step */
+            stability_step: number;
+            /** Stability Shortlist */
+            stability_shortlist: number;
+            /** Fno File Date */
+            fno_file_date: string | null;
+            /** N Fno */
+            n_fno: number;
+        };
+        /** PairsOut */
+        PairsOut: {
+            /**
+             * Method
+             * @enum {string}
+             */
+            method: "distance" | "cointegration";
+            /** Entry Z */
+            entry_z: number;
+            formation: components["schemas"]["PairsFormation"];
+            /** N Signals */
+            n_signals: number;
+            /** Pairs */
+            pairs: components["schemas"]["PairRow"][];
+            /** Notes */
+            notes: string[];
+            /** Data Version */
+            data_version: string;
         };
         /** ParseIn */
         ParseIn: {
@@ -1344,6 +1587,108 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SizingOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    pairs_list_api_v2_pairs_get: {
+        parameters: {
+            query?: {
+                method?: "distance" | "cointegration";
+                entry_z?: number;
+                limit?: number;
+                signals_only?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PairsOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    pair_detail_api_v2_pairs_detail_get: {
+        parameters: {
+            query: {
+                short: string;
+                long: string;
+                days?: number;
+                entry_z?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PairDetailOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    pairs_export_api_v2_pairs_export_csv_get: {
+        parameters: {
+            query?: {
+                method?: "distance" | "cointegration";
+                entry_z?: number;
+                limit?: number;
+                signals_only?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
                 };
             };
             /** @description Validation Error */

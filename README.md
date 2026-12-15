@@ -172,12 +172,24 @@ PRIMARY_SOURCE = "bhavcopy"
 The indicator panels rebuild automatically on the next load; remove the
 line to switch back.
 
-## New dashboard (Phase 3, in progress)
+## New dashboard (Phase 3)
 
 Open **http://127.0.0.1:8601/app** with the usual `python -m screener.webapp`.
 Today (your most-run or pinned screens), Screens (library, live-checked
-spec editor, results), Watchlist, Sizing and Data are built; Pairs
-still links to the current interface at http://127.0.0.1:8601/.
+spec editor, results), Watchlist, Sizing, Pairs and Data are all built;
+the current interface at http://127.0.0.1:8601/ keeps running alongside.
+Pairs: same-sector pairs (short leg F&O-eligible) ranked by distance or by
+cointegration after false-discovery control, each with today's z against
+its frozen formation stats, and an out-of-sample record. The record
+re-forms the pair on up to 8 earlier 252-bar windows and checks the 63 bars
+after each: did excursions revert, did cointegration, the hedge ratio and
+the half-life hold. Formation uses log prices and the Engle-Granger test
+(statsmodels `coint`); q-values are Benjamini-Hochberg across every pair
+tested. Click a pair for the spread z chart (formation window shaded),
+both legs rebased, the short-leg lot and the long shares needed to hedge
+it. "pairstrader CSV" downloads today's signals in the hand-off format
+(now with `price_space=log`, `hedge_units`, `short_lot`). The F&O
+market-lot file refreshes weekly with `update`.
 Sizing: pick a screen, your watchlist or a list of symbols (or press **s**
 in a chart drawer), set capital, method, risk per trade and the caps. With
 "Zerodha costs and gap risk" on (the default), delivery charges
@@ -537,7 +549,8 @@ python -m pytest tests/                    # 460 tests: synthetic series with kn
                                            # panel cache (equivalence, invalidation), evidence
                                            # protocol retirement rule (see EVIDENCE_PROTOCOL.md),
                                            # pairs discovery engine (Engle-Granger cointegration
-                                           # hand-check, ADF false-positive rate, F&O short-leg
+                                           # hand-check, EG false-positive rate, BH q-values,
+                                           # out-of-sample stability, F&O short-leg
                                            # constraint, half-life, convergence diagnostic,
                                            # screen-log replay trail — see LITERATURE.md §11),
                                            # incremental-update gap window (a lapse longer than

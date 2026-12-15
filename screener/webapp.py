@@ -924,8 +924,8 @@ def pairs_spread(short: str, long: str):
                             status_code=404)
     common = panels[short].index.intersection(panels[long].index)
     tail = common[-min(len(common), config.SPARK_BARS * 2):]
-    spread = (panels[short].loc[tail, "close"]
-             - (r["intercept"] + r["hedge_ratio"] * panels[long].loc[tail, "close"]))
+    spread = pairs_mod.spread_series(r, panels[short].loc[tail, "close"],
+                                     panels[long].loc[tail, "close"])
     mean, std = r["spread_mean"], r["spread_std"]
     return {
         "dates": [str(d.date()) for d in tail],

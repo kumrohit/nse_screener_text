@@ -54,3 +54,13 @@ export type SizingIn = Schemas["SizingIn"];
 export type SizingOut = Schemas["SizingOut"];
 export type Position = Schemas["Position"];
 export const runSizing = (body: SizingIn) => unwrap(api.POST("/api/v2/sizing", { body }));
+
+export type PairsOut = Schemas["PairsOut"];
+export type PairRow = Schemas["PairRow"];
+export type PairDetail = Schemas["PairDetailOut"];
+export type PairsQuery = { method: "distance" | "cointegration"; entry_z: number; limit: number; signals_only: boolean };
+export const fetchPairs = (q: PairsQuery) => unwrap(api.GET("/api/v2/pairs", { params: { query: q } }));
+export const fetchPairDetail = (short: string, long: string, entry_z: number) =>
+  unwrap(api.GET("/api/v2/pairs/detail", { params: { query: { short, long, entry_z, days: 500 } } }));
+export const pairsCsvUrl = (q: PairsQuery) =>
+  `/api/v2/pairs/export.csv?${new URLSearchParams(Object.entries(q).map(([k, v]) => [k, String(v)]))}`;

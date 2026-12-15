@@ -406,6 +406,12 @@ def update_all(universe: pd.DataFrame,
         msg = membership.refresh(set(universe["symbol"]), universe_id)
         if msg:
             print(f"[membership] {msg}", file=sys.stderr)
+        if config.fno_list_file().exists():   # pairs fetches it on first use
+            from . import universe as universe_mod
+            try:                     # weekly; F&O stocks and lots change
+                universe_mod.fetch_fno_eligible(max_age_days=7)
+            except Exception as exc:  # noqa: BLE001
+                print(f"[fno] refresh failed ({exc})", file=sys.stderr)
     prices = incremental_update(universe, universe_id=universe_id)
     target = max(pd.Timestamp(bench.index.max()), prices["date"].max())
     filled, report = fill_latest_gaps(prices, universe, target, bhav,

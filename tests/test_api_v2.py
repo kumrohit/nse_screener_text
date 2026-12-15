@@ -146,3 +146,66 @@ def test_sizing_from_a_screen_with_costs_and_heat():
                                                   "realistic": False, "heat_cap_pct": None}).json()
     assert classic["positions"][0]["costs"] is None
     assert client.post("/api/v2/sizing", json={"capital": 1}).status_code == 422
+
+
+# ------------------------------------------------------------------ pairs
+def _pairs_fixture(monkeypatch, shock_z=None):
+    import numpy as np
+    import pandas as pd
+    from screener import api_v2, pairs
+    from tests.test_pairs import _cointegrated_prices, _mk_panel, _universe_df
+    pa, pb, _ = _cointegrated_prices(n=252 + 63 * 2, phi=0.8, seed=11)
+    panels = {"A": _mk_panel(pa), "B": _mk_panel(pb)}
+    formed = pairs.form_pairs("nifty500", panels,
+                              _universe_df([("A", "Tech"), ("B", "Tech")]), 0, {"A"})
+    if shock_z is not None:          # push today's z to shock_z
+        r = formed.iloc[0]
+        target = r["spread_mean"] + shock_z * r["spread_std"]
+        lc = panels["B"]["close"].iloc[-1]
+        new = np.exp(target + r["intercept"] + r["hedge_ratio"] * np.log(lc))
+        closes = panels["A"]["close"].copy()
+        closes.iloc[-1] = new
+        p = _mk_panel(closes.to_numpy())
+        p.index = closes.index
+        panels["A"] = p
+    st = {"panels": panels, "as_of": str(panels["A"].index[-1].date())}
+    monkeypatch.setattr(api_v2, "_pairs_inputs",
+                        lambda: (st, formed, {"A"}, {"A": 500}))
+    return formed
+
+
+def test_pairs_list_reports_formation_and_live_z(monkeypatch):
+    _pairs_fixture(monkeypatch, shock_z=2.6)
+    j = client.get("/api/v2/pairs?entry_z=2").json()
+    assert j["formation"]["n_formed"] == 1
+    assert j["formation"]["expected_by_chance"] == 0.05
+    row = j["pairs"][0]
+    assert row["short_leg"] == "A" and row["short_lot"] == 500
+    assert row["signal"] and row["tradeable"] and row["z_now"] > 2
+    assert row["lot_notional"] > 0 and row["hedge_units"] > 0
+    assert len(row["z_trail"]) == 60
+    assert row["stab_windows"] == 2
+    assert j["n_signals"] == 1
+
+
+def test_pairs_signals_only_and_cointegration_note(monkeypatch):
+    _pairs_fixture(monkeypatch)
+    j = client.get("/api/v2/pairs?signals_only=true&entry_z=50").json()
+    assert j["pairs"] == [] and j["n_signals"] == 0
+    j = client.get("/api/v2/pairs?method=cointegration").json()
+    assert j["method"] == "cointegration"
+    if j["formation"]["n_q05"] == 0:
+        assert "false-discovery" in j["notes"][0]
+
+
+def test_pair_detail_and_export(monkeypatch):
+    _pairs_fixture(monkeypatch, shock_z=2.6)
+    j = client.get("/api/v2/pairs/detail?short=A&long=B").json()
+    assert j["points"] and abs(j["points"][-1]["z"] - j["row"]["z_now"]) < 0.01
+    assert j["points"][0]["short"] == 100.0
+    assert j["formation_start"] < j["formation_end"]
+    assert j["long_shares_per_lot"] > 0
+    assert client.get("/api/v2/pairs/detail?short=B&long=A").status_code == 404
+    r = client.get("/api/v2/pairs/export.csv")
+    assert r.status_code == 200 and r.text.startswith("short_leg,long_leg")
+    assert "log" in r.text and ",500," in r.text

@@ -484,6 +484,231 @@
      }
     }
    }
+  },
+  "/api/v2/pairs": {
+   "get": {
+    "tags": [
+     "v2"
+    ],
+    "summary": "Pairs List",
+    "description": "The top `limit` pairs by the chosen ranking with their live z.\nLive z is computed for those rows only: a signal on a pair that\nranks nowhere is not one worth showing.",
+    "operationId": "pairs_list_api_v2_pairs_get",
+    "parameters": [
+     {
+      "name": "method",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "enum": [
+        "distance",
+        "cointegration"
+       ],
+       "type": "string",
+       "default": "distance",
+       "title": "Method"
+      }
+     },
+     {
+      "name": "entry_z",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "number",
+       "default": 2.0,
+       "title": "Entry Z"
+      }
+     },
+     {
+      "name": "limit",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer",
+       "default": 100,
+       "title": "Limit"
+      }
+     },
+     {
+      "name": "signals_only",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "boolean",
+       "default": false,
+       "title": "Signals Only"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/PairsOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v2/pairs/detail": {
+   "get": {
+    "tags": [
+     "v2"
+    ],
+    "summary": "Pair Detail",
+    "operationId": "pair_detail_api_v2_pairs_detail_get",
+    "parameters": [
+     {
+      "name": "short",
+      "in": "query",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Short"
+      }
+     },
+     {
+      "name": "long",
+      "in": "query",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Long"
+      }
+     },
+     {
+      "name": "days",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer",
+       "default": 500,
+       "title": "Days"
+      }
+     },
+     {
+      "name": "entry_z",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "number",
+       "default": 2.0,
+       "title": "Entry Z"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/PairDetailOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v2/pairs/export.csv": {
+   "get": {
+    "tags": [
+     "v2"
+    ],
+    "summary": "Pairs Export",
+    "description": "The pairstrader hand-off CSV (draft contract, see pairs.py).",
+    "operationId": "pairs_export_api_v2_pairs_export_csv_get",
+    "parameters": [
+     {
+      "name": "method",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "enum": [
+        "distance",
+        "cointegration"
+       ],
+       "type": "string",
+       "default": "distance",
+       "title": "Method"
+      }
+     },
+     {
+      "name": "entry_z",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "number",
+       "default": 2.0,
+       "title": "Entry Z"
+      }
+     },
+     {
+      "name": "limit",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer",
+       "default": 100,
+       "title": "Limit"
+      }
+     },
+     {
+      "name": "signals_only",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "boolean",
+       "default": true,
+       "title": "Signals Only"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
   }
  },
  "components": {
@@ -1181,6 +1406,537 @@
      "ever_members"
     ],
     "title": "Membership"
+   },
+   "PairDetailOut": {
+    "properties": {
+     "row": {
+      "$ref": "#/components/schemas/PairRow"
+     },
+     "points": {
+      "items": {
+       "$ref": "#/components/schemas/PairPoint"
+      },
+      "type": "array",
+      "title": "Points"
+     },
+     "formation_start": {
+      "type": "string",
+      "title": "Formation Start"
+     },
+     "formation_end": {
+      "type": "string",
+      "title": "Formation End"
+     },
+     "entry_z": {
+      "type": "number",
+      "title": "Entry Z"
+     },
+     "exit_z": {
+      "type": "number",
+      "title": "Exit Z"
+     },
+     "short_close": {
+      "type": "number",
+      "title": "Short Close"
+     },
+     "long_close": {
+      "type": "number",
+      "title": "Long Close"
+     },
+     "long_lot": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Long Lot"
+     },
+     "long_shares_per_lot": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Long Shares Per Lot",
+      "description": "long shares to hedge one short lot"
+     },
+     "long_notional_per_lot": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Long Notional Per Lot"
+     },
+     "data_version": {
+      "type": "string",
+      "title": "Data Version"
+     }
+    },
+    "type": "object",
+    "required": [
+     "row",
+     "points",
+     "formation_start",
+     "formation_end",
+     "entry_z",
+     "exit_z",
+     "short_close",
+     "long_close",
+     "long_lot",
+     "long_notional_per_lot",
+     "data_version"
+    ],
+    "title": "PairDetailOut"
+   },
+   "PairPoint": {
+    "properties": {
+     "time": {
+      "type": "string",
+      "title": "Time"
+     },
+     "z": {
+      "type": "number",
+      "title": "Z"
+     },
+     "short": {
+      "type": "number",
+      "title": "Short",
+      "description": "short leg, rebased to 100 at the first date"
+     },
+     "long": {
+      "type": "number",
+      "title": "Long",
+      "description": "long leg, rebased to 100"
+     }
+    },
+    "type": "object",
+    "required": [
+     "time",
+     "z",
+     "short",
+     "long"
+    ],
+    "title": "PairPoint"
+   },
+   "PairRow": {
+    "properties": {
+     "pair": {
+      "type": "string",
+      "title": "Pair"
+     },
+     "sector": {
+      "type": "string",
+      "title": "Sector"
+     },
+     "short_leg": {
+      "type": "string",
+      "title": "Short Leg"
+     },
+     "long_leg": {
+      "type": "string",
+      "title": "Long Leg"
+     },
+     "hedge_ratio": {
+      "type": "number",
+      "title": "Hedge Ratio",
+      "description": "elasticity: log(short) on log(long)"
+     },
+     "hedge_units": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Hedge Units",
+      "description": "long shares per short share at the last close"
+     },
+     "coint_p": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Coint P",
+      "description": "Engle-Granger p-value"
+     },
+     "coint_q": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Coint Q",
+      "description": "Benjamini-Hochberg q-value across this formation run"
+     },
+     "ssd": {
+      "type": "number",
+      "title": "Ssd"
+     },
+     "half_life": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Half Life"
+     },
+     "half_life_tradable": {
+      "type": "boolean",
+      "title": "Half Life Tradable"
+     },
+     "convergence_rate": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Convergence Rate",
+      "description": "in-sample: share of |z|>=2 excursions back to |z|<=0.5 in 20 bars"
+     },
+     "n_excursions": {
+      "type": "integer",
+      "title": "N Excursions"
+     },
+     "stab_windows": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Stab Windows"
+     },
+     "stab_coint": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Stab Coint"
+     },
+     "stab_hedge": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Stab Hedge"
+     },
+     "stab_half_life": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Stab Half Life"
+     },
+     "oos_convergence": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Oos Convergence"
+     },
+     "oos_excursions": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Oos Excursions"
+     },
+     "oos_std_ratio": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Oos Std Ratio"
+     },
+     "z_now": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Z Now"
+     },
+     "signal": {
+      "type": "boolean",
+      "title": "Signal",
+      "default": false
+     },
+     "tradeable": {
+      "anyOf": [
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Tradeable"
+     },
+     "direction": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Direction"
+     },
+     "days_in_signal": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Days In Signal"
+     },
+     "z_trail": {
+      "items": {
+       "type": "number"
+      },
+      "type": "array",
+      "title": "Z Trail",
+      "description": "last 60 z values"
+     },
+     "short_lot": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Short Lot"
+     },
+     "lot_notional": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Lot Notional",
+      "description": "short-leg value of one lot at the last close, rupees"
+     },
+     "formation_end": {
+      "type": "string",
+      "title": "Formation End"
+     }
+    },
+    "type": "object",
+    "required": [
+     "pair",
+     "sector",
+     "short_leg",
+     "long_leg",
+     "hedge_ratio",
+     "ssd",
+     "half_life",
+     "half_life_tradable",
+     "n_excursions",
+     "formation_end"
+    ],
+    "title": "PairRow"
+   },
+   "PairsFormation": {
+    "properties": {
+     "n_formed": {
+      "type": "integer",
+      "title": "N Formed"
+     },
+     "n_p05": {
+      "type": "integer",
+      "title": "N P05",
+      "description": "pairs with Engle-Granger p < 0.05"
+     },
+     "expected_by_chance": {
+      "type": "number",
+      "title": "Expected By Chance",
+      "description": "5% of n_formed"
+     },
+     "n_q05": {
+      "type": "integer",
+      "title": "N Q05",
+      "description": "pairs passing BH false-discovery control (q < 0.05)"
+     },
+     "formation_window": {
+      "type": "integer",
+      "title": "Formation Window"
+     },
+     "formation_end": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Formation End"
+     },
+     "formed_at": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Formed At"
+     },
+     "stability_step": {
+      "type": "integer",
+      "title": "Stability Step"
+     },
+     "stability_shortlist": {
+      "type": "integer",
+      "title": "Stability Shortlist"
+     },
+     "fno_file_date": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Fno File Date"
+     },
+     "n_fno": {
+      "type": "integer",
+      "title": "N Fno"
+     }
+    },
+    "type": "object",
+    "required": [
+     "n_formed",
+     "n_p05",
+     "expected_by_chance",
+     "n_q05",
+     "formation_window",
+     "formation_end",
+     "formed_at",
+     "stability_step",
+     "stability_shortlist",
+     "fno_file_date",
+     "n_fno"
+    ],
+    "title": "PairsFormation"
+   },
+   "PairsOut": {
+    "properties": {
+     "method": {
+      "type": "string",
+      "enum": [
+       "distance",
+       "cointegration"
+      ],
+      "title": "Method"
+     },
+     "entry_z": {
+      "type": "number",
+      "title": "Entry Z"
+     },
+     "formation": {
+      "$ref": "#/components/schemas/PairsFormation"
+     },
+     "n_signals": {
+      "type": "integer",
+      "title": "N Signals"
+     },
+     "pairs": {
+      "items": {
+       "$ref": "#/components/schemas/PairRow"
+      },
+      "type": "array",
+      "title": "Pairs"
+     },
+     "notes": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Notes"
+     },
+     "data_version": {
+      "type": "string",
+      "title": "Data Version"
+     }
+    },
+    "type": "object",
+    "required": [
+     "method",
+     "entry_z",
+     "formation",
+     "n_signals",
+     "pairs",
+     "notes",
+     "data_version"
+    ],
+    "title": "PairsOut"
    },
    "ParseIn": {
     "properties": {
