@@ -171,3 +171,22 @@ class TestCrossSourceVerify:
         assert row[1] == verify.WARN
         row2 = verify.check_cross_source(yf, pd.DataFrame())
         assert row2[1] == verify.WARN
+
+
+def test_apply_adjustments_mixed_datetime_units():
+    """pandas 3 hands back us-resolution dates from some files and ns from
+    others; merge_asof refuses mixed units, so apply_adjustments must not."""
+    import pandas as pd
+    from screener import bhavcopy
+    prices = pd.DataFrame({
+        "symbol": ["A", "A", "A"],
+        "date": pd.to_datetime(["2024-01-01", "2024-01-02", "2024-01-03"]).astype("datetime64[us]"),
+        "open": [100.0, 100.0, 50.0], "high": [100.0, 100.0, 50.0],
+        "low": [100.0, 100.0, 50.0], "close": [100.0, 100.0, 50.0], "volume": [10, 10, 20]})
+    adj = pd.DataFrame({"symbol": ["A"], "ex_date": pd.to_datetime(["2024-01-03"]).astype("datetime64[ns]"),
+                        "factor": [0.5], "cum_factor": [0.5]})
+    out = bhavcopy.apply_adjustments(prices, adj)
+    assert out["close"].tolist() == [50.0, 50.0, 50.0]
+    adj["ex_date"] = adj["ex_date"].astype("datetime64[s]")
+    prices["date"] = prices["date"].astype("datetime64[ns]")
+    assert bhavcopy.apply_adjustments(prices, adj)["close"].tolist() == [50.0, 50.0, 50.0]

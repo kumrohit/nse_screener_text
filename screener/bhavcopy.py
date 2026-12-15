@@ -752,10 +752,15 @@ def apply_adjustments(prices: pd.DataFrame, adj: pd.DataFrame,
     # latest-first overwrite described above.
     out = prices.copy()
     out["_row"] = range(len(out))
-    left = out[["_row", "symbol", "date"]].sort_values("date")
+    left = out[["_row", "symbol", "date"]].copy()
+    # merge_asof needs both keys in the same datetime unit; pandas 3 reads
+    # parquet/CSV dates as us or ns depending on the file
+    left["date"] = pd.to_datetime(left["date"]).astype("datetime64[ns]")
+    left = left.sort_values("date")
     right = (adj[["symbol", "ex_date", "cum_factor"]]
-             .sort_values("ex_date").rename(columns={"ex_date": "_ex"}))
-    right["_ex"] = pd.to_datetime(right["_ex"])
+             .rename(columns={"ex_date": "_ex"}))
+    right["_ex"] = pd.to_datetime(right["_ex"]).astype("datetime64[ns]")
+    right = right.sort_values("_ex")
     m = pd.merge_asof(left, right, left_on="date", right_on="_ex",
                       by="symbol", direction="forward",
                       allow_exact_matches=False)
