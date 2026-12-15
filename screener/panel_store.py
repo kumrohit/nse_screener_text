@@ -23,6 +23,7 @@ import json
 import pandas as pd
 
 from . import config, data_ingest, indicators, repairs
+from . import storage
 
 SCHEMA_VERSION = 7   # 7: in_index column (point-in-time membership)  # 6: price repairs applied at build time.
                     # 5: 5: vol_ratio/delivery_ratio use the prior-20-bar
@@ -67,7 +68,7 @@ def _bhavcopy_for_panels():
     if not config.BHAVCOPY_STORE.exists():
         return None
     from . import symbol_changes
-    return symbol_changes.to_current(pd.read_parquet(config.BHAVCOPY_STORE))
+    return symbol_changes.to_current(storage.read_parquet(config.BHAVCOPY_STORE))
 
 
 def _mark_membership(panels: dict[str, pd.DataFrame],
@@ -116,8 +117,8 @@ def save(universe_id: str, panels: dict[str, pd.DataFrame]) -> None:
         frames.append(df)
     long_df = (pd.concat(frames, ignore_index=True) if frames
               else pd.DataFrame(columns=["symbol", "date"]))
-    long_df.to_parquet(path, index=False)
-    _meta_path(universe_id).write_text(json.dumps({
+    storage.write_parquet_atomic(long_df, path, index=False)
+    storage.write_json_atomic(_meta_path(universe_id), {
         "schema_version": SCHEMA_VERSION,
         "price_mtime": _price_mtime(universe_id),
         "bhavcopy_mtime": _bhavcopy_mtime(),
@@ -125,7 +126,7 @@ def save(universe_id: str, panels: dict[str, pd.DataFrame]) -> None:
         "primary_source": config.PRIMARY_SOURCE,
         "corp_actions_mtime": _corp_actions_mtime(),
         "membership_mtime": _membership_mtime(universe_id),
-    }))
+    })
 
 
 def write_through(universe_id: str, prices: pd.DataFrame) -> None:
@@ -165,7 +166,7 @@ def _load_cached(universe_id: str) -> dict[str, pd.DataFrame] | None:
         return None
     if meta.get("membership_mtime") != _membership_mtime(universe_id):
         return None
-    long_df = pd.read_parquet(path)
+    long_df = storage.read_parquet(path)
     panels: dict[str, pd.DataFrame] = {}
     for sym, g in long_df.groupby("symbol", sort=False):
         panels[str(sym)] = g.drop(columns="symbol").set_index(
@@ -190,7 +191,7 @@ def load_or_build(universe_id: str, prices: pd.DataFrame | None = None
             raise FileNotFoundError(
                 f"No price store found for universe {universe_id!r}. "
                 "Run `python -m screener.cli backfill` first.")
-        prices = pd.read_parquet(store)
+        prices = storage.read_parquet(store)
     panels = build(universe_id, prices)
     save(universe_id, panels)
     return panels

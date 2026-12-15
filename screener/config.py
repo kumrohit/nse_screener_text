@@ -216,6 +216,8 @@ _OVERRIDABLE = (
     "MIN_MEDIAN_TURNOVER_CR", "MAX_STALENESS_DAYS",
     "PIVOT_K", "SR_LOOKBACK", "SR_MIN_TOUCHES", "SR_CLUSTER_TOL_PCT",
     "SPARK_BARS", "MAX_MATCHES", "PRIMARY_SOURCE", "BENCHMARK_INDEX",
+    # e.g. "claude-sonnet-5-5"; run tests/golden_harness.py after a change
+    "ANTHROPIC_MODEL",
 )
 
 
@@ -262,5 +264,7 @@ def config_hash() -> str:
     """Short, stable hash of the effective value of every overridable
     tunable — logged with each screen so a result stays traceable to
     the config that produced it even after config_local.toml changes."""
-    payload = "|".join(f"{k}={globals()[k]}" for k in _OVERRIDABLE)
+    # the parser model changes how queries are read, not screen results
+    payload = "|".join(f"{k}={globals()[k]}" for k in _OVERRIDABLE
+                       if k != "ANTHROPIC_MODEL")
     return hashlib.sha256(payload.encode()).hexdigest()[:12]

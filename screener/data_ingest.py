@@ -20,6 +20,7 @@ import pandas as pd
 
 from . import config
 from .universes import DEFAULT_UNIVERSE
+from . import storage
 
 CHUNK = 50
 MAX_RETRIES = 3
@@ -106,20 +107,14 @@ def _load_history_meta(universe_id: str) -> dict[str, str]:
 
 
 def _save_history_meta(universe_id: str, meta: dict[str, str]) -> None:
-    import json
     path = _history_meta_path(universe_id)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(meta, indent=0, sort_keys=True))
+    storage.write_json_atomic(path, meta, indent=0, sort_keys=True)
 
 
 def write_parquet_atomic(df: pd.DataFrame, path, **kw) -> None:
-    """Write to a temp file in the same directory, then rename over the
-    target — a crash or a failed write never leaves a half-written store."""
-    import os
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".tmp")
-    df.to_parquet(tmp, **kw)
-    os.replace(tmp, path)
+    """Kept for existing callers; see storage.write_parquet_atomic
+    (temp file + rename, dates normalised)."""
+    storage.write_parquet_atomic(df, path, **kw)
 
 
 def plan_update(prices: pd.DataFrame, universe: pd.DataFrame,
@@ -178,7 +173,7 @@ def incremental_update(universe: pd.DataFrame,
     store = config.price_store(universe_id)
     if not store.exists():
         return full_backfill(universe, universe_id)
-    prices = pd.read_parquet(store)
+    prices = storage.read_parquet(store)
     meta = _load_history_meta(universe_id)
     needs_history, starts = plan_update(prices, universe, meta)
 
@@ -222,7 +217,7 @@ def bhavcopy_adjusted(symbols: set[str] | None = None) -> pd.DataFrame:
     if not config.BHAVCOPY_STORE.exists():
         return pd.DataFrame(columns=["symbol", "date", *PRICE_COLS, "volume"])
     from . import symbol_changes
-    bhav = pd.read_parquet(config.BHAVCOPY_STORE)
+    bhav = storage.read_parquet(config.BHAVCOPY_STORE)
     # bars are filed under the symbol of the day: TMPV before its
     # rename is TATAMOTORS. Rename first, then filter.
     bhav = symbol_changes.to_current(bhav)
@@ -292,7 +287,7 @@ def load_prices(universe_id: str = DEFAULT_UNIVERSE,
             raise FileNotFoundError(
                 f"No price store found for universe {universe_id!r}. "
                 "Run `python -m screener.cli backfill` first.")
-        yahoo = pd.read_parquet(store)
+        yahoo = storage.read_parquet(store)
     yahoo = repairs.apply(yahoo, universe_id=universe_id)
     if source == "yfinance":
         return yahoo
@@ -378,7 +373,7 @@ def update_all(universe: pd.DataFrame,
     except Exception as exc:  # noqa: BLE001 — Yahoo data still updates
         bhav_error = str(exc)
         if config.BHAVCOPY_STORE.exists():
-            bhav = pd.read_parquet(config.BHAVCOPY_STORE)
+            bhav = storage.read_parquet(config.BHAVCOPY_STORE)
     if config.CORP_ACTIONS_STORE.exists():
         # new splits/bonuses/demergers: NSE prices are adjusted from these
         try:
@@ -390,7 +385,7 @@ def update_all(universe: pd.DataFrame,
                 yh = config.price_store(universe_id)
                 if yh.exists():
                     bhavcopy.refresh_implied_factors(repairs.apply(
-                        pd.read_parquet(yh), universe_id=universe_id))
+                        storage.read_parquet(yh), universe_id=universe_id))
         except Exception as exc:  # noqa: BLE001
             print(f"[corporate-actions] update failed ({exc})", file=sys.stderr)
     bench = fetch_benchmark(universe_id=universe_id)
@@ -535,7 +530,7 @@ def load_benchmark(universe_id: str = DEFAULT_UNIVERSE) -> pd.Series | None:
         return s
     store = config.benchmark_store(universe_id)
     if store.exists():
-        return pd.read_parquet(store)["nifty_close"]
+        return storage.read_parquet(store)["nifty_close"]
     return None
 
 
@@ -584,7 +579,7 @@ def refetch_symbols(universe_rows: pd.DataFrame,
             f"refetch: no data returned for {sorted(wanted - got)}; "
             "store left unchanged")
     store = config.price_store(universe_id)
-    prices = pd.read_parquet(store)
+    prices = storage.read_parquet(store)
     merged = (pd.concat([prices[~prices["symbol"].isin(wanted)], fresh],
                         ignore_index=True)
               .sort_values(["symbol", "date"]).reset_index(drop=True))
@@ -603,7 +598,7 @@ def full_backfill_symbols(universe_rows: pd.DataFrame,
     if fresh.empty:
         return fresh
     store = config.price_store(universe_id)
-    prices = pd.read_parquet(store)
+    prices = storage.read_parquet(store)
     merged = (pd.concat([prices, fresh], ignore_index=True)
               .drop_duplicates(subset=["symbol", "date"], keep="last")
               .sort_values(["symbol", "date"]).reset_index(drop=True))

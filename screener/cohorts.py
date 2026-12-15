@@ -155,10 +155,9 @@ def _load_all(universe_id: str) -> list[dict]:
 
 
 def _save_all(universe_id: str, cohorts: list[dict]) -> None:
-    f = config.cohorts_file(universe_id)
-    f.parent.mkdir(parents=True, exist_ok=True)
-    body = "\n".join(_json.dumps(c) for c in cohorts)
-    f.write_text(body + ("\n" if cohorts else ""))
+    from . import storage
+    storage.write_jsonl_atomic(config.cohorts_file(universe_id),
+                               [_json.dumps(c) for c in cohorts])
 
 
 # ------------------------------------------------------------ weights

@@ -65,7 +65,8 @@ from concurrent.futures import ProcessPoolExecutor
 import numpy as np
 import pandas as pd
 
-from . import backtest, config
+from . import config
+from . import storage
 
 FORMATION_WINDOW = 252
 ENTRY_Z = 2.0
@@ -606,13 +607,12 @@ def _panel_mtime(universe_id: str) -> float | None:
 
 
 def save(universe_id: str, formed: pd.DataFrame) -> None:
-    path = config.pairs_store(universe_id)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    formed.to_parquet(path, index=False)
-    _meta_path(universe_id).write_text(json.dumps({
+    storage.write_parquet_atomic(formed, config.pairs_store(universe_id),
+                                 index=False)
+    storage.write_json_atomic(_meta_path(universe_id), {
         "schema_version": SCHEMA_VERSION,
         "panel_mtime": _panel_mtime(universe_id),
-    }))
+    })
 
 
 def _load_cached(universe_id: str) -> pd.DataFrame | None:
@@ -628,7 +628,7 @@ def _load_cached(universe_id: str) -> pd.DataFrame | None:
         return None
     if meta.get("panel_mtime") != _panel_mtime(universe_id):
         return None
-    return pd.read_parquet(path)
+    return storage.read_parquet(path)
 
 
 def load_or_form(universe_id: str, panels: dict[str, pd.DataFrame],
@@ -647,14 +647,20 @@ def load_or_form(universe_id: str, panels: dict[str, pd.DataFrame],
     cache key — the locked spec's cache-key instruction only names the
     panel mtime — so toggling it on an existing cache hit has no effect
     until the caller forces a rebuild (CLI `pairs form --refresh`)."""
-    cached = _load_cached(universe_id)
-    if cached is not None:
-        return cached
-    formed = form_pairs(universe_id, panels, universe_df, min_turnover_cr,
-                        fno_symbols, formation_window,
-                        require_fno=require_fno, max_workers=max_workers)
-    save(universe_id, formed)
-    return formed
+    with _FORM_LOCK:     # the server's warm-up and a page load: form once
+        cached = _load_cached(universe_id)
+        if cached is not None:
+            return cached
+        formed = form_pairs(universe_id, panels, universe_df, min_turnover_cr,
+                            fno_symbols, formation_window,
+                            require_fno=require_fno, max_workers=max_workers)
+        save(universe_id, formed)
+        return formed
+
+
+import threading as _threading  # noqa: E402
+
+_FORM_LOCK = _threading.Lock()
 
 
 # ------------------------------------------------------------ live screening

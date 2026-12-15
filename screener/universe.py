@@ -15,7 +15,7 @@ import sys
 import pandas as pd
 import requests
 
-from . import config
+from . import config, storage
 from .universes import DEFAULT_UNIVERSE
 
 NSE_FULL_URL = "https://nsearchives.nseindia.com/content/equities/EQUITY_L.csv"
@@ -89,7 +89,7 @@ def _fetch_cap_tier_map(force_refresh: bool) -> dict[str, str]:
             else:
                 raw.columns = [c.strip() for c in raw.columns]
                 ufile.parent.mkdir(parents=True, exist_ok=True)
-                raw.to_csv(ufile, index=False)
+                storage.write_csv_atomic(raw, ufile, index=False)
         raw.columns = [c.strip() for c in raw.columns]
         for sym in raw["Symbol"].astype(str).str.strip():
             tier_map[sym] = tier
@@ -123,7 +123,7 @@ def _fetch_nifty500(force_refresh: bool, ufile) -> pd.DataFrame:
     })
     df["yf_ticker"] = df["symbol"] + config.YF_SUFFIX
     ufile.parent.mkdir(parents=True, exist_ok=True)
-    df.to_csv(ufile, index=False)
+    storage.write_csv_atomic(df, ufile, index=False)
     return df
 
 
@@ -159,7 +159,7 @@ def _fetch_nse_full(force_refresh: bool, ufile) -> pd.DataFrame:
     })
     df["yf_ticker"] = df["symbol"] + config.YF_SUFFIX
     ufile.parent.mkdir(parents=True, exist_ok=True)
-    df.to_csv(ufile, index=False)
+    storage.write_csv_atomic(df, ufile, index=False)
     return df
 
 
@@ -194,7 +194,7 @@ def _fetch_nse_etf(force_refresh: bool, ufile) -> pd.DataFrame:
     })
     df["yf_ticker"] = df["symbol"] + config.YF_SUFFIX
     ufile.parent.mkdir(parents=True, exist_ok=True)
-    df.to_csv(ufile, index=False)
+    storage.write_csv_atomic(df, ufile, index=False)
     return df
 
 
@@ -253,7 +253,7 @@ def fetch_fno_eligible(force_refresh: bool = False,
         else:
             raw.columns = [c.strip() for c in raw.columns]
             ufile.parent.mkdir(parents=True, exist_ok=True)
-            raw.to_csv(ufile, index=False)
+            storage.write_csv_atomic(raw, ufile, index=False)
     raw.columns = [c.strip() for c in raw.columns]
     return set(raw["SYMBOL"].astype(str).str.strip())
 

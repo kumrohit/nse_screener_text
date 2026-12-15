@@ -441,12 +441,8 @@ def _wl_read() -> list[dict]:
 
 def _wl_write(entries: list[dict]) -> None:
     """Whole-file rewrite, atomically (temp file + replace)."""
-    import json as _json
-    p = _wl_path()
-    p.parent.mkdir(parents=True, exist_ok=True)
-    tmp = p.with_suffix(".tmp")
-    tmp.write_text("".join(_json.dumps(e) + "\n" for e in entries))
-    tmp.replace(p)
+    from . import storage
+    storage.write_jsonl_atomic(_wl_path(), entries)
 
 
 def _bench_move(bench, start, end) -> float | None:
@@ -832,8 +828,15 @@ def _pairs_inputs():
         raise HTTPException(422, f"pairs need sector data; only "
                                  f"{list(pairs_mod.SUPPORTED_UNIVERSES)} have it")
     st = _state()
-    uni = universe_mod.fetch_universe(universe_id=uid)
-    fno = universe_mod.fetch_fno_eligible()
+    if st.get("mode") == "demo":
+        raise HTTPException(409, "pairs need real prices: run "
+                                 "`python -m screener.cli backfill` first")
+    uni = st["universe"]            # already loaded with the panels
+    try:
+        fno = universe_mod.fetch_fno_eligible()
+    except Exception as exc:  # noqa: BLE001 — first run with NSE unreachable
+        raise HTTPException(503, f"the NSE F&O list isn't available yet ({exc}); "
+                                 "pairs need it to pick the short leg") from exc
     formed = pairs_mod.load_or_form(uid, st["panels"], uni,
                                     config.liquidity_gate_cr(uid), fno)
     return st, formed, fno, universe_mod.fno_lot_sizes()

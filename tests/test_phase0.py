@@ -53,7 +53,9 @@ class TestStaleStoreDoesNotBreakUI:
         monkeypatch.setattr(uni_mod, "fetch_universe", lambda **kw: uni)
         monkeypatch.setattr(panel_store, "load_or_build",
                             lambda uid, prices=None:
-                            indicators.build_panels(prices))
+                            indicators.build_panels(
+                                prices if prices is not None
+                                else pd.read_parquet(store)))
         monkeypatch.setattr(data_ingest, "load_benchmark", lambda uid=None: None)
         monkeypatch.setattr(config, "cohorts_file",
                             lambda uid=None: tmp_path / "cohorts.jsonl")
@@ -313,7 +315,6 @@ class TestNaNPriceRowsAreDropped:
 
     def test_update_removes_bad_rows_already_in_store(self, tmp_path,
                                                       monkeypatch):
-        import datetime as dt
         store = tmp_path / "prices.parquet"
         start = data_ingest._history_start()
         df = _ohlcv("AAA", last_bday(), n=len(pd.bdate_range(start, last_bday())))

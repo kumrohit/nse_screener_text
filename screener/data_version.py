@@ -22,6 +22,7 @@ from pathlib import Path
 import pandas as pd
 
 from . import config
+from . import storage
 
 _cache: dict = {}
 
@@ -56,7 +57,7 @@ def _latest_bar(universe_id: str) -> str | None:
     p = config.price_store(universe_id)
     if not p.exists():
         return None
-    d = pd.read_parquet(p, columns=["date"])["date"].max()
+    d = storage.read_parquet(p, columns=["date"])["date"].max()
     return None if pd.isna(d) else str(pd.Timestamp(d).date())
 
 

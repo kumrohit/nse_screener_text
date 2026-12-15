@@ -37,6 +37,7 @@ import pandas as pd
 import requests
 
 from . import config
+from . import storage
 
 _HEADERS = {
     "User-Agent": (
@@ -212,7 +213,7 @@ def backfill_bhavcopy(start: dt.date, end: dt.date | None = None,
     saving every `checkpoint_every` fetched days, so an interrupted run
     resumes where it stopped. Returns a coverage report."""
     end = end or dt.date.today() - dt.timedelta(days=1)
-    store = (pd.read_parquet(config.BHAVCOPY_STORE)
+    store = (storage.read_parquet(config.BHAVCOPY_STORE)
              if config.BHAVCOPY_STORE.exists() else pd.DataFrame())
     have = set(store["date"].dt.date) if not store.empty else set()
     if not store.empty and "series" in store.columns:
@@ -241,7 +242,7 @@ def backfill_bhavcopy(start: dt.date, end: dt.date | None = None,
         if frames:
             # start from the latest checkpoint on disk, not the store as
             # it was before the run, or saved checkpoints would be lost
-            latest = (pd.read_parquet(config.BHAVCOPY_STORE)
+            latest = (storage.read_parquet(config.BHAVCOPY_STORE)
                       if config.BHAVCOPY_STORE.exists() else store)
             _save_store(pd.concat([latest, *frames], ignore_index=True))
     return report
@@ -348,7 +349,7 @@ def update_bhavcopy_store() -> pd.DataFrame:
     or holiday) is skipped, not treated as a failure — NSE's calendar is
     the source of truth, not a hardcoded holiday list."""
     if config.BHAVCOPY_STORE.exists():
-        store = pd.read_parquet(config.BHAVCOPY_STORE)
+        store = storage.read_parquet(config.BHAVCOPY_STORE)
         start = store["date"].max().date() + dt.timedelta(days=1)
     else:
         store = pd.DataFrame(columns=[
@@ -369,7 +370,7 @@ def update_bhavcopy_store() -> pd.DataFrame:
     if frames:
         store = pd.concat([store, *frames], ignore_index=True)
         _save_store(store)
-        store = pd.read_parquet(config.BHAVCOPY_STORE)
+        store = storage.read_parquet(config.BHAVCOPY_STORE)
     return store
 
 
@@ -465,7 +466,7 @@ def update_corporate_actions(from_date: dt.date, to_date: dt.date | None = None,
             frames.append(df)
         d = e + dt.timedelta(days=1)
         time.sleep(pause)
-    store = (pd.read_parquet(config.CORP_ACTIONS_STORE)
+    store = (storage.read_parquet(config.CORP_ACTIONS_STORE)
              if config.CORP_ACTIONS_STORE.exists() else pd.DataFrame())
     if frames:
         store = (pd.concat([store, *frames], ignore_index=True)
@@ -499,13 +500,13 @@ def load_corporate_actions(with_implied: bool = True) -> pd.DataFrame:
         return pd.DataFrame(columns=["symbol", "ex_date", "subject",
                                      "series", "factor", "factor_source"])
     from . import symbol_changes
-    acts = symbol_changes.to_current(pd.read_parquet(config.CORP_ACTIONS_STORE),
+    acts = symbol_changes.to_current(storage.read_parquet(config.CORP_ACTIONS_STORE),
                                      date_col="ex_date")
     # re-parse: the parser improves (e.g. "Bonus- 1:2") without refetching
     acts["factor"] = acts["subject"].astype(str).map(parse_adjustment_factor)
     acts["factor_source"] = np.where(acts["factor"].notna(), "subject", None)
     if with_implied and config.IMPLIED_FACTORS_STORE.exists():
-        imp = pd.read_parquet(config.IMPLIED_FACTORS_STORE)
+        imp = storage.read_parquet(config.IMPLIED_FACTORS_STORE)
         if "status" not in imp.columns:
             imp["status"] = np.where(imp["implied_factor"].notna(),
                                      "applied", None)
@@ -592,7 +593,15 @@ def _apply_manual(acts: pd.DataFrame, man: pd.DataFrame) -> pd.DataFrame:
                       series="EQ", factor_source="manual")[
         ["symbol", "ex_date", "subject", "series", "factor", "factor_source"]]
     # ...and the manual row carries it, so it is counted exactly once
-    return pd.concat([acts, rows], ignore_index=True).sort_values(
+    # explicit dtypes: pandas 2 ignores an all-NA column when choosing the
+    # result dtype and pandas 3 doesn't, so `factor` could end up object
+    rows = rows.astype({"factor": float, "factor_source": object})
+    acts = acts.astype({"factor": float, "factor_source": object})
+    parts = [f.dropna(axis=1, how="all") for f in (acts, rows) if not f.empty]
+    out = (pd.concat(parts, ignore_index=True) if parts else acts.iloc[:0])
+    out = out.reindex(columns=acts.columns.union(rows.columns, sort=False))
+    out = out.astype({"factor": float})
+    return out.sort_values(
         ["symbol", "ex_date"]).reset_index(drop=True)
 
 
@@ -635,8 +644,8 @@ def implied_factors(actions: pd.DataFrame, nse_raw: pd.DataFrame,
     y = yahoo[yahoo["symbol"].isin(syms)][["symbol", "date", "close"]
                                           ].rename(columns={"close": "cy"})
     m = n.merge(y, on=["symbol", "date"]).sort_values(["symbol", "date"])
-    m["rn"] = m.groupby("symbol")["close"].pct_change() + 1
-    m["ry"] = m.groupby("symbol")["cy"].pct_change() + 1
+    m["rn"] = m.groupby("symbol")["close"].pct_change(fill_method=None) + 1
+    m["ry"] = m.groupby("symbol")["cy"].pct_change(fill_method=None) + 1
     nbar = n.set_index(["symbol", "date"])
     ybar = m.set_index(["symbol", "date"])
     out = []
@@ -696,7 +705,7 @@ def refresh_implied_factors(yahoo: pd.DataFrame) -> pd.DataFrame:
     if not config.BHAVCOPY_STORE.exists():
         return pd.DataFrame()
     actions = load_corporate_actions(with_implied=False)
-    nse_raw = symbol_changes.to_current(pd.read_parquet(config.BHAVCOPY_STORE))
+    nse_raw = symbol_changes.to_current(storage.read_parquet(config.BHAVCOPY_STORE))
     imp = implied_factors(actions, nse_raw, yahoo)
     save_implied_factors(imp)
     return imp
@@ -764,7 +773,7 @@ def apply_adjustments(prices: pd.DataFrame, adj: pd.DataFrame,
     m = pd.merge_asof(left, right, left_on="date", right_on="_ex",
                       by="symbol", direction="forward",
                       allow_exact_matches=False)
-    factor = pd.Series(m["cum_factor"].fillna(1.0).to_numpy(),
+    factor = pd.Series(m["cum_factor"].astype(float).fillna(1.0).to_numpy(),
                        index=m["_row"].to_numpy()).sort_index().to_numpy()
     out["_adj"] = factor
     for col in ("open", "high", "low", "close"):

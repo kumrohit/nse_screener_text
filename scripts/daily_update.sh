@@ -9,7 +9,11 @@ mkdir -p data/logs
 {
   echo "=== $(date '+%Y-%m-%d %H:%M:%S %Z')"
   .venv/bin/python -m screener.cli update
-  echo "exit $?"
+  echo "update exit $?"
+  # versioned snapshot of what can't be re-fetched (cohorts, logs,
+  # watchlist, presets, manual factors); keeps the last 30
+  .venv/bin/python -m screener.cli backup
+  echo "backup exit $?"
 } >> "$LOG" 2>&1
 # keep the log short
 tail -n 2000 "$LOG" > "$LOG.tmp" && mv "$LOG.tmp" "$LOG"

@@ -12,9 +12,9 @@ from __future__ import annotations
 
 import sys
 
-if sys.version_info < (3, 10):  # must run before any third-party import
+if sys.version_info < (3, 11):  # must run before any third-party import
     sys.exit(
-        f"This project needs Python 3.10+ (you are on "
+        f"This project needs Python 3.11+ (you are on "
         f"{sys.version_info.major}.{sys.version_info.minor} at "
         f"{sys.executable}).\n"
         "On macOS this usually means the Command Line Tools Python was "
@@ -31,6 +31,7 @@ import sys
 import pandas as pd
 
 from . import config, data_ingest, dsl, evaluator, panel_store, universe, universes
+from . import storage
 
 
 def _load_prices(universe_id: str = universes.DEFAULT_UNIVERSE
@@ -39,7 +40,7 @@ def _load_prices(universe_id: str = universes.DEFAULT_UNIVERSE
     if not store.exists():
         sys.exit(f"No price store found for universe {universe_id!r}. "
                  "Run `python -m screener.cli backfill` first.")
-    return pd.read_parquet(store)
+    return storage.read_parquet(store)
 
 
 def _panels(universe_id: str = universes.DEFAULT_UNIVERSE,
@@ -104,7 +105,7 @@ def cmd_verify(args) -> None:
     raw_prices = _load_prices(universe_id)
     active = repairs.load(universe_id)
     prices = repairs.apply(raw_prices, active)   # judge the repaired series
-    bhav_prices = (pd.read_parquet(config.BHAVCOPY_STORE)
+    bhav_prices = (storage.read_parquet(config.BHAVCOPY_STORE)
                    if config.BHAVCOPY_STORE.exists() else None)
     # split/bonus history on record, only for symbols with a split-like
     # drop (price alone can't tell a 5:4 bonus from a 20% lower circuit)
@@ -348,10 +349,10 @@ def cmd_corp_factor(args) -> None:
 def _ex_day_moves(review: pd.DataFrame) -> list:
     if not config.BHAVCOPY_STORE.exists():
         return [None] * len(review)
-    b = pd.read_parquet(config.BHAVCOPY_STORE, columns=["symbol", "date",
+    b = storage.read_parquet(config.BHAVCOPY_STORE, columns=["symbol", "date",
                                                        "close"])
     b = b[b["symbol"].isin(review["symbol"])].sort_values(["symbol", "date"])
-    b["ret"] = (100 * b.groupby("symbol")["close"].pct_change()).round(2)
+    b["ret"] = (100 * b.groupby("symbol")["close"].pct_change(fill_method=None)).round(2)
     look = b.set_index(["symbol", "date"])["ret"]
     return [look.get((s, d)) for s, d in zip(review["symbol"],
                                              review["ex_date"])]
@@ -1298,7 +1299,31 @@ def main() -> None:
     pre.set_defaults(func=cmd_pairs_export)
 
     args = ap.parse_args()
-    args.func(args)
+    _dispatch(args)
+
+
+def _dispatch(args) -> None:
+    if args.func in _STORE_WRITERS:
+        # one data writer at a time across processes: the daily job, the
+        # UI's Update button and a manual CLI run would otherwise
+        # interleave writes to the same stores. Wait up to 30 minutes
+        # for a running update rather than failing a scheduled run.
+        from . import storage
+        try:
+            with storage.file_lock("data-update", wait=_LOCK_WAIT):
+                args.func(args)
+        except storage.Busy as exc:
+            raise SystemExit(f"Not started: {exc}. Try again when it finishes.")
+    else:
+        args.func(args)
+
+
+_LOCK_WAIT = 30 * 60
+_STORE_WRITERS = {
+    cmd_backfill, cmd_update, cmd_bhavcopy_update, cmd_bhavcopy_backfill,
+    cmd_corporate_actions, cmd_index_backfill, cmd_membership_build,
+    cmd_symbol_changes, cmd_corp_factor, cmd_repair, cmd_refetch,
+}
 
 
 if __name__ == "__main__":

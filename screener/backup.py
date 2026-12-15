@@ -44,6 +44,7 @@ def _evidence_files() -> list[Path]:
         webapp.LOG_FILE, webapp.ROTATED_LOG_FILE,
         webapp.ALLOCATION_LOG_FILE, webapp.BACKTEST_LOG_FILE,
         webapp.WATCHLIST_FILE, webapp.USER_PRESETS_FILE,
+        webapp.PAIRS_LOG_FILE,
         config.LOCAL_CONFIG_FILE,
         # hand-set demerger factors: decisions, not regenerable
         config.MANUAL_FACTORS_FILE,

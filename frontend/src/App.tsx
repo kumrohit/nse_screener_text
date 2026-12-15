@@ -1,3 +1,4 @@
+import { ErrorBoundary } from "./components/ErrorBoundary";
 import { Shell } from "./components/Shell";
 import { SymbolDrawer } from "./components/SymbolDrawer";
 import { Data } from "./pages/Data";
@@ -10,15 +11,20 @@ import { useApp } from "./state";
 
 export function App() {
   const page = useApp((s) => s.page);
+  const drawer = useApp((s) => s.drawer);
   return (
     <Shell>
-      {page === "today" && <Today />}
-      {page === "screens" && <Screens />}
-      {page === "data" && <Data />}
-      {page === "watchlist" && <Watchlist />}
-      {page === "sizing" && <Sizing />}
-      {page === "pairs" && <Pairs />}
-      <SymbolDrawer />
+      <ErrorBoundary resetKey={page} label="page">
+        {page === "today" && <Today />}
+        {page === "screens" && <Screens />}
+        {page === "data" && <Data />}
+        {page === "watchlist" && <Watchlist />}
+        {page === "sizing" && <Sizing />}
+        {page === "pairs" && <Pairs />}
+      </ErrorBoundary>
+      <ErrorBoundary label="chart drawer" resetKey={drawer ?? ""}>
+        <SymbolDrawer />
+      </ErrorBoundary>
     </Shell>
   );
 }

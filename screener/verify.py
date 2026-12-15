@@ -149,8 +149,8 @@ def compare_sources(yahoo: pd.DataFrame, nse: pd.DataFrame,
         m = m[m["symbol"].isin(symbols)]
     m = m.sort_values(["symbol", "date"])
     g = m.groupby("symbol")
-    m["ret_yahoo"] = 100 * g["close_y"].pct_change()
-    m["ret_nse"] = 100 * g["close_n"].pct_change()
+    m["ret_yahoo"] = 100 * g["close_y"].pct_change(fill_method=None)
+    m["ret_nse"] = 100 * g["close_n"].pct_change(fill_method=None)
     m = m.dropna(subset=["ret_yahoo", "ret_nse"]).copy()
     m["diff"] = (m["ret_nse"] - m["ret_yahoo"]).round(3)
     g = m.groupby("symbol")
@@ -301,7 +301,7 @@ def check_date_continuity(prices: pd.DataFrame,
         .pivot_table(index="date", columns="symbol", values="_present",
                      aggfunc="max")
         .reindex(index=calendar, columns=symbols)
-        .fillna(False).astype(bool)
+        .notna()                     # only True was stored; absent = NaN
     )
     date_arr = calendar.values[:, None]
     eligible = pd.DataFrame(
@@ -646,7 +646,7 @@ def list_jumps(prices: pd.DataFrame, threshold: float = 0.40,
     nse = None
     if bhav is not None and not bhav.empty:
         nse = bhav.sort_values(["symbol", "date"]).copy()
-        nse["nse_ret"] = nse.groupby("symbol")["close"].pct_change()
+        nse["nse_ret"] = nse.groupby("symbol")["close"].pct_change(fill_method=None)
         nse = nse.set_index(["symbol", "date"])[["close", "nse_ret"]]
 
     rows = []

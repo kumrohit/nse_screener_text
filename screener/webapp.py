@@ -20,9 +20,9 @@ from __future__ import annotations
 
 import sys
 
-if sys.version_info < (3, 10):  # must run before any third-party import
+if sys.version_info < (3, 11):  # must run before any third-party import
     sys.exit(
-        f"This project needs Python 3.10+ (you are on "
+        f"This project needs Python 3.11+ (you are on "
         f"{sys.version_info.major}.{sys.version_info.minor} at "
         f"{sys.executable}).\n"
         "On macOS this usually means the Command Line Tools Python was "
@@ -42,8 +42,38 @@ from pydantic import BaseModel
 
 from . import (allocate, backtest, cohort_perf, cohorts as cohorts_mod, data_ingest,
               config, dsl, evaluator, explain, panel_store, universes)
+from . import storage
 
-app = FastAPI(title="NSE Text Screener")
+def _warm_up() -> None:
+    """Load (or rebuild) the panels in the background as the server
+    starts, so the first page isn't a 40-second wait behind `_lock`."""
+    try:
+        if config.price_store(_ACTIVE_UNIVERSE).exists() and not _demo_forced():
+            st = _load_state(_ACTIVE_UNIVERSE)
+            from . import pairs as pairs_mod, universe as uni_mod
+            if (_ACTIVE_UNIVERSE in pairs_mod.SUPPORTED_UNIVERSES
+                    and config.fno_list_file().exists()):
+                # pairs formation is ~1 min after new data; do it now too
+                pairs_mod.load_or_form(
+                    _ACTIVE_UNIVERSE, st["panels"], st["universe"],
+                    config.liquidity_gate_cr(_ACTIVE_UNIVERSE),
+                    uni_mod.fetch_fno_eligible())
+    except Exception as exc:  # noqa: BLE001 — the first request will report it
+        import sys as _sys
+        print(f"[startup] warm-up failed: {exc}", file=_sys.stderr)
+
+
+from contextlib import asynccontextmanager  # noqa: E402
+
+
+@asynccontextmanager
+async def _lifespan(_app):
+    if _os.environ.get("SCREENER_NO_WARMUP", "") in ("", "0"):
+        threading.Thread(target=_warm_up, name="warm-up", daemon=True).start()
+    yield
+
+
+app = FastAPI(title="NSE Text Screener", lifespan=_lifespan)
 
 # Keyed by universe_id (ROADMAP Item 15 Phase A) — every reader goes
 # through `_load_state(universe_id)`, so a second universe's cache
@@ -94,14 +124,16 @@ def _load_state(universe_id: str = universes.DEFAULT_UNIVERSE) -> dict:
         store = config.price_store(universe_id)
         if store.exists() and not _demo_forced():
             from . import backtest, cross_section, data_ingest, universe as uni_mod
-            prices = pd.read_parquet(store)
+            # only the date column: on a panel-cache hit (the usual case)
+            # the full price store isn't needed at all, and on a miss
+            # load_or_build reads it itself
+            latest = storage.read_parquet(store, columns=["date"])["date"].max()
             # stale data is reported (status/health + UI banner), never
             # raised here: a store a week old must still load, replay and
             # show cohorts, and the UI's own update button must be reachable
-            latest = prices["date"].max()
             age_days, is_stale = data_ingest.staleness(latest)
             uni = uni_mod.fetch_universe(universe_id=universe_id)
-            all_panels = panel_store.load_or_build(universe_id, prices=prices)
+            all_panels = panel_store.load_or_build(universe_id)
             entry.update(
                 mode="live",
                 # screening/ranking/sizing/pairs: current members only;
@@ -291,9 +323,12 @@ def _run_data_update(universe_id: str) -> None:
     import datetime as _dt
     from . import data_ingest, panel_store, universe as uni_mod
     try:
-        uni = uni_mod.fetch_universe(universe_id=universe_id, max_age_days=1)
-        prices, report = data_ingest.update_all(uni, universe_id=universe_id)
-        panel_store.write_through(universe_id, prices)
+        # same cross-process lock as the CLI's writers (see cli.main):
+        # if the daily job is mid-update, say so instead of interleaving
+        with storage.file_lock("data-update"):
+            uni = uni_mod.fetch_universe(universe_id=universe_id, max_age_days=1)
+            prices, report = data_ingest.update_all(uni, universe_id=universe_id)
+            panel_store.write_through(universe_id, prices)
         with _update_lock:
             _update_state.update(
                 running=False, error=None,
@@ -489,11 +524,11 @@ def _run_screen(spec: dict) -> dict:
             "data": ("Synthetic demo data — run `python -m screener.cli "
                      "backfill` for live Nifty 500 prices"
                      if st["mode"] == "demo" else
-                     (f"NSE daily files (bhavcopy), adjusted for splits, "
-                      f"bonuses and demergers from NSE corporate actions"
+                     ("NSE daily files (bhavcopy), adjusted for splits, "
+                      "bonuses and demergers from NSE corporate actions"
                       if config.PRIMARY_SOURCE == "bhavcopy" else
-                      f"NSE daily bars via Yahoo Finance, split/bonus "
-                      f"adjusted") + f", {config.HISTORY_YEARS}y history; "
+                      "NSE daily bars via Yahoo Finance, split/bonus "
+                      "adjusted") + f", {config.HISTORY_YEARS}y history; "
                      f"benchmark {data_ingest.benchmark_label()}"),
             "liquidity_gate": f"20-day median turnover ≥ "
                               f"₹{config.liquidity_gate_cr(st['universe_id'])} cr",
@@ -1092,7 +1127,9 @@ def _data_quality_flags(panel: pd.DataFrame, i: int, store_as_of: str
     actually looking, not buried in a separate CLI report."""
     flags = []
     win = panel.iloc[max(0, i - SPARK_BARS + 1): i + 1]
-    jumps = win["close"].pct_change().abs()
+    # a jump across a missing bar is still a jump: compare with the
+    # last real close (explicit, so pandas 2 and 3 agree)
+    jumps = win["close"].ffill().pct_change(fill_method=None).abs()
     if (jumps > 0.40).any():
         d = jumps.idxmax()
         flags.append({"code": "jump", "reason":
@@ -1193,7 +1230,7 @@ def _rotate_log_if_needed() -> None:
     old, keep = lines[:overflow], lines[overflow:]
     with open(ROTATED_LOG_FILE, "a") as fh:
         fh.write("\n".join(old) + "\n")
-    LOG_FILE.write_text("\n".join(keep) + "\n")
+    storage.write_jsonl_atomic(LOG_FILE, keep)
 
 
 def _find_prior_run(spec_h: str) -> dict | None:
@@ -1399,7 +1436,7 @@ def watchlist_remove(item_id: str):
     lines = WATCHLIST_FILE.read_text().strip().splitlines()
     kept = [ln for ln in lines if _json.loads(ln).get("id") != item_id]
     removed = len(kept) != len(lines)
-    WATCHLIST_FILE.write_text("\n".join(kept) + ("\n" if kept else ""))
+    storage.write_jsonl_atomic(WATCHLIST_FILE, kept)
     return {"removed": removed}
 
 
@@ -1416,13 +1453,20 @@ def _load_user_presets() -> list[dict]:
     try:
         return _json.loads(USER_PRESETS_FILE.read_text())
     except _json.JSONDecodeError:
+        # never let the next save overwrite an unreadable file: keep it
+        # aside for recovery (and in the nightly backup) and start empty
+        import sys as _sys
+        import time as _time
+        aside = USER_PRESETS_FILE.with_name(
+            f"user_presets.corrupt-{_time.strftime('%Y%m%dT%H%M%S')}.json")
+        USER_PRESETS_FILE.replace(aside)
+        print(f"[presets] {USER_PRESETS_FILE.name} was unreadable; moved to "
+              f"{aside.name}", file=_sys.stderr)
         return []
 
 
 def _save_user_presets(items: list[dict]) -> None:
-    import json as _json
-    config.DATA_DIR.mkdir(parents=True, exist_ok=True)
-    USER_PRESETS_FILE.write_text(_json.dumps(items, indent=2))
+    storage.write_json_atomic(USER_PRESETS_FILE, items, indent=2)
 
 
 class UserPresetIn(BaseModel):

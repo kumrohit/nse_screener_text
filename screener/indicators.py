@@ -148,7 +148,7 @@ def compute_panel(df: pd.DataFrame,
     out["pct_from_52w_low"] = 100 * (c / out["low_52w"] - 1)
 
     for n in (5, 21, 63, 126, 252):  # 1w, 1m, 3m, 6m, 12m
-        out[f"roc_{n}"] = 100 * c.pct_change(n)
+        out[f"roc_{n}"] = 100 * c.pct_change(n, fill_method=None)
 
     # 12-1 momentum (Jegadeesh & Titman 1993, skip-month convention per
     # Jegadeesh 1990 — see LITERATURE.md §1): the return from 252 bars ago
@@ -169,7 +169,7 @@ def compute_panel(df: pd.DataFrame,
     # large up-jumps rather than a steady drip) reads as LESS
     # favourable — the paper's "discrete" case fades, "continuous"
     # persists.
-    day_ret = c.pct_change()
+    day_ret = c.pct_change(fill_method=None)
     id_window = 252 - 21
     out["id_pos_frac"] = (day_ret > 0).rolling(
         id_window, min_periods=id_window).mean().shift(21)
@@ -206,6 +206,12 @@ def build_panels(prices: pd.DataFrame,
     `compute_panel`. Omit to build a panel with no delivery fields
     populated (NaN throughout), e.g. in tests or before any
     `bhavcopy-update` has run."""
+    from . import storage
+    # one datetime unit whether panels come from a fresh build or the
+    # cache (storage.read_parquet), and for the delivery join below
+    prices = storage.normalize_dates(prices.copy())
+    if bhavcopy is not None:
+        bhavcopy = storage.normalize_dates(bhavcopy.copy())
     delivery_by_symbol = ({sym: g.set_index("date")["delivery_pct"]
                            for sym, g in bhavcopy.groupby("symbol")}
                           if bhavcopy is not None else {})
@@ -239,6 +245,6 @@ def compute_weekly_panel(daily: pd.DataFrame) -> pd.DataFrame:
         w[f"ema_{n}"] = ema(c, n)
         w[f"ema_{n}_slope"] = w[f"ema_{n}"].diff(3)
     w["rsi"] = rsi(c, 14)
-    w["roc_4"] = 100 * c.pct_change(4)    # ~1 month
-    w["roc_13"] = 100 * c.pct_change(13)  # ~1 quarter
+    w["roc_4"] = 100 * c.pct_change(4, fill_method=None)    # ~1 month
+    w["roc_13"] = 100 * c.pct_change(13, fill_method=None)  # ~1 quarter
     return w

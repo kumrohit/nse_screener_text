@@ -21,7 +21,6 @@ from __future__ import annotations
 
 import datetime as dt
 import io
-import sys
 import time
 
 import numpy as np
@@ -29,6 +28,7 @@ import pandas as pd
 import requests
 
 from . import config
+from . import storage
 
 URL = "https://nsearchives.nseindia.com/content/indices/ind_close_all_{d}.csv"
 _HEADERS = {"User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
@@ -126,7 +126,7 @@ def _get_day(d: dt.date) -> pd.DataFrame | None:
 
 def load() -> pd.DataFrame:
     p = config.INDEX_CLOSES_STORE
-    return pd.read_parquet(p) if p.exists() else pd.DataFrame(
+    return storage.read_parquet(p) if p.exists() else pd.DataFrame(
         columns=["index", "date", "open", "high", "low", "close", "pe",
                  "pb", "div_yield"])
 
@@ -148,7 +148,7 @@ def backfill(days: list[dt.date] | None = None, pause: float = 1.0,
         if not config.BHAVCOPY_STORE.exists():
             raise RuntimeError("run `bhavcopy-backfill` first: its trading "
                                "days say which index files exist")
-        days = sorted(pd.read_parquet(config.BHAVCOPY_STORE,
+        days = sorted(storage.read_parquet(config.BHAVCOPY_STORE,
                                       columns=["date"])["date"]
                       .dt.date.unique())
     store = load()

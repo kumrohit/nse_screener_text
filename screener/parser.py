@@ -324,14 +324,18 @@ def parse_with_assumptions(text: str) -> tuple[dict, list[str]]:
 
     client = anthropic.Anthropic(api_key=os.environ["ANTHROPIC_API_KEY"])
 
-    def _call(extra: str | None = None) -> str:
+    def _call(extra: str | None = None, previous: str | None = None) -> str:
         messages = [{"role": "user", "content": text}]
         if extra:
+            # the corrective turn shows the model its own bad answer
+            if previous:
+                messages.append({"role": "assistant", "content": previous})
             messages.append({"role": "user", "content": extra})
         resp = client.messages.create(
             model=config.ANTHROPIC_MODEL, max_tokens=1000,
             system=SYSTEM_PROMPT, messages=messages)
-        return resp.content[0].text.strip()
+        return "".join(b.text for b in resp.content
+                       if getattr(b, "type", "text") == "text").strip()
 
     raw = _call()
     spec, err = _try_parse_json(raw)
@@ -339,7 +343,8 @@ def parse_with_assumptions(text: str) -> tuple[dict, list[str]]:
         # malformed JSON is a prompt-following failure, not a scope
         # refusal — worth one corrective retry before giving up.
         raw = _call("That was not valid JSON. Output ONLY the raw JSON "
-                    "object — no markdown fences, no commentary.")
+                    "object — no markdown fences, no commentary.",
+                    previous=raw or "(empty)")
         spec, err = _try_parse_json(raw)
         if spec is None:
             _log_parse_failure(text, raw, f"invalid JSON after retry: {err}")

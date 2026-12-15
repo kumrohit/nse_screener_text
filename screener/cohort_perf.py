@@ -205,7 +205,7 @@ def evaluate_performance(cohort: dict, panels: dict[str, pd.DataFrame],
             nifty_gross = float(nifty_curve.iloc[-1] / 100 - 1)
             nifty_net = nifty_gross - cost_pct / 100
 
-    daily_rets = cohort_curve.pct_change().dropna()
+    daily_rets = cohort_curve.pct_change(fill_method=None).dropna()
     n_bars = len(window_dates)
     vol = (float(daily_rets.std() * np.sqrt(252))
           if len(daily_rets) > 1 else None)

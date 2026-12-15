@@ -31,11 +31,15 @@ The one rule that makes this trustworthy: **natural language never touches the c
 
 ## Setup
 
-Runs on your local machine (NSE and Yahoo block datacenter IPs). Python 3.10+.
+Runs on your local machine (NSE and Yahoo block datacenter IPs). Python 3.11+
+(3.12 recommended). Keep the project outside ~/Downloads, ~/Desktop and
+~/Documents: macOS blocks scheduled jobs from reading those folders.
 
 ```bash
 git clone <your-repo-url> && cd nse-text-screener
-pip install -r requirements.txt
+python3.12 -m venv .venv && source .venv/bin/activate
+pip install -r requirements.lock           # the exact versions CI tests
+                                           # (requirements.txt: lower bounds only)
 export ANTHROPIC_API_KEY=sk-ant-...        # only needed for plain-English queries
 
 python -m screener.cli backfill            # one-time: Nifty 500 list + 5y history (~10-15 min)
@@ -158,12 +162,47 @@ zsh scripts/install_daily_update.sh --now    # run once now
 zsh scripts/install_daily_update.sh --remove
 ```
 
-Log: `data/logs/daily_update.log`. If the log shows "Operation not
-permitted", macOS is blocking background access to the Downloads
-folder: move the project out of Downloads, or give `/bin/zsh` Full Disk
-Access in System Settings → Privacy & Security.
+Log: `data/logs/daily_update.log`. Each run updates the data, then takes
+a `backup` (last 30 kept). If `data/logs/launchd.err` shows "can't open
+input file" or "Operation not permitted", macOS is blocking background
+access to the folder the project is in (Downloads, Desktop, Documents):
+move the project (see "Moving the project" below), or give `/bin/zsh`
+Full Disk Access in System Settings → Privacy & Security.
 
-When you're satisfied, switch by adding this line to `data/config_local.toml`:
+Only one data writer runs at a time: `update`, `backfill` and the other
+store-writing commands, the daily job and the dashboard's Update button
+share a lock (`data/.locks/data-update.lock`). A second one waits up to
+30 minutes (the UI says it's busy), so a scheduled run and a manual one
+can't interleave their writes.
+
+### Moving the project
+
+```bash
+mkdir -p ~/Projects && mv ~/Downloads/Trading_Strategy_Dev/nse_screener ~/Projects/
+cd ~/Projects/nse_screener
+rm -rf .venv && python3.12 -m venv .venv && source .venv/bin/activate
+pip install -r requirements.lock
+zsh scripts/install_daily_update.sh --remove && zsh scripts/install_daily_update.sh --now
+```
+
+The venv has to be recreated because it records its own path.
+
+### Development checks
+
+`pytest` (the same suite CI runs on the locked versions, the newest
+releases and the oldest supported pandas), `ruff check .`, and for the
+dashboard `npm run typecheck && npm run build` in `frontend/` (commit
+`web/app`). After changing an API v2 model: `python scripts/export_openapi.py
+&& (cd frontend && npm run gen:api)`. CI fails if the committed build or
+the generated API types don't match their sources. Stores are read and
+written through `screener/storage.py` (one datetime unit, atomic
+writes); new code should do the same.
+
+When you're satisfied, switch by adding this line to `data/config_local.toml`
+(create it if it doesn't exist; it is git-ignored and backed up). Other keys it
+accepts include `BENCHMARK_INDEX`, `MIN_MEDIAN_TURNOVER_CR`, `MAX_MATCHES` and
+`ANTHROPIC_MODEL` (the parser's model, default `claude-sonnet-4-6`; run
+`python -m tests.golden_harness` after changing it):
 
 ```toml
 PRIMARY_SOURCE = "bhavcopy"
@@ -580,10 +619,10 @@ See [ROADMAP.md](ROADMAP.md) for the current execution checklist; design rationa
 ## Troubleshooting
 
 **`ModuleNotFoundError: No module named 'fastapi'` or a traceback showing Python 3.9**
-You're running macOS's Command Line Tools Python; this project needs 3.10+
+You're running macOS's Command Line Tools Python; this project needs 3.11+
 (the entry points now detect this and print the fix). Create a venv with a
 modern interpreter: `brew install python@3.12`, then
-`python3.12 -m venv .venv && source .venv/bin/activate && pip install -r requirements.txt`.
+`python3.12 -m venv .venv && source .venv/bin/activate && pip install -r requirements.lock`.
 Remember to activate the venv in every new terminal session.
 
 **`Price store stale` error** — run `python -m screener.cli update`.

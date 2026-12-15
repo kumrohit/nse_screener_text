@@ -2,16 +2,76 @@ name: tests
 on:
   push:
   pull_request:
+
 jobs:
-  pytest:
+  lint:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: pip install -r requirements.txt
-      - run: python -m pytest tests/ -v
-        # Offline suite only: synthetic-data evaluator tests + golden fixture
-        # validation. The live parser harness (tests/golden_harness.py) needs
-        # ANTHROPIC_API_KEY and is run manually before parser-prompt changes.
+      - run: pip install "ruff>=0.6"
+      - run: ruff check .
+
+  pytest:
+    # locked: the exact versions in requirements.lock (what your Mac runs)
+    # latest: newest releases, early warning before you upgrade
+    # oldest: the lowest pandas/numpy the project still supports
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: locked
+            python: "3.12"
+            install: pip install -r requirements.lock
+          - name: latest
+            python: "3.13"
+            install: pip install -r requirements.txt
+          - name: oldest
+            python: "3.11"
+            install: pip install -r requirements.txt "pandas==2.2.3" "numpy==2.0.2"
+    name: pytest (${{ matrix.name }})
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: ${{ matrix.install }}
+      - run: python -m pytest -q
+        # Offline suite only. FutureWarnings raised from screener code
+        # fail the run (pyproject filterwarnings): they mark behaviour
+        # that differs between pandas versions. The live parser harness
+        # (tests/golden_harness.py) needs ANTHROPIC_API_KEY: run manually.
+
+  frontend:
+    # the committed build (web/app) and the generated API types must match
+    # the sources, so the app works without Node and the types can't drift
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: pip install -r requirements.lock
+      - run: npm ci
+        working-directory: frontend
+      - name: API contract is up to date
+        run: |
+          SCREENER_NO_WARMUP=1 python scripts/export_openapi.py
+          (cd frontend && npm run gen:api)
+          git diff --exit-code frontend/src/api || {
+            echo "::error::Run scripts/export_openapi.py and npm run gen:api, then commit."; exit 1; }
+      - run: npm run typecheck
+        working-directory: frontend
+      - name: Committed build matches the sources
+        run: |
+          (cd frontend && OUT_DIR=/tmp/app npx vite build)
+          diff -r /tmp/app web/app || {
+            echo "::error::web/app is stale: run npm run build in frontend/ and commit web/app."; exit 1; }

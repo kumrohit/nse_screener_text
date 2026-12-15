@@ -151,7 +151,6 @@ def test_sizing_from_a_screen_with_costs_and_heat():
 # ------------------------------------------------------------------ pairs
 def _pairs_fixture(monkeypatch, shock_z=None):
     import numpy as np
-    import pandas as pd
     from screener import api_v2, pairs
     from tests.test_pairs import _cointegrated_prices, _mk_panel, _universe_df
     pa, pb, _ = _cointegrated_prices(n=252 + 63 * 2, phi=0.8, seed=11)
@@ -209,3 +208,8 @@ def test_pair_detail_and_export(monkeypatch):
     r = client.get("/api/v2/pairs/export.csv")
     assert r.status_code == 200 and r.text.startswith("short_leg,long_leg")
     assert "log" in r.text and ",500," in r.text
+
+
+def test_pairs_in_demo_mode_explain_instead_of_500():
+    r = client.get("/api/v2/pairs")
+    assert r.status_code == 409 and "backfill" in r.json()["detail"]

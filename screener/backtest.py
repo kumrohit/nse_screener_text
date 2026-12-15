@@ -433,7 +433,7 @@ def _vec_ttm_squeeze(panel, c):
     on = (on & valid).fillna(False)
     if c["state"] == "on":
         return on
-    return (on.shift(1).fillna(False) & ~on)
+    return (on.shift(1, fill_value=False) & ~on)
 
 
 _CHEAP_DISPATCH = {
@@ -658,7 +658,7 @@ def daily_baseline_returns(panels: dict[str, pd.DataFrame],
         return cached
     liq_all = {sym: liquidity_series(panels[sym], min_turnover_cr)
               for sym in symbols}
-    rets = {sym: panels[sym]["close"].pct_change().where(liq_all[sym])
+    rets = {sym: panels[sym]["close"].pct_change(fill_method=None).where(liq_all[sym])
            for sym in symbols}
     result = pd.concat(rets, axis=1, sort=True).mean(axis=1, skipna=True)
     _fifo_evict(_DAILY_BASELINE_CACHE, _CACHE_MAX)

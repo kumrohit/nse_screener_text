@@ -476,7 +476,6 @@ def _ex_tight_range(panel, c, i):
 
 
 def _ex_bb_squeeze(panel, c, i):
-    import numpy as np
     lb = int(c.get("lookback", 252))
     hist = panel["bb_width_pct"].iloc[max(0, i - lb + 1): i + 1].dropna()
     cur = panel["bb_width_pct"].iloc[i]

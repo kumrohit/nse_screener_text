@@ -1,25 +1,45 @@
 [project]
 name = "nse-text-screener"
-version = "0.2.0"
+version = "0.3.0"
 description = "Plain-English technical stock screener for the Nifty 500"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
+# Keep in step with requirements.txt (tests/test_packaging.py checks).
+# Reproducible installs: requirements.lock (uv pip compile --universal).
 dependencies = [
-  "pandas>=2.0",
-  "numpy>=1.24",
+  "pandas>=2.2",
+  "numpy>=1.26",
   "pyarrow>=14.0",
+  "statsmodels>=0.14",
   "requests>=2.31",
   "yfinance>=0.2.40",
   "anthropic>=0.34",
   "fastapi>=0.110",
   "uvicorn>=0.29",
+  "pydantic>=2.6",
+  "pdfplumber>=0.11",
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=8.0"]
+dev = ["pytest>=8.0", "ruff>=0.6"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-m 'not perf'"
+# A FutureWarning raised from our own code marks behaviour that differs
+# between pandas versions (the 2026-12-15 review found five); fail on it.
+filterwarnings = [
+  "error::FutureWarning:screener",
+  "error::DeprecationWarning:screener",
+]
 markers = [
   "perf: performance-regression benchmarks (ROADMAP Item 20 P5) — excluded from the default run by addopts above; invoke explicitly with `pytest -m perf`",
 ]
+
+[tool.ruff]
+target-version = "py311"
+extend-exclude = ["frontend", "web", "patches", "data"]
+
+[tool.ruff.lint]
+# Correctness only: pyflakes, syntax errors, and a few bug-prone patterns.
+# Style is left alone on purpose.
+select = ["F", "E9", "B006", "B008", "B017", "B023", "PLE", "RUF006"]

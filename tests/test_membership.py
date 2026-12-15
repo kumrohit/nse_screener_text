@@ -5,7 +5,6 @@ import datetime as dt
 
 import numpy as np
 import pandas as pd
-import pytest
 
 from screener import backtest, config, evaluator, membership, panel_store
 

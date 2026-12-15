@@ -26,7 +26,6 @@ from __future__ import annotations
 import datetime as dt
 import html
 import re
-import sys
 import time
 from pathlib import Path
 
@@ -34,6 +33,7 @@ import pandas as pd
 import requests
 
 from . import config
+from . import storage
 
 MEDIA_URLS = ["https://www.niftyindices.com/media",
               "https://niftyindices.com/media"]
@@ -103,7 +103,8 @@ def fetch_press_list() -> pd.DataFrame:
             if df.empty:
                 raise ValueError("no press-release links found on the page")
             (membership_dir() / "media.html").write_text(r.text)
-            df.to_csv(membership_dir() / "press_releases.csv", index=False)
+            storage.write_csv_atomic(df, membership_dir() / "press_releases.csv",
+                                     index=False)
             return df
         except Exception as exc:  # noqa: BLE001
             last_exc = exc
@@ -192,7 +193,7 @@ def text_of(pdf_path: Path) -> str:
     with pdfplumber.open(pdf_path) as pdf:
         t = "\n".join(p.extract_text() or "" for p in pdf.pages)
     cache.parent.mkdir(exist_ok=True)
-    cache.write_text(t)
+    storage.write_text_atomic(cache, t)
     return t
 
 
@@ -331,7 +332,6 @@ def build_membership(events: pd.DataFrame, current: set[str],
     returned in `check` but not applied."""
     today = pd.Timestamp(today or dt.date.today())
     mem = set(current)
-    start: dict[str, pd.Timestamp] = {}
     end: dict[str, pd.Timestamp] = {}
     spans: list[tuple] = []
     checks = []
@@ -380,7 +380,7 @@ def save(membership: pd.DataFrame, universe_id: str = "nifty500") -> Path:
 
 def load(universe_id: str = "nifty500") -> pd.DataFrame | None:
     path = config.universe_dir(universe_id) / "membership.parquet"
-    return pd.read_parquet(path) if path.exists() else None
+    return storage.read_parquet(path) if path.exists() else None
 
 
 REFRESH_DAYS = 1      # daily, alongside the index list itself

@@ -1,5 +1,7 @@
-pandas>=2.0
-numpy>=1.24
+# Runtime + test dependencies (same lower bounds as pyproject.toml).
+# For the exact versions CI tests against: pip install -r requirements.lock
+pandas>=2.2
+numpy>=1.26
 pyarrow>=14.0
 statsmodels>=0.14
 requests>=2.31
@@ -7,6 +9,7 @@ yfinance>=0.2.40
 anthropic>=0.34
 fastapi>=0.110
 uvicorn>=0.29
-pytest>=8.0
-tomli>=2.0; python_version < "3.11"
+pydantic>=2.6
 pdfplumber>=0.11      # Phase 1: index press releases (membership)
+pytest>=8.0
+ruff>=0.6

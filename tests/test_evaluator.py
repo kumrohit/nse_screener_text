@@ -1050,7 +1050,7 @@ class TestJumpDiagnostics:
         prices, uni, _ = _synth_store(n_sym=2, bars=400)
         # engineer an unadjusted 1:2 split on SYM0 and a -45% crash on SYM1
         i0 = prices[prices.symbol == "SYM0"].index[200]
-        c0 = prices.loc[i0 - 1, "close"] if False else None
+        prices.loc[i0 - 1, "close"] if False else None
         mask0 = (prices.symbol == "SYM0") & (prices.index >= i0)
         prices.loc[mask0, ["open", "high", "low", "close"]] *= 0.5
         i1 = prices[prices.symbol == "SYM1"].index[300]
@@ -2496,7 +2496,7 @@ class TestMarketBreadth:
         panels, _uni = _breadth_universe()
         b = cs.compute_breadth(panels, "latest")
         panel = panels["UP0"]
-        i = len(panel) - 1
+        len(panel) - 1
         spec = {"conditions": [{"type": "breadth", "direction": "positive"}]}
         ev = explain.explain_symbol(panel, spec, symbol="UP0", breadth=b)
         assert ev[0]["passed"] is True
@@ -2927,7 +2927,7 @@ class TestNewStrategyPresets:
     def test_tsmom_regime(self):
         from screener import presets
         panel_up = uptrend_pullback_panel()  # close far above sma_200, positive 12m return
-        panel_down = breakdown_panel()
+        breakdown_panel()
         spec = dsl.validate(presets.get("tsmom_regime")["spec"])
         assert evaluate_symbol(panel_up, spec)
         # breakdown panel still spent most of the year rising then broke
