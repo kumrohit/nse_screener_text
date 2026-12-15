@@ -267,6 +267,79 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v2/symbols/{symbol}/events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Symbol Events */
+        get: operations["symbol_events_api_v2_symbols__symbol__events_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/events/movers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Movers
+         * @description The day's most stock-specific moves (abnormal vs sector/market,
+         *     or a volume spike), each with any filing from that day or the day
+         *     before.
+         */
+        get: operations["movers_api_v2_events_movers_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/events/watchlist": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Watchlist Events */
+        get: operations["watchlist_events_api_v2_events_watchlist_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/symbols/{symbol}/intraday": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Symbol Intraday */
+        get: operations["symbol_intraday_api_v2_symbols__symbol__intraday_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -484,6 +557,34 @@ export interface components {
             /** Benchmark */
             benchmark: string;
         };
+        /** Event */
+        Event: {
+            /** Uid */
+            uid: string;
+            /** Symbol */
+            symbol: string;
+            /** Date */
+            date: string;
+            /** Time */
+            time?: string | null;
+            /** Source */
+            source: string;
+            /** Category */
+            category: string;
+            /**
+             * Importance
+             * @enum {string}
+             */
+            importance: "high" | "medium" | "low";
+            /** Title */
+            title: string;
+            /** Detail */
+            detail?: string | null;
+            /** Url */
+            url?: string | null;
+            /** Value Cr */
+            value_cr?: number | null;
+        };
         /** Excluded */
         Excluded: {
             /** Symbol */
@@ -517,6 +618,76 @@ export interface components {
         HTTPValidationError: {
             /** Detail */
             detail?: components["schemas"]["ValidationError"][];
+        };
+        /** IntradayBar */
+        IntradayBar: {
+            /**
+             * T
+             * @description bar start, seconds since epoch on IST wall time (chart-ready)
+             */
+            t: number;
+            /** O */
+            o: number;
+            /** H */
+            h: number;
+            /** L */
+            l: number;
+            /** C */
+            c: number;
+            /** V */
+            v: number;
+            /** Vwap */
+            vwap: number;
+        };
+        /** IntradayOut */
+        IntradayOut: {
+            /** Symbol */
+            symbol: string;
+            /** Interval */
+            interval: string;
+            /** Bars */
+            bars: components["schemas"]["IntradayBar"][];
+            /** Sessions */
+            sessions: components["schemas"]["IntradaySession"][];
+            /** Source */
+            source: string;
+            /** Fetched At */
+            fetched_at: string | null;
+            /** Stale */
+            stale: boolean;
+            /** Error */
+            error: string | null;
+            /** Max Days */
+            max_days: number;
+            /** Notes */
+            notes: string[];
+        };
+        /** IntradaySession */
+        IntradaySession: {
+            /** Date */
+            date: string;
+            /** Open */
+            open: number;
+            /** High */
+            high: number;
+            /** Low */
+            low: number;
+            /** Close */
+            close: number;
+            /** Volume */
+            volume: number;
+            /**
+             * Or High
+             * @description first-30-minute high
+             */
+            or_high?: number | null;
+            /** Or Low */
+            or_low: number | null;
+            /**
+             * Close 30M Volume Share
+             * @description share of volume in the last 30 minutes
+             */
+            close_30m_volume_share?: number | null;
         };
         /** LinePoint */
         LinePoint: {
@@ -560,6 +731,61 @@ export interface components {
             members_today: number;
             /** Ever Members */
             ever_members: number;
+        };
+        /** MoverRow */
+        MoverRow: {
+            /** Date */
+            date: string;
+            /** Ret */
+            ret: number;
+            /**
+             * Expected
+             * @description sector median (or beta x market) that day
+             */
+            expected?: number | null;
+            /** Abnormal */
+            abnormal: number | null;
+            /**
+             * Z
+             * @description abnormal return in its own trailing 60-day sds
+             */
+            z?: number | null;
+            /**
+             * Vol Ratio
+             * @description volume / 50-day median
+             */
+            vol_ratio?: number | null;
+            /** Gap */
+            gap: number | null;
+            /**
+             * Basis
+             * @enum {string}
+             */
+            basis: "sector" | "market";
+            /**
+             * Events
+             * @description uids of events filed that day or the day before
+             */
+            events?: string[];
+            /** Symbol */
+            symbol: string;
+            /** Name */
+            name?: string | null;
+            /** Sector */
+            sector?: string | null;
+            /** Linked */
+            linked?: components["schemas"]["Event"][];
+        };
+        /** MoversOut */
+        MoversOut: {
+            /** Date */
+            date: string;
+            /** Movers */
+            movers: components["schemas"]["MoverRow"][];
+            /** Notes */
+            notes: string[];
+            /** Data Version */
+            data_version: string;
         };
         /** PairDetailOut */
         PairDetailOut: {
@@ -988,6 +1214,17 @@ export interface components {
             /** Heat Pct */
             heat_pct?: number | null;
         };
+        /** SourceStatus */
+        SourceStatus: {
+            /** Name */
+            name: string;
+            /** Ok */
+            ok: boolean | null;
+            /** At */
+            at?: string | null;
+            /** Error */
+            error?: string | null;
+        };
         /** SpecIn */
         SpecIn: {
             /** Spec */
@@ -1018,6 +1255,21 @@ export interface components {
             membership: components["schemas"]["Membership"];
             /** Config Hash */
             config_hash: string;
+        };
+        /** SymbolEventsOut */
+        SymbolEventsOut: {
+            /** Symbol */
+            symbol: string;
+            /** Upcoming */
+            upcoming: components["schemas"]["Event"][];
+            /** Recent */
+            recent: components["schemas"]["Event"][];
+            /** Moves */
+            moves: components["schemas"]["UnusualMove"][];
+            /** Sources */
+            sources: components["schemas"]["SourceStatus"][];
+            /** Notes */
+            notes: string[];
         };
         /** SymbolOut */
         SymbolOut: {
@@ -1052,6 +1304,42 @@ export interface components {
         UniverseIn: {
             /** Id */
             id: string;
+        };
+        /** UnusualMove */
+        UnusualMove: {
+            /** Date */
+            date: string;
+            /** Ret */
+            ret: number;
+            /**
+             * Expected
+             * @description sector median (or beta x market) that day
+             */
+            expected?: number | null;
+            /** Abnormal */
+            abnormal: number | null;
+            /**
+             * Z
+             * @description abnormal return in its own trailing 60-day sds
+             */
+            z?: number | null;
+            /**
+             * Vol Ratio
+             * @description volume / 50-day median
+             */
+            vol_ratio?: number | null;
+            /** Gap */
+            gap: number | null;
+            /**
+             * Basis
+             * @enum {string}
+             */
+            basis: "sector" | "market";
+            /**
+             * Events
+             * @description uids of events filed that day or the day before
+             */
+            events?: string[];
         };
         /** UserPresetIn */
         UserPresetIn: {
@@ -1119,6 +1407,17 @@ export interface components {
             stop?: number | null;
             /** Note */
             note?: string | null;
+        };
+        /** WatchEventsOut */
+        WatchEventsOut: {
+            /** Symbols */
+            symbols: string[];
+            /** Upcoming */
+            upcoming: components["schemas"]["Event"][];
+            /** Recent */
+            recent: components["schemas"]["Event"][];
+            /** Sources */
+            sources: components["schemas"]["SourceStatus"][];
         };
         /** WatchItem */
         WatchItem: {
@@ -1689,6 +1988,139 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    symbol_events_api_v2_symbols__symbol__events_get: {
+        parameters: {
+            query?: {
+                days?: number;
+                ahead?: number;
+            };
+            header?: never;
+            path: {
+                symbol: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SymbolEventsOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    movers_api_v2_events_movers_get: {
+        parameters: {
+            query?: {
+                as_of?: string | null;
+                limit?: number;
+                watchlist_only?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MoversOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    watchlist_events_api_v2_events_watchlist_get: {
+        parameters: {
+            query?: {
+                ahead?: number;
+                back?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WatchEventsOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    symbol_intraday_api_v2_symbols__symbol__intraday_get: {
+        parameters: {
+            query?: {
+                interval?: string;
+                days?: number | null;
+            };
+            header?: never;
+            path: {
+                symbol: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IntradayOut"];
                 };
             };
             /** @description Validation Error */

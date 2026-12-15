@@ -401,6 +401,14 @@ def update_all(universe: pd.DataFrame,
         msg = membership.refresh(set(universe["symbol"]), universe_id)
         if msg:
             print(f"[membership] {msg}", file=sys.stderr)
+        from . import events
+        try:                         # NSE filings, deals, insider trades
+            rep = events.refresh(days_back=config.EVENTS_DAYS_BACK)
+            bad = {k: v for k, v in rep.items() if isinstance(v, str)}
+            if bad:
+                print(f"[events] some sources failed: {bad}", file=sys.stderr)
+        except Exception as exc:  # noqa: BLE001
+            print(f"[events] refresh failed ({exc})", file=sys.stderr)
         if config.fno_list_file().exists():   # pairs fetches it on first use
             from . import universe as universe_mod
             try:                     # weekly; F&O stocks and lots change

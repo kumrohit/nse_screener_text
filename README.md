@@ -187,6 +187,43 @@ zsh scripts/install_daily_update.sh --remove && zsh scripts/install_daily_update
 
 The venv has to be recreated because it records its own path.
 
+### Stock events and intraday bars
+
+The chart drawer has an **Events** section, and Today has two panels:
+"Stock-specific moves" (the day's moves that the sector or index doesn't
+explain) and your watchlist's upcoming and recent events.
+
+- **Filed events** come from NSE for the whole market: corporate
+  announcements (classified as results, rating, order, M&A, fund raising,
+  management, regulatory, pledge, ... with an importance), board meetings
+  and results dates (including upcoming ones), bulk and block deals,
+  insider (PIT) trades and F&O ban days, plus ex-dates from the
+  corporate-actions store. `update` fetches the last week each run; for
+  history run once:
+
+  ```bash
+  python -m screener.cli events-refresh --days-back 365
+  ```
+
+  Each source's last fetch is in `data/events/status.json`; one failing
+  never stops the others or the update.
+- **Unusual moves** are computed from the panels: the day's return minus
+  the sector's median return (or beta x the index for sectors with fewer
+  than 5 stocks), flagged at 3 of its own 60-day standard deviations and
+  2%, or volume 4x its 50-day median. Each is linked to anything filed
+  that day or the trading day before (amber arrows on the daily chart).
+
+The drawer's **1D / 5D / 1M / 1Y** tabs show intraday candles with volume
+(5-minute, 15-minute and hourly) and session VWAP, from Yahoo by default:
+free, delayed, 1-minute bars for 7 days, up to 90-minute for 60 days,
+hourly for 730 days. Every fetch is merged into `data/intraday/`, so
+history grows beyond Yahoo's window for stocks you look at;
+`python -m screener.cli intraday-sync --interval 5m` fills it for the
+whole universe. For long intraday backtests a broker feed is the upgrade
+(`INTRADAY_PROVIDER`, not implemented yet): Zerodha Kite Connect has
+1-minute bars from 2015 for ₹500/month; Upstox has 1-minute from 2022,
+free with an account.
+
 ### Development checks
 
 `pytest` (the same suite CI runs on the locked versions, the newest

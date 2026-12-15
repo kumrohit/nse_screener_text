@@ -1,15 +1,17 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  CandlestickSeries, ColorType, createChart, HistogramSeries, LineSeries, LineStyle, type Time,
+  CandlestickSeries, ColorType, createChart, createSeriesMarkers, HistogramSeries, LineSeries, LineStyle, type Time,
 } from "lightweight-charts";
-import { useEffect, useRef } from "react";
-import { addWatch, fetchSymbol, fetchWatchlist, type SymbolOut } from "../api/client";
+import { useEffect, useRef, useState } from "react";
+import { addWatch, fetchSymbol, fetchSymbolEvents, fetchWatchlist, type SymbolOut, type UnusualMove } from "../api/client";
+import { EventsPanel } from "./Events";
+import { IntradayChart, RANGES, type Range } from "./IntradayChart";
 import { actions, useApp } from "../state";
 import { Badge, Button, ErrorBox, fmt, Pct, Spinner } from "./ui";
 
 const C = { up: "#22c55e", down: "#ef4444", line: "#222b36", muted: "#8a96a8", accent: "#f5a524" };
 
-function Chart({ d }: { d: SymbolOut }) {
+function Chart({ d, moves }: { d: SymbolOut; moves: UnusualMove[] }) {
   const el = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!el.current) return;
@@ -39,9 +41,22 @@ function Chart({ d }: { d: SymbolOut }) {
     const vol = chart.addSeries(HistogramSeries, { priceScaleId: "vol", priceFormat: { type: "volume" }, lastValueVisible: false, priceLineVisible: false });
     chart.priceScale("vol").applyOptions({ scaleMargins: { top: 0.82, bottom: 0 } });
     vol.setData(d.bars.map((b) => ({ time: b.t as Time, value: b.v ?? 0, color: b.c >= b.o ? "#22c55e55" : "#ef444455" })));
+    // unusual moves: arrows on the days the stock beat or lagged its sector by 3σ+
+    const first = d.bars[0]?.t;
+    const marks = moves
+      .filter((m) => first && m.date >= first && m.abnormal != null && m.z != null && Math.abs(m.z) >= 3)
+      .map((m) => ({
+        time: m.date as Time,
+        position: (m.abnormal! > 0 ? "belowBar" : "aboveBar") as "belowBar" | "aboveBar",
+        shape: (m.abnormal! > 0 ? "arrowUp" : "arrowDown") as "arrowUp" | "arrowDown",
+        color: m.events?.length ? C.accent : m.abnormal! > 0 ? C.up : C.down,
+        text: m.events?.length ? "news" : "",
+      }))
+      .sort((a, b) => (a.time < b.time ? -1 : 1));
+    if (marks.length) createSeriesMarkers(candles, marks);
     chart.timeScale().fitContent();
     return () => chart.remove();
-  }, [d]);
+  }, [d, moves]);
   return <div ref={el} className="h-[340px] w-full" />;
 }
 
@@ -86,6 +101,8 @@ function WatchButton({ symbol }: { symbol: string }) {
 export function SymbolDrawer() {
   const symbol = useApp((s) => s.drawer);
   const q = useQuery({ queryKey: ["symbol", symbol], queryFn: () => fetchSymbol(symbol!), enabled: !!symbol });
+  const ev = useQuery({ queryKey: ["events", symbol], queryFn: () => fetchSymbolEvents(symbol!), enabled: !!symbol });
+  const [range, setRange] = useState<"D" | Range>("D");
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement;
@@ -121,13 +138,29 @@ export function SymbolDrawer() {
         {q.error && <ErrorBox error={q.error} />}
         {d && (
           <>
-            <Chart d={d} />
-            <div className="mt-1 flex gap-3 text-[11px] text-muted">
-              <span><span className="text-[#60a5fa]">━</span> EMA 20</span>
-              <span><span className="text-accent">━</span> EMA 50</span>
-              <span><span className="text-[#a78bfa]">━</span> SMA 200</span>
-              <span>dashed: nearest support / resistance</span>
+            <div className="mb-2 flex overflow-hidden rounded border border-line text-[11px] w-fit">
+              {(["D", ...Object.keys(RANGES)] as ("D" | Range)[]).map((r) => (
+                <button key={r} onClick={() => setRange(r)}
+                  title={r === "D" ? "Daily bars" : `${RANGES[r as Range].interval} bars`}
+                  className={`px-2.5 py-1 ${range === r ? "bg-raised text-accent" : "text-muted hover:text-fg"}`}>
+                  {r === "D" ? "Daily" : r}
+                </button>
+              ))}
             </div>
+            {range === "D" ? (
+              <>
+                <Chart d={d} moves={ev.data?.moves ?? []} />
+                <div className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-muted">
+                  <span><span className="text-[#60a5fa]">━</span> EMA 20</span>
+                  <span><span className="text-accent">━</span> EMA 50</span>
+                  <span><span className="text-[#a78bfa]">━</span> SMA 200</span>
+                  <span>dashed: nearest support / resistance</span>
+                  <span>arrows: unusual moves vs the sector (amber = a filing that day)</span>
+                </div>
+              </>
+            ) : (
+              <IntradayChart symbol={symbol} range={range} />
+            )}
             <div className="mt-4 grid grid-cols-3 gap-2 sm:grid-cols-5">
               <Stat label="Close">₹{fmt(d.last.close, 2)}</Stat>
               <Stat label="1M"><Pct v={d.last.roc_21} /></Stat>
@@ -140,6 +173,7 @@ export function SymbolDrawer() {
               <Stat label="Delivery %">{fmt(d.last.delivery_pct)}</Stat>
               <Stat label="Turnover">₹{fmt(d.last.turnover_cr)} cr</Stat>
             </div>
+            <EventsPanel symbol={symbol} />
             <p className="mt-4 text-[11px] text-faint">
               Latest bar · data {d.data_version}. Press w to watch, or Size to work out a position.
             </p>

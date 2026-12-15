@@ -975,3 +975,272 @@ def pairs_export(method: Literal["distance", "cointegration"] = "distance",
     name = f"pairs_{method}_{st['as_of']}.csv"
     return Response(buf.getvalue(), media_type="text/csv",
                     headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+
+# ------------------------------------------------------------------ events
+# Stock-specific events: NSE filings, results dates, deals, insider
+# trades, F&O bans (screener/events.py) and unusual moves computed from
+# the panels. Filed events come from `update` / `events-refresh`.
+class Event(BaseModel):
+    uid: str
+    symbol: str
+    date: str
+    time: str | None = None
+    source: str
+    category: str
+    importance: Literal["high", "medium", "low"]
+    title: str
+    detail: str | None = None
+    url: str | None = None
+    value_cr: float | None = None
+
+
+class UnusualMove(BaseModel):
+    date: str
+    ret: float
+    expected: float | None = Field(None, description="sector median (or beta x market) that day")
+    abnormal: float | None
+    z: float | None = Field(None, description="abnormal return in its own trailing 60-day sds")
+    vol_ratio: float | None = Field(None, description="volume / 50-day median")
+    gap: float | None
+    basis: Literal["sector", "market"]
+    events: list[str] = Field(default_factory=list, description="uids of events filed that day or the day before")
+
+
+class SourceStatus(BaseModel):
+    name: str
+    ok: bool | None
+    at: str | None = None
+    error: str | None = None
+
+
+class SymbolEventsOut(BaseModel):
+    symbol: str
+    upcoming: list[Event]
+    recent: list[Event]
+    moves: list[UnusualMove]
+    sources: list[SourceStatus]
+    notes: list[str]
+
+
+class MoverRow(UnusualMove):
+    symbol: str
+    name: str | None = None
+    sector: str | None = None
+    linked: list[Event] = Field(default_factory=list)
+
+
+class MoversOut(BaseModel):
+    date: str
+    movers: list[MoverRow]
+    notes: list[str]
+    data_version: str
+
+
+class WatchEventsOut(BaseModel):
+    symbols: list[str]
+    upcoming: list[Event]
+    recent: list[Event]
+    sources: list[SourceStatus]
+
+
+_MOVES: dict = {}
+
+
+def _move_frames(st: dict):
+    from . import events as ev
+    key = (id(st["panels"]), st.get("as_of"))
+    if key not in _MOVES:
+        _MOVES.clear()
+        _MOVES[key] = ev.move_frames(st["panels"], st["universe"],
+                                     st.get("benchmark"))
+    return _MOVES[key]
+
+
+def _event(r) -> Event:
+    d = r._asdict() if hasattr(r, "_asdict") else dict(r)
+    return Event(
+        uid=d["uid"], symbol=d["symbol"], date=str(pd.Timestamp(d["date"]).date()),
+        time=d.get("time") if isinstance(d.get("time"), str) else None,
+        source=d["source"], category=d["category"],
+        importance=d["importance"] if d["importance"] in ("high", "medium", "low") else "low",
+        title=d["title"], detail=(d.get("detail") or None) if isinstance(d.get("detail"), str) else None,
+        url=d.get("url") if isinstance(d.get("url"), str) else None,
+        value_cr=_num(d.get("value_cr")))
+
+
+def _sources() -> list[SourceStatus]:
+    from . import events as ev
+    st = ev.read_status()
+    return [SourceStatus(name=s, ok=(st.get(s) or {}).get("ok"),
+                         at=(st.get(s) or {}).get("at"),
+                         error=(st.get(s) or {}).get("error"))
+            for s in ev.SOURCES]
+
+
+def _move(day, row, uids=()) -> dict:
+    return dict(date=str(pd.Timestamp(day).date()), ret=float(row["ret"]),
+                expected=_num(row["expected"]), abnormal=_num(row["abnormal"]),
+                z=_num(row["z"]), vol_ratio=_num(row["vol_ratio"]),
+                gap=_num(row["gap"]), basis=row["basis"], events=list(uids))
+
+
+@router.get("/symbols/{symbol}/events", response_model=SymbolEventsOut)
+def symbol_events(symbol: str, days: int = 180, ahead: int = 60) -> SymbolEventsOut:
+    from . import events as ev
+    symbol = symbol.upper()
+    st = _state()
+    as_of = pd.Timestamp(st["as_of"])
+    start = as_of - pd.Timedelta(days=days)
+    df = ev.for_symbol(symbol, start=start,
+                       end=as_of + pd.Timedelta(days=ahead))
+    upcoming = df[df["date"] > as_of].sort_values("date")
+    recent = df[df["date"] <= as_of]
+    moves_out = []
+    if st.get("mode") != "demo" or symbol in st["panels"]:
+        f = _move_frames(st)
+        moves = ev.flag_moves(f, symbol, start=start)
+        moves = moves[moves.index <= as_of]
+        links = ev.link_events(moves, recent, f.ret.index)
+        moves_out = [UnusualMove(**_move(d, r, links.get(d, [])))
+                     for d, r in moves.sort_index(ascending=False).iterrows()]
+    notes = []
+    if not ev.store_path().exists():
+        notes.append("No NSE events fetched yet: run `python -m screener.cli "
+                     "events-refresh --days-back 365` once (update keeps the "
+                     "last week current after that).")
+    return SymbolEventsOut(
+        symbol=symbol,
+        upcoming=[_event(r) for r in upcoming.itertuples(index=False)],
+        recent=[_event(r) for r in recent.itertuples(index=False)],
+        moves=moves_out, sources=_sources(), notes=notes)
+
+
+@router.get("/events/movers", response_model=MoversOut)
+def movers(as_of: str | None = None, limit: int = 15,
+           watchlist_only: bool = False) -> MoversOut:
+    """The day's most stock-specific moves (abnormal vs sector/market,
+    or a volume spike), each with any filing from that day or the day
+    before."""
+    from . import events as ev
+    st = _state()
+    f = _move_frames(st)
+    syms = {e["symbol"] for e in _wl_read()} if watchlist_only else None
+    top = ev.movers_on(f, as_of or st["as_of"], limit=max(1, min(limit, 100)),
+                       symbols=syms)
+    day = top["date"].iloc[0] if len(top) else pd.Timestamp(as_of or st["as_of"])
+    evs = ev.load(list(top.index), start=day - pd.Timedelta(days=5), end=day) \
+        if len(top) else ev.load([])
+    uni = st["universe"].set_index("symbol") if "symbol" in st["universe"] else None
+    rows = []
+    for sym, r in top.iterrows():
+        mine = evs[evs["symbol"] == sym]
+        links = ev.link_events(pd.DataFrame(index=[day]), mine, f.ret.index)
+        linked = mine[mine["uid"].isin(links.get(day, []))]
+        rows.append(MoverRow(
+            **_move(day, r, links.get(day, [])), symbol=sym,
+            name=(str(uni.at[sym, "name"]) if uni is not None and sym in uni.index
+                  and "name" in uni.columns else None),
+            sector=(str(uni.at[sym, "industry"]) if uni is not None and sym in uni.index
+                    and "industry" in uni.columns else None),
+            linked=[_event(x) for x in linked.itertuples(index=False)][:3]))
+    notes = [f"Flagged: abnormal return (vs the sector's median that day, or "
+             f"beta x {st.get('benchmark_label') or 'the index'} for thin sectors) "
+             f"of at least {ev.MOVE_Z:g} of its own 60-day sds and "
+             f"{ev.MOVE_MIN_ABS:.0%}, or volume {ev.VOLUME_SPIKE:g}x its 50-day median.",
+             "Linked filings are those dated that day or the trading day before; "
+             "a missing link means none was filed, not that there was no cause."]
+    return MoversOut(date=str(pd.Timestamp(day).date()), movers=rows, notes=notes,
+                     data_version=data_version.current_id())
+
+
+@router.get("/events/watchlist", response_model=WatchEventsOut)
+def watchlist_events(ahead: int = 21, back: int = 7) -> WatchEventsOut:
+    from . import events as ev
+    st = _state()
+    syms = sorted({e["symbol"] for e in _wl_read()})
+    as_of = pd.Timestamp(st["as_of"])
+    if not syms:
+        return WatchEventsOut(symbols=[], upcoming=[], recent=[], sources=_sources())
+    df = pd.concat([f for f in (ev.load(syms, as_of - pd.Timedelta(days=back),
+                                        as_of + pd.Timedelta(days=ahead)),
+                                ev.corporate_action_events(syms)) if not f.empty]
+                   or [ev.load([])], ignore_index=True)
+    df = df[(df["date"] >= as_of - pd.Timedelta(days=back))
+            & (df["date"] <= as_of + pd.Timedelta(days=ahead))]
+    up = df[df["date"] > as_of].sort_values("date")
+    rec = df[(df["date"] <= as_of) & (df["importance"] != "low")].sort_values(
+        "date", ascending=False)
+    return WatchEventsOut(symbols=syms,
+                          upcoming=[_event(r) for r in up.itertuples(index=False)],
+                          recent=[_event(r) for r in rec.itertuples(index=False)],
+                          sources=_sources())
+
+
+# ------------------------------------------------------------------ intraday
+class IntradayBar(BaseModel):
+    t: int = Field(description="bar start, seconds since epoch on IST wall time (chart-ready)")
+    o: float
+    h: float
+    l: float  # noqa: E741
+    c: float
+    v: int
+    vwap: float
+
+
+class IntradaySession(BaseModel):
+    date: str
+    open: float
+    high: float
+    low: float
+    close: float
+    volume: int
+    or_high: float | None = Field(None, description="first-30-minute high")
+    or_low: float | None
+    close_30m_volume_share: float | None = Field(None, description="share of volume in the last 30 minutes")
+
+
+class IntradayOut(BaseModel):
+    symbol: str
+    interval: str
+    bars: list[IntradayBar]
+    sessions: list[IntradaySession]
+    source: str
+    fetched_at: str | None
+    stale: bool
+    error: str | None
+    max_days: int
+    notes: list[str]
+
+
+@router.get("/symbols/{symbol}/intraday", response_model=IntradayOut)
+def symbol_intraday(symbol: str, interval: str = "5m",
+                    days: int | None = None) -> IntradayOut:
+    from . import intraday
+    symbol = symbol.upper()
+    if _state().get("mode") == "demo":
+        raise HTTPException(409, "intraday bars need the live data mode "
+                                 "(demo data is daily only)")
+    try:
+        bars, meta = intraday.get_bars(symbol, interval, days)
+    except intraday.IntradayError as exc:
+        raise HTTPException(503, str(exc)) from exc
+    bars = intraday.with_vwap(bars)
+    epoch = pd.Timestamp("1970-01-01")
+    out_bars = [IntradayBar(t=int((ts - epoch).total_seconds()), o=r.open,
+                            h=r.high, l=r.low, c=r.close, v=int(r.volume),
+                            vwap=round(float(r.vwap), 2))
+                for ts, r in zip(bars.index, bars.itertuples(index=False))]
+    sess = intraday.sessions(bars)
+    return IntradayOut(
+        symbol=symbol, interval=interval, bars=out_bars,
+        sessions=[IntradaySession(date=str(d.date()), open=r.open, high=r.high,
+                                  low=r.low, close=r.close, volume=int(r.volume),
+                                  or_high=_num(r.or_high), or_low=_num(r.or_low),
+                                  close_30m_volume_share=_num(r.close_30m_volume_share))
+                  for d, r in sess.iterrows()],
+        source=meta["source"], fetched_at=meta["fetched_at"], stale=meta["stale"],
+        error=meta["error"], max_days=meta["max_days"],
+        notes=["Yahoo intraday data is delayed and can miss bars; volume is "
+               "NSE-only. History beyond Yahoo's window builds up in the "
+               "local cache as you use it."])

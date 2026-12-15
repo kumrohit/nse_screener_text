@@ -371,6 +371,37 @@ def cmd_symbol_changes(args) -> None:
             f"{o} (until {d})" for o, d in names) if names else "never renamed"))
 
 
+def cmd_events_refresh(args) -> None:
+    """NSE filings, board meetings, bulk/block deals, insider trades and
+    F&O bans for the last N days (update does the last week each run)."""
+    from . import events
+    sources = tuple(args.sources.split(",")) if args.sources else events.SOURCES
+    print(f"[events] fetching {', '.join(sources)} for the last "
+          f"{args.days_back} days (NSE, chunked by {events.WINDOW_DAYS} days)...")
+    report = events.refresh(days_back=args.days_back, sources=sources)
+    for src, res in report.items():
+        print(f"  {src:<13} {res if isinstance(res, str) else f'{res} new'}")
+    df = events.load()
+    if not df.empty:
+        print(f"{len(df)} events on file, {df['symbol'].nunique()} symbols, "
+              f"{df['date'].min().date()} → {df['date'].max().date()}")
+
+
+def cmd_intraday_sync(args) -> None:
+    """Refresh cached intraday bars (provider: config.INTRADAY_PROVIDER)."""
+    from . import intraday, universe as universe_mod
+    symbols = ([s.strip().upper() for s in args.symbols.split(",")]
+               if args.symbols else
+               universe_mod.fetch_universe(universe_id=args.universe)["symbol"].tolist())
+    print(f"[intraday] {len(symbols)} symbols, {args.interval} bars, "
+          f"{args.days or intraday.DEFAULT_DAYS.get(args.interval)} days "
+          f"({config.INTRADAY_PROVIDER})")
+    rep = intraday.sync(symbols, args.interval, args.days)
+    print(f"done: {rep['ok']} ok, {len(rep['failed'])} failed")
+    for line in rep["failed"][:10]:
+        print("  " + line)
+
+
 def cmd_membership_fetch(args) -> None:
     """Phase 1: download NSE Indices press releases that can change
     Nifty 500 membership (resumable)."""
@@ -1084,6 +1115,22 @@ def main() -> None:
                         help="Phase 1: download NSE's symbol-rename list")
     sy.add_argument("symbol", nargs="?", help="show one symbol's earlier names")
     sy.set_defaults(func=cmd_symbol_changes)
+    ev = sub.add_parser("events-refresh",
+                        help="NSE filings, results dates, deals, insider "
+                             "trades, F&O bans (update does the last week)")
+    ev.add_argument("--days-back", type=int, default=30,
+                    help="how far back to fetch (e.g. 365 for a first backfill)")
+    ev.add_argument("--sources", help="comma list: announcement,calendar,"
+                    "bulk_deal,block_deal,insider,fno_ban (default all)")
+    ev.set_defaults(func=cmd_events_refresh)
+    it = sub.add_parser("intraday-sync",
+                        help="cache intraday bars for many symbols")
+    it.add_argument("--interval", default="5m",
+                    choices=["1m", "2m", "5m", "15m", "30m", "60m", "90m"])
+    it.add_argument("--days", type=int)
+    it.add_argument("--symbols", help="comma list (default: the universe)")
+    it.add_argument("--universe", default="nifty500")
+    it.set_defaults(func=cmd_intraday_sync)
     cf = sub.add_parser("corp-factor",
                         help="Phase 1: set price factors for demergers by hand")
     cf.add_argument("action", choices=["list", "set", "remove"], nargs="?",
@@ -1323,6 +1370,7 @@ _STORE_WRITERS = {
     cmd_backfill, cmd_update, cmd_bhavcopy_update, cmd_bhavcopy_backfill,
     cmd_corporate_actions, cmd_index_backfill, cmd_membership_build,
     cmd_symbol_changes, cmd_corp_factor, cmd_repair, cmd_refetch,
+    cmd_events_refresh,
 }
 
 

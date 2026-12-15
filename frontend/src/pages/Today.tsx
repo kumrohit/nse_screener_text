@@ -1,7 +1,8 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
-import { fetchFrequent, fetchPresets, fetchStatus, runScreen, type Spec } from "../api/client";
-import { Badge, Button, ErrorBox, Panel, Pct, Spinner } from "../components/ui";
+import { fetchFrequent, fetchMovers, fetchPresets, fetchStatus, fetchWatchEvents, runScreen, type Spec } from "../api/client";
+import { EventLine } from "../components/Events";
+import { Badge, Button, ErrorBox, fmt, Panel, Pct, Spinner } from "../components/ui";
 import { actions, useApp } from "../state";
 
 interface Pin { hash: string; name: string; english: string; spec: Spec; runs?: number; id?: string }
@@ -46,6 +47,67 @@ function ScreenCard({ pin, asOf }: { pin: Pin; asOf: string | null }) {
           </div>
         </div>
       )}
+    </Panel>
+  );
+}
+
+/** The day's most stock-specific moves, with the filing that explains them if any. */
+function MoversPanel({ asOf }: { asOf: string | null }) {
+  const [mine, setMine] = useState(false);
+  const q = useQuery({ queryKey: ["movers", asOf, mine], queryFn: () => fetchMovers(asOf, mine) });
+  return (
+    <Panel
+      title={<span title={q.data?.notes.join(" ")}>Stock-specific moves {q.data ? `· ${q.data.date}` : ""}</span>}
+      right={
+        <label className="flex items-center gap-1">
+          <input type="checkbox" checked={mine} onChange={(e) => setMine(e.target.checked)} className="accent-[var(--color-accent)]" />
+          watchlist only
+        </label>
+      }>
+      {q.isLoading && <Spinner label="Finding unusual moves" />}
+      {q.error && <ErrorBox error={q.error} />}
+      {q.data && (q.data.movers.length ? (
+        <ul className="divide-y divide-line/60 px-3 py-1">
+          {q.data.movers.map((m) => (
+            <li key={m.symbol} className="py-1.5">
+              <button type="button" onClick={() => actions.openSymbol(m.symbol)} className="flex w-full items-center gap-2 text-left text-[12.5px] hover:text-accent">
+                <span className="w-28 shrink-0 font-mono">{m.symbol}</span>
+                <span className="min-w-0 flex-1 truncate text-muted">{m.sector ?? ""}</span>
+                <span className="w-14 text-right"><Pct v={100 * m.ret} /></span>
+                <span className="w-24 text-right text-muted" title={`vs ${m.basis}`}>vs {m.basis === "sector" ? "sector" : "index"} <Pct v={m.abnormal == null ? null : 100 * m.abnormal} /></span>
+                <span className="num w-12 text-right text-muted">{m.z == null ? "" : `${fmt(Math.abs(m.z), 1)}σ`}</span>
+                <span className="num w-14 text-right text-muted">{m.vol_ratio == null ? "" : `${fmt(m.vol_ratio, 1)}×`}</span>
+              </button>
+              {m.linked?.length ? (
+                <ul className="ml-[120px]">{m.linked.map((e) => <EventLine key={e.uid} e={e} showDate={false} />)}</ul>
+              ) : null}
+            </li>
+          ))}
+        </ul>
+      ) : <p className="px-3 py-4 text-xs text-muted">Nothing moved well beyond its sector on {q.data.date}.</p>)}
+    </Panel>
+  );
+}
+
+function WatchEventsPanel() {
+  const q = useQuery({ queryKey: ["watch-events"], queryFn: fetchWatchEvents });
+  if (q.isLoading || q.error || !q.data) return null;
+  const d = q.data;
+  if (!d.symbols.length) return null;
+  return (
+    <Panel title="Your watchlist: events" right={`${d.symbols.length} stocks`}>
+      <div className="space-y-2 px-3 py-2">
+        <div>
+          <h4 className="text-[10px] uppercase tracking-wide text-faint">Next 3 weeks</h4>
+          {d.upcoming.length ? <ul className="divide-y divide-line/60">{d.upcoming.slice(0, 8).map((e) => <EventLine key={e.uid} e={e} showSymbol />)}</ul>
+            : <p className="py-1 text-xs text-muted">No board meetings, results or ex-dates scheduled.</p>}
+        </div>
+        <div>
+          <h4 className="text-[10px] uppercase tracking-wide text-faint">Last week (medium and high importance)</h4>
+          {d.recent.length ? <ul className="divide-y divide-line/60">{d.recent.slice(0, 8).map((e) => <EventLine key={e.uid} e={e} showSymbol />)}</ul>
+            : <p className="py-1 text-xs text-muted">Nothing filed that matters.</p>}
+        </div>
+      </div>
     </Panel>
   );
 }
@@ -109,6 +171,12 @@ export function Today() {
         </div>
       </div>
       {editing && <PinEditor all={all} pinned={shown.map((p) => p.hash)} onClose={() => setEditing(false)} />}
+      {s?.mode !== "demo" && (
+        <div className="mb-4 grid grid-cols-1 gap-3 xl:grid-cols-2">
+          <MoversPanel asOf={asOf} />
+          <WatchEventsPanel />
+        </div>
+      )}
       {!pinned && !editing && (
         <p className="mb-3 text-xs text-faint">
           {frequent.length

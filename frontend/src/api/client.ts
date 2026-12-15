@@ -64,3 +64,18 @@ export const fetchPairDetail = (short: string, long: string, entry_z: number) =>
   unwrap(api.GET("/api/v2/pairs/detail", { params: { query: { short, long, entry_z, days: 500 } } }));
 export const pairsCsvUrl = (q: PairsQuery) =>
   `/api/v2/pairs/export.csv?${new URLSearchParams(Object.entries(q).map(([k, v]) => [k, String(v)]))}`;
+
+export type EventItem = Schemas["Event"];
+export type UnusualMove = Schemas["UnusualMove"];
+export type SymbolEvents = Schemas["SymbolEventsOut"];
+export type MoversOut = Schemas["MoversOut"];
+export type MoverRow = Schemas["MoverRow"];
+export type WatchEvents = Schemas["WatchEventsOut"];
+export type IntradayOut = Schemas["IntradayOut"];
+export const fetchSymbolEvents = (symbol: string, days = 180) =>
+  unwrap(api.GET("/api/v2/symbols/{symbol}/events", { params: { path: { symbol }, query: { days } } }));
+export const fetchMovers = (as_of: string | null, watchlist_only = false) =>
+  unwrap(api.GET("/api/v2/events/movers", { params: { query: { as_of: as_of ?? undefined, limit: 15, watchlist_only } } }));
+export const fetchWatchEvents = () => unwrap(api.GET("/api/v2/events/watchlist"));
+export const fetchIntraday = (symbol: string, interval: string, days: number) =>
+  unwrap(api.GET("/api/v2/symbols/{symbol}/intraday", { params: { path: { symbol }, query: { interval, days } } }));

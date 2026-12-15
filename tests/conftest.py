@@ -54,6 +54,8 @@ def _isolate_webapp_log_files(tmp_path, monkeypatch):
     # never fetch index press releases from a test
     from screener import membership as _membership
     monkeypatch.setattr(_membership, "refresh", lambda *a, **k: None)
+    from screener import events as _events
+    monkeypatch.setattr(_events, "refresh", lambda *a, **k: {})
     # never download NSE's rename list from a test
     from screener import symbol_changes
     monkeypatch.setattr(symbol_changes, "fetch",

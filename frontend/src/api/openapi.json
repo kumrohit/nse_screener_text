@@ -709,6 +709,259 @@
      }
     }
    }
+  },
+  "/api/v2/symbols/{symbol}/events": {
+   "get": {
+    "tags": [
+     "v2"
+    ],
+    "summary": "Symbol Events",
+    "operationId": "symbol_events_api_v2_symbols__symbol__events_get",
+    "parameters": [
+     {
+      "name": "symbol",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Symbol"
+      }
+     },
+     {
+      "name": "days",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer",
+       "default": 180,
+       "title": "Days"
+      }
+     },
+     {
+      "name": "ahead",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer",
+       "default": 60,
+       "title": "Ahead"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/SymbolEventsOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v2/events/movers": {
+   "get": {
+    "tags": [
+     "v2"
+    ],
+    "summary": "Movers",
+    "description": "The day's most stock-specific moves (abnormal vs sector/market,\nor a volume spike), each with any filing from that day or the day\nbefore.",
+    "operationId": "movers_api_v2_events_movers_get",
+    "parameters": [
+     {
+      "name": "as_of",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "As Of"
+      }
+     },
+     {
+      "name": "limit",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer",
+       "default": 15,
+       "title": "Limit"
+      }
+     },
+     {
+      "name": "watchlist_only",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "boolean",
+       "default": false,
+       "title": "Watchlist Only"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/MoversOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v2/events/watchlist": {
+   "get": {
+    "tags": [
+     "v2"
+    ],
+    "summary": "Watchlist Events",
+    "operationId": "watchlist_events_api_v2_events_watchlist_get",
+    "parameters": [
+     {
+      "name": "ahead",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer",
+       "default": 21,
+       "title": "Ahead"
+      }
+     },
+     {
+      "name": "back",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer",
+       "default": 7,
+       "title": "Back"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/WatchEventsOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v2/symbols/{symbol}/intraday": {
+   "get": {
+    "tags": [
+     "v2"
+    ],
+    "summary": "Symbol Intraday",
+    "operationId": "symbol_intraday_api_v2_symbols__symbol__intraday_get",
+    "parameters": [
+     {
+      "name": "symbol",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Symbol"
+      }
+     },
+     {
+      "name": "interval",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string",
+       "default": "5m",
+       "title": "Interval"
+      }
+     },
+     {
+      "name": "days",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "integer"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Days"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/IntradayOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
   }
  },
  "components": {
@@ -1167,6 +1420,98 @@
     ],
     "title": "DataVersion"
    },
+   "Event": {
+    "properties": {
+     "uid": {
+      "type": "string",
+      "title": "Uid"
+     },
+     "symbol": {
+      "type": "string",
+      "title": "Symbol"
+     },
+     "date": {
+      "type": "string",
+      "title": "Date"
+     },
+     "time": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Time"
+     },
+     "source": {
+      "type": "string",
+      "title": "Source"
+     },
+     "category": {
+      "type": "string",
+      "title": "Category"
+     },
+     "importance": {
+      "type": "string",
+      "enum": [
+       "high",
+       "medium",
+       "low"
+      ],
+      "title": "Importance"
+     },
+     "title": {
+      "type": "string",
+      "title": "Title"
+     },
+     "detail": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Detail"
+     },
+     "url": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Url"
+     },
+     "value_cr": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Value Cr"
+     }
+    },
+    "type": "object",
+    "required": [
+     "uid",
+     "symbol",
+     "date",
+     "source",
+     "category",
+     "importance",
+     "title"
+    ],
+    "title": "Event"
+   },
    "Excluded": {
     "properties": {
      "symbol": {
@@ -1248,6 +1593,205 @@
     },
     "type": "object",
     "title": "HTTPValidationError"
+   },
+   "IntradayBar": {
+    "properties": {
+     "t": {
+      "type": "integer",
+      "title": "T",
+      "description": "bar start, seconds since epoch on IST wall time (chart-ready)"
+     },
+     "o": {
+      "type": "number",
+      "title": "O"
+     },
+     "h": {
+      "type": "number",
+      "title": "H"
+     },
+     "l": {
+      "type": "number",
+      "title": "L"
+     },
+     "c": {
+      "type": "number",
+      "title": "C"
+     },
+     "v": {
+      "type": "integer",
+      "title": "V"
+     },
+     "vwap": {
+      "type": "number",
+      "title": "Vwap"
+     }
+    },
+    "type": "object",
+    "required": [
+     "t",
+     "o",
+     "h",
+     "l",
+     "c",
+     "v",
+     "vwap"
+    ],
+    "title": "IntradayBar"
+   },
+   "IntradayOut": {
+    "properties": {
+     "symbol": {
+      "type": "string",
+      "title": "Symbol"
+     },
+     "interval": {
+      "type": "string",
+      "title": "Interval"
+     },
+     "bars": {
+      "items": {
+       "$ref": "#/components/schemas/IntradayBar"
+      },
+      "type": "array",
+      "title": "Bars"
+     },
+     "sessions": {
+      "items": {
+       "$ref": "#/components/schemas/IntradaySession"
+      },
+      "type": "array",
+      "title": "Sessions"
+     },
+     "source": {
+      "type": "string",
+      "title": "Source"
+     },
+     "fetched_at": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Fetched At"
+     },
+     "stale": {
+      "type": "boolean",
+      "title": "Stale"
+     },
+     "error": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Error"
+     },
+     "max_days": {
+      "type": "integer",
+      "title": "Max Days"
+     },
+     "notes": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Notes"
+     }
+    },
+    "type": "object",
+    "required": [
+     "symbol",
+     "interval",
+     "bars",
+     "sessions",
+     "source",
+     "fetched_at",
+     "stale",
+     "error",
+     "max_days",
+     "notes"
+    ],
+    "title": "IntradayOut"
+   },
+   "IntradaySession": {
+    "properties": {
+     "date": {
+      "type": "string",
+      "title": "Date"
+     },
+     "open": {
+      "type": "number",
+      "title": "Open"
+     },
+     "high": {
+      "type": "number",
+      "title": "High"
+     },
+     "low": {
+      "type": "number",
+      "title": "Low"
+     },
+     "close": {
+      "type": "number",
+      "title": "Close"
+     },
+     "volume": {
+      "type": "integer",
+      "title": "Volume"
+     },
+     "or_high": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Or High",
+      "description": "first-30-minute high"
+     },
+     "or_low": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Or Low"
+     },
+     "close_30m_volume_share": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Close 30M Volume Share",
+      "description": "share of volume in the last 30 minutes"
+     }
+    },
+    "type": "object",
+    "required": [
+     "date",
+     "open",
+     "high",
+     "low",
+     "close",
+     "volume",
+     "or_low"
+    ],
+    "title": "IntradaySession"
    },
    "LinePoint": {
     "properties": {
@@ -1406,6 +1950,169 @@
      "ever_members"
     ],
     "title": "Membership"
+   },
+   "MoverRow": {
+    "properties": {
+     "date": {
+      "type": "string",
+      "title": "Date"
+     },
+     "ret": {
+      "type": "number",
+      "title": "Ret"
+     },
+     "expected": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Expected",
+      "description": "sector median (or beta x market) that day"
+     },
+     "abnormal": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Abnormal"
+     },
+     "z": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Z",
+      "description": "abnormal return in its own trailing 60-day sds"
+     },
+     "vol_ratio": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Vol Ratio",
+      "description": "volume / 50-day median"
+     },
+     "gap": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Gap"
+     },
+     "basis": {
+      "type": "string",
+      "enum": [
+       "sector",
+       "market"
+      ],
+      "title": "Basis"
+     },
+     "events": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Events",
+      "description": "uids of events filed that day or the day before"
+     },
+     "symbol": {
+      "type": "string",
+      "title": "Symbol"
+     },
+     "name": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Name"
+     },
+     "sector": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Sector"
+     },
+     "linked": {
+      "items": {
+       "$ref": "#/components/schemas/Event"
+      },
+      "type": "array",
+      "title": "Linked"
+     }
+    },
+    "type": "object",
+    "required": [
+     "date",
+     "ret",
+     "abnormal",
+     "gap",
+     "basis",
+     "symbol"
+    ],
+    "title": "MoverRow"
+   },
+   "MoversOut": {
+    "properties": {
+     "date": {
+      "type": "string",
+      "title": "Date"
+     },
+     "movers": {
+      "items": {
+       "$ref": "#/components/schemas/MoverRow"
+      },
+      "type": "array",
+      "title": "Movers"
+     },
+     "notes": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Notes"
+     },
+     "data_version": {
+      "type": "string",
+      "title": "Data Version"
+     }
+    },
+    "type": "object",
+    "required": [
+     "date",
+     "movers",
+     "notes",
+     "data_version"
+    ],
+    "title": "MoversOut"
    },
    "PairDetailOut": {
     "properties": {
@@ -2576,6 +3283,53 @@
     ],
     "title": "SizingSummary"
    },
+   "SourceStatus": {
+    "properties": {
+     "name": {
+      "type": "string",
+      "title": "Name"
+     },
+     "ok": {
+      "anyOf": [
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Ok"
+     },
+     "at": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "At"
+     },
+     "error": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Error"
+     }
+    },
+    "type": "object",
+    "required": [
+     "name",
+     "ok"
+    ],
+    "title": "SourceStatus"
+   },
    "SpecIn": {
     "properties": {
      "spec": {
@@ -2656,6 +3410,59 @@
      "config_hash"
     ],
     "title": "StatusOut"
+   },
+   "SymbolEventsOut": {
+    "properties": {
+     "symbol": {
+      "type": "string",
+      "title": "Symbol"
+     },
+     "upcoming": {
+      "items": {
+       "$ref": "#/components/schemas/Event"
+      },
+      "type": "array",
+      "title": "Upcoming"
+     },
+     "recent": {
+      "items": {
+       "$ref": "#/components/schemas/Event"
+      },
+      "type": "array",
+      "title": "Recent"
+     },
+     "moves": {
+      "items": {
+       "$ref": "#/components/schemas/UnusualMove"
+      },
+      "type": "array",
+      "title": "Moves"
+     },
+     "sources": {
+      "items": {
+       "$ref": "#/components/schemas/SourceStatus"
+      },
+      "type": "array",
+      "title": "Sources"
+     },
+     "notes": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Notes"
+     }
+    },
+    "type": "object",
+    "required": [
+     "symbol",
+     "upcoming",
+     "recent",
+     "moves",
+     "sources",
+     "notes"
+    ],
+    "title": "SymbolEventsOut"
    },
    "SymbolOut": {
     "properties": {
@@ -2783,6 +3590,101 @@
      "id"
     ],
     "title": "UniverseIn"
+   },
+   "UnusualMove": {
+    "properties": {
+     "date": {
+      "type": "string",
+      "title": "Date"
+     },
+     "ret": {
+      "type": "number",
+      "title": "Ret"
+     },
+     "expected": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Expected",
+      "description": "sector median (or beta x market) that day"
+     },
+     "abnormal": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Abnormal"
+     },
+     "z": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Z",
+      "description": "abnormal return in its own trailing 60-day sds"
+     },
+     "vol_ratio": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Vol Ratio",
+      "description": "volume / 50-day median"
+     },
+     "gap": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Gap"
+     },
+     "basis": {
+      "type": "string",
+      "enum": [
+       "sector",
+       "market"
+      ],
+      "title": "Basis"
+     },
+     "events": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Events",
+      "description": "uids of events filed that day or the day before"
+     }
+    },
+    "type": "object",
+    "required": [
+     "date",
+     "ret",
+     "abnormal",
+     "gap",
+     "basis"
+    ],
+    "title": "UnusualMove"
    },
    "UserPresetIn": {
     "properties": {
@@ -2990,6 +3892,46 @@
      "symbol"
     ],
     "title": "WatchAddIn"
+   },
+   "WatchEventsOut": {
+    "properties": {
+     "symbols": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Symbols"
+     },
+     "upcoming": {
+      "items": {
+       "$ref": "#/components/schemas/Event"
+      },
+      "type": "array",
+      "title": "Upcoming"
+     },
+     "recent": {
+      "items": {
+       "$ref": "#/components/schemas/Event"
+      },
+      "type": "array",
+      "title": "Recent"
+     },
+     "sources": {
+      "items": {
+       "$ref": "#/components/schemas/SourceStatus"
+      },
+      "type": "array",
+      "title": "Sources"
+     }
+    },
+    "type": "object",
+    "required": [
+     "symbols",
+     "upcoming",
+     "recent",
+     "sources"
+    ],
+    "title": "WatchEventsOut"
    },
    "WatchItem": {
     "properties": {

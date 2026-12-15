@@ -211,14 +211,24 @@ BENCHMARK_INDEX = "NIFTY 500"
 # ---------------------------------------------------------------- parser
 ANTHROPIC_MODEL = "claude-sonnet-4-6"
 
+# ---------------------------------------------------------------- intraday + events
+# Intraday bars: "yfinance" (free; 1m for 7 days, 5m/15m for 60, 60m for
+# 730) is the only provider implemented; see screener/intraday.py.
+INTRADAY_PROVIDER = "yfinance"
+# Stock events (screener/events.py): days of NSE filings/deals/insider
+# trades `update` re-fetches each run (overlap covers missed days).
+EVENTS_DAYS_BACK = 7
+
 # ---------------------------------------------------------------- user overrides
 _OVERRIDABLE = (
     "MIN_MEDIAN_TURNOVER_CR", "MAX_STALENESS_DAYS",
     "PIVOT_K", "SR_LOOKBACK", "SR_MIN_TOUCHES", "SR_CLUSTER_TOL_PCT",
     "SPARK_BARS", "MAX_MATCHES", "PRIMARY_SOURCE", "BENCHMARK_INDEX",
     # e.g. "claude-sonnet-5-5"; run tests/golden_harness.py after a change
-    "ANTHROPIC_MODEL",
+    "ANTHROPIC_MODEL", "INTRADAY_PROVIDER", "EVENTS_DAYS_BACK",
 )
+# settings that don't change screen results stay out of config_hash
+_NOT_HASHED = ("ANTHROPIC_MODEL", "INTRADAY_PROVIDER", "EVENTS_DAYS_BACK")
 
 
 def _load_local_overrides() -> dict:
@@ -266,5 +276,5 @@ def config_hash() -> str:
     the config that produced it even after config_local.toml changes."""
     # the parser model changes how queries are read, not screen results
     payload = "|".join(f"{k}={globals()[k]}" for k in _OVERRIDABLE
-                       if k != "ANTHROPIC_MODEL")
+                       if k not in _NOT_HASHED)
     return hashlib.sha256(payload.encode()).hexdigest()[:12]
