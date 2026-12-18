@@ -103,7 +103,7 @@ def test_parse_deals_csv_with_nse_headers():
     assert len(df) == 2
     big = df.iloc[0]
     assert big["value_cr"] == pytest.approx(2_500_000 * 410.5 / 1e7)
-    assert big["importance"] == "medium" and "BIG FUND LP bought 25.00 lakh" in big["title"]
+    assert big["importance"] == "high" and "BIG FUND LP bought 25.00 lakh" in big["title"]  # ₹102 cr
     assert df.iloc[1]["importance"] == "low" and "sold" in df.iloc[1]["title"]
     assert events.parse_deals("", "bulk_deal", NOW).empty
 
@@ -394,3 +394,34 @@ def test_stored_rows_are_reclassified_once(data_dir):
     assert df.iloc[0]["category"] == "orders"
     assert events.read_status()["_classifier"] == events.CLASSIFIER_VERSION
     assert events.storage.read_parquet(events.store_path()).iloc[0]["category"] == "orders"
+
+
+def test_deals_are_fetched_a_day_at_a_time_and_capped_days_reported(data_dir):
+    class DealClient:
+        def __init__(self):
+            self.days = []
+
+        def get(self, url, params=None, as_json=True, referer=None):
+            assert params["from"] == params["to"]          # one day per request
+            self.days.append(params["from"])
+            n = events.DEALS_ROW_CAP if params["from"] == "15-12-2026" else 2
+            rows = [{"BD_DT_DATE": params["from"], "BD_SYMBOL": f"S{i}",
+                     "BD_CLIENT_NAME": "FUND", "BD_BUY_SELL": "BUY",
+                     "BD_QTY_TRD": 100000, "BD_TP_WATP": 2000.0} for i in range(n)]
+            return __import__("json").dumps({"data": rows})
+
+    c = DealClient()
+    rep = REAL_REFRESH(days_back=4, today=dt.date(2026, 12, 16), client=c,
+                       sources=("bulk_deal",))
+    assert c.days == ["14-12-2026", "15-12-2026", "16-12-2026"]   # 12-13 is a weekend
+    assert "may be incomplete: 2026-12-15" in rep["bulk_deal"]
+    assert events.read_status()["bulk_deal"]["warning"].startswith("1 day(s)")
+    df = events.load()
+    assert len(df) == 74 and (df["importance"] == "medium").all()   # 1 lakh x ₹2,000 = ₹20 cr
+
+
+def test_reclassification_regrades_stored_deals(data_dir):
+    events.save_merged(events._frame([{"uid": "d", "symbol": "X", "date": pd.Timestamp("2026-12-08"),
+                                       "source": "bulk_deal", "category": "deal", "importance": "medium",
+                                       "title": "Bulk deal", "value_cr": 8042.6}]))
+    assert events.load().iloc[0]["importance"] == "high"

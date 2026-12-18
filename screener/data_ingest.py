@@ -404,7 +404,8 @@ def update_all(universe: pd.DataFrame,
         from . import events
         try:                         # NSE filings, deals, insider trades
             rep = events.refresh(days_back=config.EVENTS_DAYS_BACK)
-            bad = {k: v for k, v in rep.items() if isinstance(v, str)}
+            bad = {k: v for k, v in rep.items()
+                   if isinstance(v, str) and v.startswith("error")}
             if bad:
                 print(f"[events] some sources failed: {bad}", file=sys.stderr)
         except Exception as exc:  # noqa: BLE001

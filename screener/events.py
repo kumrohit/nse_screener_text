@@ -53,6 +53,12 @@ COLUMNS = ["uid", "symbol", "date", "time", "source", "category",
            "importance", "title", "detail", "url", "value_cr", "fetched_at"]
 IMPORTANCE = ("high", "medium", "low")
 WINDOW_DAYS = 30            # NSE date-range queries are chunked to this
+# NSE's deals API returns at most 70 rows a request (seen 2026-12-18: a
+# 10-day query came back with 70 rows covering only its first day), so
+# deals are fetched one trading day at a time and a day that hits the
+# cap is reported as possibly cut off.
+DEALS_ROW_CAP = 70
+BIG_DEAL_CR = 100           # deals this size (rupees crore) are high importance
 MOVE_Z = 3.0                # |abnormal return| in its own trailing sds
 MOVE_MIN_ABS = 0.02         # ... and at least 2% abnormal
 VOLUME_SPIKE = 6.0          # volume / 50-day median, with the same 2% abnormal move
@@ -91,7 +97,7 @@ def status_path():
 # ("Updates", "Press Release", "Outcome of Board Meeting", ...) fall
 # through to the summary text. Rules: (category, importance, pattern);
 # first match wins.
-CLASSIFIER_VERSION = 2
+CLASSIFIER_VERSION = 3     # 3: deal importance by size (>= BIG_DEAL_CR is high)
 
 def _rules(rows):
     return [(c, i, re.compile(p, re.I)) for c, i, p in rows]
@@ -234,7 +240,13 @@ def _rating(title: str, detail: str, importance: str) -> tuple[str, str]:
 
 def classify_frame(df: pd.DataFrame) -> pd.DataFrame:
     """Re-classify announcement rows in bulk (each distinct subject and
-    summary pair once)."""
+    summary pair once), and re-grade deals by size."""
+    deals = df["source"].isin(["bulk_deal", "block_deal"])
+    if deals.any():
+        df = df.copy()
+        v = pd.to_numeric(df.loc[deals, "value_cr"], errors="coerce").fillna(0)
+        df.loc[deals, "importance"] = np.where(
+            v >= BIG_DEAL_CR, "high", np.where(v >= 10, "medium", "low"))
     ann = df["source"] == "announcement"
     if not ann.any():
         return df
@@ -437,7 +449,8 @@ def _deal_rows(raw: pd.DataFrame, col: dict, kind: str, fetched_at: str) -> pd.D
             "uid": _uid(kind, symbol, day, client, side, qty, px),
             "symbol": symbol or None, "date": day, "time": None,
             "source": kind, "category": "deal",
-            "importance": "medium" if (value or 0) >= 10 else "low",
+            "importance": ("high" if (value or 0) >= BIG_DEAL_CR
+                           else "medium" if (value or 0) >= 10 else "low"),
             "title": title, "detail": "", "url": None, "value_cr": value,
             "fetched_at": fetched_at})
     return _frame(rows)
@@ -543,6 +556,31 @@ class NSEClient:
         raise RuntimeError(f"NSE refused {url}")
 
 
+def _fetch_deals(source: str, start: dt.date, end: dt.date, client, now: str
+                 ) -> pd.DataFrame:
+    """One weekday per request (see DEALS_ROW_CAP). Days that come back
+    at the cap are listed in the frame's attrs['truncated_days']."""
+    option = "bulk_deals" if source == "bulk_deal" else "block_deals"
+    frames, capped = [], []
+    day = start
+    while day <= end:
+        if day.weekday() < 5:
+            df = parse_deals(client.get(
+                f"{API}/historicalOR/bulk-block-short-deals",
+                {"optionType": option, "from": _dmy(day), "to": _dmy(day)},
+                as_json=False,
+                referer="https://www.nseindia.com/report-detail/"
+                        "display-bulk-and-block-deals"), source, now)
+            if len(df) >= DEALS_ROW_CAP:
+                capped.append(str(day))
+            if not df.empty:
+                frames.append(df)
+        day += dt.timedelta(days=1)
+    out = pd.concat(frames, ignore_index=True) if frames else _frame([])
+    out.attrs["truncated_days"] = capped
+    return out
+
+
 def _windows(start: dt.date, end: dt.date, days: int = WINDOW_DAYS):
     cur = start
     while cur <= end:
@@ -572,6 +610,8 @@ def fetch_source(source: str, start: dt.date, end: dt.date,
                     pass
             day += dt.timedelta(days=1)
         return pd.concat(frames, ignore_index=True) if frames else _frame([])
+    if source in ("bulk_deal", "block_deal"):
+        return _fetch_deals(source, start, end, client, now)
     for a, b in _windows(start, end):
         if source == "announcement":
             frames.append(parse_announcements(client.get(
@@ -581,14 +621,6 @@ def fetch_source(source: str, start: dt.date, end: dt.date,
             frames.append(parse_calendar(client.get(
                 f"{API}/event-calendar",
                 {"index": "equities", "from_date": _dmy(a), "to_date": _dmy(b)}), now))
-        elif source in ("bulk_deal", "block_deal"):
-            option = "bulk_deals" if source == "bulk_deal" else "block_deals"
-            frames.append(parse_deals(client.get(
-                f"{API}/historicalOR/bulk-block-short-deals",
-                {"optionType": option, "from": _dmy(a), "to": _dmy(b)},
-                as_json=False,
-                referer="https://www.nseindia.com/report-detail/"
-                        "display-bulk-and-block-deals"), source, now))
         elif source == "insider":
             frames.append(parse_insider(client.get(
                 f"{API}/corporates-pit",
@@ -671,11 +703,17 @@ def refresh(days_back: int = 7, days_ahead: int = 60,
         end = today + dt.timedelta(days=days_ahead) if source == "calendar" else today
         try:
             df = fetch_source(source, start, end, client)
+            capped = df.attrs.get("truncated_days", [])
             added = save_merged(df)
-            report[source] = added
+            report[source] = (added if not capped else
+                              f"{added} new; {len(capped)} day(s) hit NSE's "
+                              f"{DEALS_ROW_CAP}-row cap and may be incomplete: "
+                              f"{', '.join(capped[:5])}")
             status[source] = {"ok": True, "at": dt.datetime.now().isoformat(
                 timespec="seconds"), "rows": int(len(df)), "added": added,
-                "window": [str(start), str(end)]}
+                "window": [str(start), str(end)],
+                **({"warning": f"{len(capped)} day(s) at the {DEALS_ROW_CAP}-row cap"}
+                   if capped else {})}
         except Exception as exc:  # noqa: BLE001 — recorded, never fatal
             report[source] = f"error: {exc}"
             prev = status.get(source, {})

@@ -205,6 +205,11 @@ explain) and your watchlist's upcoming and recent events.
   python -m screener.cli events-refresh --days-back 365
   ```
 
+  NSE's deals API returns at most 70 rows a request, so bulk and block
+  deals are fetched one trading day at a time (a year is about 500
+  requests, a few minutes); a day that still hits 70 rows is reported as
+  possibly incomplete. Deals of ₹100 crore or more are high importance.
+
   Each source's last fetch is in `data/events/status.json`; one failing
   never stops the others or the update.
 - **Unusual moves** are computed from the panels: the day's return minus
