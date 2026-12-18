@@ -75,6 +75,46 @@ async def _lifespan(_app):
 
 app = FastAPI(title="NSE Text Screener", lifespan=_lifespan)
 
+_UNSAFE = {"POST", "PUT", "PATCH", "DELETE"}
+
+
+def _host_name(host: str) -> str:
+    host = host.strip().lower()
+    if host.startswith("["):                       # [::1]:8601
+        return host[1:host.find("]")] if "]" in host else host
+    return host.rsplit(":", 1)[0] if host.count(":") == 1 else host
+
+
+@app.middleware("http")
+async def _local_only(request, call_next):
+    """Two checks for a server that has no login because it only listens
+    on 127.0.0.1 (revamp plan, Deployment):
+
+    * Host header must be one of config.ALLOWED_HOSTS, or a web page on
+      another domain could rebind its DNS to 127.0.0.1 and read the app.
+    * A state-changing request (POST/PUT/PATCH/DELETE) from a browser
+      must come from this server's own pages: browsers mark cross-site
+      requests with Origin and Sec-Fetch-Site, which pages can't forge.
+      Requests without those headers (curl, scripts, tests) aren't from
+      a browser page and pass. This does the job of a CSRF token without
+      every form and fetch having to carry one."""
+    host = request.headers.get("host", "")
+    if _host_name(host) not in {h.lower() for h in config.ALLOWED_HOSTS}:
+        return JSONResponse({"detail": [f"host {host!r} not allowed"]}, status_code=421)
+    if request.method in _UNSAFE:
+        origin = request.headers.get("origin")
+        site = request.headers.get("sec-fetch-site")
+        if site and site not in ("same-origin", "none"):
+            return JSONResponse({"detail": ["cross-site request refused"]}, status_code=403)
+        if origin and origin != "null":
+            from urllib.parse import urlsplit
+            if urlsplit(origin).netloc.lower() != host.lower():
+                return JSONResponse({"detail": ["cross-origin request refused"]}, status_code=403)
+        elif origin == "null":
+            return JSONResponse({"detail": ["cross-origin request refused"]}, status_code=403)
+    return await call_next(request)
+
+
 # Keyed by universe_id (ROADMAP Item 15 Phase A) — every reader goes
 # through `_load_state(universe_id)`, so a second universe's cache
 # entry is a pure addition, not a plumbing change.

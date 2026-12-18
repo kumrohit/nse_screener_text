@@ -97,3 +97,12 @@ export const fetchScreenTradeMgmt = (spec_hash: string, horizon: number | null, 
   unwrap(api.GET("/api/v2/cohorts/screen/{spec_hash}/trade-management", {
     params: { path: { spec_hash }, query: { horizon: horizon ?? 20, include_replay } },
   }));
+
+export type Catalog = Schemas["CatalogOut"];
+export type ParseOut = Schemas["ParseOut"];
+export type BacktestOut = Schemas["BacktestOut"];
+export const fetchCatalog = () => unwrap(api.GET("/api/v2/catalog"));
+export const parseText = (text: string) => unwrap(api.POST("/api/v2/screens/parse", { body: { text } }));
+export const runBacktest = (spec: Spec) => unwrap(api.POST("/api/v2/screens/backtest", { body: { spec, horizons: [5, 20, 60], sensitivity: true } }));
+export const createCohort = (spec: Spec, symbols: string[], name: string, as_of: string | null) =>
+  unwrap(api.POST("/api/v2/cohorts", { body: { spec, symbols, name, as_of } }));

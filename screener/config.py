@@ -219,16 +219,23 @@ INTRADAY_PROVIDER = "yfinance"
 # trades `update` re-fetches each run (overlap covers missed days).
 EVENTS_DAYS_BACK = 7
 
+# ---------------------------------------------------------------- web server
+# Host names the web server answers to. The server binds 127.0.0.1 only;
+# checking the Host header as well stops DNS rebinding (a web page whose
+# domain re-resolves to 127.0.0.1 reading your screener). Add a name here
+# only if you deliberately reach the server by another name.
+ALLOWED_HOSTS = ["127.0.0.1", "localhost", "::1"]
+
 # ---------------------------------------------------------------- user overrides
 _OVERRIDABLE = (
     "MIN_MEDIAN_TURNOVER_CR", "MAX_STALENESS_DAYS",
     "PIVOT_K", "SR_LOOKBACK", "SR_MIN_TOUCHES", "SR_CLUSTER_TOL_PCT",
     "SPARK_BARS", "MAX_MATCHES", "PRIMARY_SOURCE", "BENCHMARK_INDEX",
     # e.g. "claude-sonnet-5-5"; run tests/golden_harness.py after a change
-    "ANTHROPIC_MODEL", "INTRADAY_PROVIDER", "EVENTS_DAYS_BACK",
+    "ANTHROPIC_MODEL", "INTRADAY_PROVIDER", "EVENTS_DAYS_BACK", "ALLOWED_HOSTS",
 )
 # settings that don't change screen results stay out of config_hash
-_NOT_HASHED = ("ANTHROPIC_MODEL", "INTRADAY_PROVIDER", "EVENTS_DAYS_BACK")
+_NOT_HASHED = ("ANTHROPIC_MODEL", "INTRADAY_PROVIDER", "EVENTS_DAYS_BACK", "ALLOWED_HOSTS")
 
 
 def _load_local_overrides() -> dict:

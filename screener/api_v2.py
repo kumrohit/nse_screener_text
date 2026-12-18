@@ -155,6 +155,139 @@ def validate(body: SpecIn) -> ValidateOut:
                        spec_hash=dsl.spec_hash(s))
 
 
+class ParseIn(BaseModel):
+    text: str = Field(min_length=3, max_length=2000)
+
+
+class ParseOut(BaseModel):
+    spec: dict[str, Any]
+    english: str
+    spec_hash: str
+    assumptions: list[str] = Field(
+        default_factory=list, description="defaults the model filled in beyond what you said")
+
+
+@router.post("/screens/parse", response_model=ParseOut,
+             responses={503: {"description": "ANTHROPIC_API_KEY not set"}})
+def parse_text(body: ParseIn) -> ParseOut:
+    """Plain English to a screen, via the LLM. Optional: everything else
+    works without an API key (presets, the builder, JSON)."""
+    import os
+
+    from . import parser
+    if not os.environ.get("ANTHROPIC_API_KEY"):
+        raise HTTPException(503, detail=[
+            "Plain-English parsing needs ANTHROPIC_API_KEY where the server runs. "
+            "Use the builder or a preset instead."])
+    try:
+        raw, assumptions = parser.parse_with_assumptions(body.text)
+        s = spec.parse(raw).to_dict()
+    except spec.SpecError as exc:
+        raise HTTPException(422, detail=exc.messages) from None
+    except dsl.DSLValidationError as exc:
+        raise HTTPException(422, detail=[str(exc)]) from None
+    return ParseOut(spec=s, english=dsl.describe(s), spec_hash=dsl.spec_hash(s),
+                    assumptions=list(assumptions or []))
+
+
+class BacktestIn(BaseModel):
+    spec: dict[str, Any]
+    horizons: list[int] = Field(default_factory=lambda: [5, 20, 60], min_length=1, max_length=6)
+    sensitivity: bool = True
+
+
+class HorizonStats(BaseModel):
+    horizon: int
+    count: int
+    insufficient: bool
+    event_net_mean: float | None = Field(None, description="average return after costs")
+    baseline_mean: float | None = Field(None, description="same-date universe average")
+    excess_net_mean: float | None = None
+    excess_net_median: float | None = None
+    hit_rate: float | None = Field(None, description="share of events beating the baseline, net")
+    ci_lo: float | None = Field(None, description="bootstrap 5th percentile of the mean excess")
+    ci_hi: float | None = Field(None, description="bootstrap 95th percentile")
+    worst5_mean: float | None = Field(None, description="average of the worst 5% of events")
+
+
+class SensitivityCell(BaseModel):
+    step: int
+    value: float | None
+    count: int
+    mean_excess_net: float | None
+
+
+class SensitivityRow(BaseModel):
+    condition_index: int
+    param: str
+    base_value: float | None
+    cells: list[SensitivityCell]
+
+
+class MonthCount(BaseModel):
+    month: str
+    n: int
+
+
+class BacktestOut(BaseModel):
+    spec_hash: str
+    english: str
+    n_events: int
+    n_symbols: int
+    cooldown: int
+    cost_pct: float
+    horizons: list[HorizonStats]
+    timeline: list[MonthCount] = Field(description="events per month")
+    sensitivity: list[SensitivityRow]
+    survivorship_note: str | None = None
+    warnings: list[str] = []
+    elapsed_sec: float | None = None
+
+
+@router.post("/screens/backtest", response_model=BacktestOut)
+def backtest(body: BacktestIn) -> BacktestOut:
+    """Event study of a screen (the v1 backtest, same method and log):
+    every date it fired, entry next open, forward returns net of costs
+    against the same-date Nifty 500 average."""
+    from fastapi.responses import JSONResponse
+
+    from . import webapp
+    try:
+        s = spec.parse(body.spec).to_dict()
+    except spec.SpecError as exc:
+        raise HTTPException(422, detail=exc.messages) from None
+    out = webapp.backtest_endpoint(webapp.BacktestIn(
+        spec=s, horizons=sorted(set(body.horizons)), sensitivity=body.sensitivity))
+    if isinstance(out, JSONResponse):
+        import json as _json
+        raise HTTPException(out.status_code, detail=[_json.loads(out.body).get("error", "backtest failed")])
+    hs = []
+    for h, v in sorted(out["horizons"].items(), key=lambda kv: int(kv[0])):
+        en, raw = v.get("excess_net") or {}, v.get("raw") or {}
+        ci = v.get("bootstrap_ci_excess_net_mean") or {}
+        hs.append(HorizonStats(
+            horizon=int(h), count=int(v.get("count", 0)), insufficient=bool(v.get("insufficient")),
+            event_net_mean=_num(raw.get("event_net_mean")), baseline_mean=_num(raw.get("baseline_mean")),
+            excess_net_mean=_num(en.get("mean")), excess_net_median=_num(en.get("median")),
+            hit_rate=_num(en.get("hit_rate")), ci_lo=_num(ci.get("lo5")), ci_hi=_num(ci.get("hi95")),
+            worst5_mean=_num(en.get("worst5pct_mean"))))
+    sens = [SensitivityRow(condition_index=r["condition_index"], param=r["param"],
+                           base_value=_num(r.get("base_value")),
+                           cells=[SensitivityCell(step=c["step"], value=_num(c.get("value")),
+                                                  count=int(c.get("count", 0)),
+                                                  mean_excess_net=_num(c.get("mean_excess_net")))
+                                  for c in r.get("cells", [])])
+            for r in out.get("sensitivity") or [] if isinstance(r.get("base_value"), (int, float))]
+    return BacktestOut(
+        spec_hash=out["spec_hash"], english=dsl.describe(s), n_events=int(out.get("n_events_total", 0)),
+        n_symbols=int(out.get("n_symbols", 0)), cooldown=int(out.get("cooldown", 0)),
+        cost_pct=float(out.get("cost_pct", 0)), horizons=hs,
+        timeline=[MonthCount(month=m, n=int(n)) for m, n in sorted((out.get("event_timeline") or {}).items())],
+        sensitivity=sens,
+        survivorship_note=out.get("survivorship_note"), warnings=out.get("warnings") or [],
+        elapsed_sec=_num(out.get("elapsed_sec")))
+
+
 class PresetOut(BaseModel):
     id: str
     name: str
@@ -1420,6 +1553,30 @@ def cohorts_list() -> CohortsOut:
     for i in items:
         counts[i.spec_hash] = counts.get(i.spec_hash, 0) + 1
     return CohortsOut(cohorts=items, screens=counts)
+
+
+class CohortCreateIn(BaseModel):
+    spec: dict[str, Any]
+    symbols: list[str] = Field(min_length=1, max_length=200)
+    name: str = Field("", max_length=120)
+    as_of: str | None = Field(None, description="a past date makes a replay cohort")
+
+
+@router.post("/cohorts", response_model=CohortItem)
+def cohort_create(body: CohortCreateIn) -> CohortItem:
+    """Track a screen's matches forward, equal weight (out-of-sample
+    evidence; a past `as_of` makes a replay cohort instead)."""
+    from fastapi.responses import JSONResponse
+
+    from . import webapp
+    out = webapp.create_cohort_endpoint(webapp.CohortCreateIn(
+        spec=body.spec, symbols=[x.upper() for x in body.symbols], name=body.name,
+        as_of=body.as_of if body.as_of not in (None, "latest") else None))
+    if isinstance(out, JSONResponse):
+        import json as _json
+        raise HTTPException(out.status_code, detail=[_json.loads(out.body).get("error", "failed")])
+    st = _state()
+    return _cohort_item(out, st.get("panels_all", st["panels"]))
 
 
 @router.get("/cohorts/{cohort_id}/trade-management", response_model=TradeMgmtOut)

@@ -1,8 +1,10 @@
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
 import {
-  fetchFrequent, fetchPresets, runScreen, validateSpec, type MatchRow, type Spec, type ValidateOut,
+  createCohort, fetchFrequent, fetchPresets, parseText, runScreen, validateSpec, type MatchRow, type Spec, type ValidateOut,
 } from "../api/client";
+import { Builder } from "../components/Builder";
+import { Evidence } from "../components/Evidence";
 import { Table, type Column } from "../components/Table";
 import { Badge, Button, ErrorBox, fmt, Panel, Pct, Spinner } from "../components/ui";
 import { actions, useApp } from "../state";
@@ -71,69 +73,120 @@ function Library({ onPick, current }: { onPick: (spec: Spec, name: string) => vo
 }
 
 const STARTER: Spec = { logic: "AND", conditions: [{ type: "compare", left: "close", op: ">", right: "ema_50" }] };
+const show = (s: Spec) => JSON.stringify(s, null, 2);
+
+function Tabs<T extends string>({ value, options, onChange }: { value: T; options: [T, string][]; onChange: (v: T) => void }) {
+  return (
+    <div className="flex gap-1" role="tablist">
+      {options.map(([k, label]) => (
+        <button key={k} type="button" role="tab" aria-selected={value === k} onClick={() => onChange(k)}
+          className={`rounded px-2 py-0.5 text-xs ${value === k ? "bg-raised text-fg" : "text-muted hover:text-fg"}`}>{label}</button>
+      ))}
+    </div>
+  );
+}
+
+function Describe({ onSpec }: { onSpec: (spec: Spec, name: string) => void }) {
+  const [q, setQ] = useState("");
+  const parse = useMutation({ mutationFn: (t: string) => parseText(t), onSuccess: (r, t) => onSpec(r.spec, t.length > 60 ? `${t.slice(0, 59)}…` : t) });
+  const go = () => q.trim().length >= 3 && parse.mutate(q.trim());
+  return (
+    <div>
+      <div className="flex gap-2">
+        <input value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => e.key === "Enter" && go()}
+          placeholder="Describe a screen: e.g. breaking out above resistance on 2x volume, above the 200-day average"
+          className="min-w-0 flex-1 rounded border border-line bg-bg px-2.5 py-1.5 text-[13px] outline-none focus:border-accent" aria-label="Describe a screen in plain English" />
+        <Button onClick={go} disabled={parse.isPending || q.trim().length < 3}>{parse.isPending ? "Reading…" : "Read it"}</Button>
+      </div>
+      {parse.error && <ErrorBox error={parse.error} />}
+      {parse.data && (
+        <p className="mt-1.5 text-xs text-muted">
+          Read as: <span className="text-fg">{tidy(parse.data.english)}</span>
+          {(parse.data.assumptions ?? []).length > 0 && <span className="text-faint"> · filled in: {(parse.data.assumptions ?? []).join("; ")}</span>}
+          <span className="text-faint"> · check the conditions below, then Run</span>
+        </p>
+      )}
+    </div>
+  );
+}
 
 export function Screens() {
   const asOf = useApp((s) => s.asOf);
   const handed = useApp((s) => s.openSpec);
+  const qc = useQueryClient();
   const [name, setName] = useState(handed?.name ?? "New screen");
-  const [text, setText] = useState(JSON.stringify(handed?.spec ?? STARTER, null, 2));
-  useEffect(() => {
-    if (handed) {
-      setName(handed.name);
-      setText(JSON.stringify(handed.spec, null, 2));
-    }
+  const [spec, setSpec] = useState<Spec>(handed?.spec ?? STARTER);
+  const [text, setText] = useState(show(handed?.spec ?? STARTER));
+  const [jsonError, setJsonError] = useState<string | null>(null);
+  const [editor, setEditor] = useState<"builder" | "json">("builder");
+  const [tab, setTab] = useState<"matches" | "evidence">("matches");
+
+  const load = (s: Spec, n: string) => { setName(n); setSpec(s); setText(show(s)); setJsonError(null); run.reset(); track.reset(); };
+  useEffect(() => { if (handed) load(handed.spec, handed.name); // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [handed]);
 
-  const parsed = useMemo<{ spec?: Spec; error?: string }>(() => {
+  const fromBuilder = (s: Spec) => { setSpec(s); setText(show(s)); setJsonError(null); };
+  const fromJson = (t: string) => {
+    setText(t);
     try {
-      const v = JSON.parse(text) as unknown;
-      return v && typeof v === "object" && !Array.isArray(v) ? { spec: v as Spec } : { error: "A screen is a JSON object" };
-    } catch (e) {
-      return { error: (e as Error).message };
-    }
-  }, [text]);
-  const debounced = useDebounced(parsed.spec, 350);
+      const v = JSON.parse(t) as unknown;
+      if (v && typeof v === "object" && !Array.isArray(v)) { setSpec(v as Spec); setJsonError(null); }
+      else setJsonError("A screen is a JSON object");
+    } catch (e) { setJsonError((e as Error).message); }
+  };
+
+  const debounced = useDebounced(spec, 350);
   const check = useQuery<ValidateOut>({
     queryKey: ["validate", JSON.stringify(debounced)],
-    queryFn: () => validateSpec(debounced!),
-    enabled: !!debounced,
+    queryFn: () => validateSpec(debounced),
   });
-  const run = useMutation({ mutationFn: (spec: Spec) => runScreen(spec, asOf) });
-  const canRun = !!parsed.spec && check.data?.ok === true;
-  const doRun = () => canRun && run.mutate(parsed.spec!);
+  const run = useMutation({ mutationFn: (s: Spec) => runScreen(s, asOf) });
+  const track = useMutation({
+    mutationFn: (symbols: string[]) => createCohort(check.data!.spec!, symbols, name, asOf),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["cohorts"] }),
+  });
+  const valid = !jsonError && check.data?.ok === true && JSON.stringify(debounced) === JSON.stringify(spec);
+  const doRun = () => { if (valid) { run.mutate(spec); track.reset(); } };
 
   useEffect(() => {
-    if (canRun && handed) run.mutate(parsed.spec!);
+    if (valid && handed) run.mutate(spec);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [handed, canRun]);
+  }, [handed, valid]);
 
+  const hash = !jsonError && check.data?.ok ? check.data.spec_hash ?? null : null;
   return (
     <div className="grid h-full grid-cols-[240px_1fr]">
       <aside className="min-h-0 border-r border-line bg-panel">
-        <Library current={name} onPick={(spec, n) => { setName(n); setText(JSON.stringify(spec, null, 2)); run.reset(); }} />
+        <Library current={name} onPick={(s, n) => load(s, n)} />
       </aside>
-      <div className="flex min-h-0 flex-col gap-3 overflow-auto p-4">
+      <div className="flex min-h-0 flex-col gap-3 overflow-auto p-4" onKeyDown={(e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); doRun(); } }}>
         <div className="flex items-center gap-3">
           <h1 className="truncate text-lg font-semibold">{name}</h1>
-          {check.data?.spec_hash && <span className="font-mono text-[11px] text-faint">#{check.data.spec_hash}</span>}
+          {hash && <span className="font-mono text-[11px] text-faint">#{hash}</span>}
           <div className="ml-auto flex items-center gap-2">
             <span className="text-[11px] text-faint">Ctrl+Enter</span>
-            <Button primary onClick={doRun} disabled={!canRun || run.isPending}>{run.isPending ? "Running…" : `Run${asOf ? ` as of ${asOf}` : ""}`}</Button>
+            <Button primary onClick={doRun} disabled={!valid || run.isPending}>{run.isPending ? "Running…" : `Run${asOf ? ` as of ${asOf}` : ""}`}</Button>
           </div>
         </div>
-        <Panel title="Specification" right="JSON · checked as you type">
-          <textarea
-            value={text}
-            onChange={(e) => setText(e.target.value)}
-            onKeyDown={(e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); doRun(); } }}
-            spellCheck={false}
-            rows={Math.min(18, Math.max(6, text.split("\n").length))}
-            className="block w-full resize-y bg-transparent px-3 py-2 font-mono text-[12px] leading-5 text-fg outline-none"
-            aria-label="Screen specification (JSON)"
-          />
+        <Describe onSpec={(s, n) => { load(s, n); setEditor("builder"); }} />
+        <Panel title={<Tabs value={editor} onChange={setEditor} options={[["builder", "Conditions"], ["json", "JSON"]]} />}
+          right={editor === "json" ? "checked as you type" : undefined}>
+          {editor === "builder" ? (
+            jsonError ? <p className="p-3 text-xs text-down">The JSON has an error ({jsonError}); fix it in the JSON tab first.</p>
+              : <Builder spec={spec} onChange={fromBuilder} />
+          ) : (
+            <textarea
+              value={text}
+              onChange={(e) => fromJson(e.target.value)}
+              spellCheck={false}
+              rows={Math.min(18, Math.max(6, text.split("\n").length))}
+              className="block w-full resize-y bg-transparent px-3 py-2 font-mono text-[12px] leading-5 text-fg outline-none"
+              aria-label="Screen specification (JSON)"
+            />
+          )}
           <div className="border-t border-line px-3 py-2 text-xs">
-            {parsed.error ? (
-              <span className="text-down">JSON: {parsed.error}</span>
+            {jsonError ? (
+              <span className="text-down">JSON: {jsonError}</span>
             ) : check.data?.ok ? (
               <span className="text-muted"><Badge tone="up">valid</Badge> <span className="ml-1">{tidy(check.data.english ?? "")}</span></span>
             ) : check.data ? (
@@ -143,17 +196,37 @@ export function Screens() {
             )}
           </div>
         </Panel>
-        {run.error && <ErrorBox error={run.error} />}
-        {run.data && (
-          <Panel
-            title={`${run.data.n_matches} match${run.data.n_matches === 1 ? "" : "es"}`}
-            right={`${run.data.as_of} · ${run.data.universe_size} index members · data ${run.data.data_version}`}
-            className="min-h-0"
-          >
-            <Table rows={run.data.matches} columns={COLUMNS} rowKey={(r) => r.symbol} onOpen={(r) => actions.openSymbol(r.symbol, parsed.spec ? { spec: parsed.spec, name } : null)}
-              initialSort={{ key: "ret_3m_pct", desc: true }} empty="No stock matched on that day." />
-          </Panel>
+        <Tabs value={tab} onChange={setTab} options={[["matches", run.data ? `Matches (${run.data.n_matches})` : "Matches"], ["evidence", "Evidence"]]} />
+        {tab === "matches" && (
+          <>
+            {run.error && <ErrorBox error={run.error} />}
+            {!run.data && !run.isPending && !run.error && <p className="text-xs text-muted">Run the screen to see today's matches.</p>}
+            {run.data && (
+              <Panel
+                title={`${run.data.n_matches} match${run.data.n_matches === 1 ? "" : "es"} · ${run.data.as_of}`}
+                right={
+                  <span className="flex items-center gap-3">
+                    <span>{run.data.universe_size} index members · data {run.data.data_version}</span>
+                    {run.data.n_matches > 0 && (
+                      track.isSuccess ? <Badge tone="up">tracking as a cohort</Badge> : (
+                        <Button onClick={() => track.mutate(run.data!.matches.map((m) => m.symbol))} disabled={track.isPending || !valid}
+                          title="Freeze today's matches and follow them forward, equal weight, as out-of-sample evidence">
+                          {track.isPending ? "Saving…" : "Track these matches"}
+                        </Button>
+                      )
+                    )}
+                  </span>
+                }
+                className="min-h-0"
+              >
+                {track.error && <ErrorBox error={track.error} />}
+                <Table rows={run.data.matches} columns={COLUMNS} rowKey={(r) => r.symbol} onOpen={(r) => actions.openSymbol(r.symbol, { spec, name })}
+                  initialSort={{ key: "ret_3m_pct", desc: true }} empty="No stock matched on that day." />
+              </Panel>
+            )}
+          </>
         )}
+        {tab === "evidence" && (valid ? <Evidence spec={spec} specHash={hash} /> : <p className="text-xs text-muted">Fix the screen's errors to see its evidence.</p>)}
       </div>
     </div>
   );

@@ -27,6 +27,13 @@ def _force_demo_mode():
 
 
 @pytest.fixture(autouse=True)
+def _allow_testclient_host(monkeypatch):
+    """TestClient sends Host: testserver; the local-only check would
+    refuse it (tests/test_security.py checks the refusal itself)."""
+    monkeypatch.setattr(config, "ALLOWED_HOSTS", [*config.ALLOWED_HOSTS, "testserver"])
+
+
+@pytest.fixture(autouse=True)
 def _isolate_webapp_log_files(tmp_path, monkeypatch):
     """webapp's log/store constants (LOG_FILE, BACKTEST_LOG_FILE, ...) are
     bound once at import time from the real config.DATA_DIR, so patching

@@ -367,9 +367,19 @@ line to switch back.
 ## New dashboard (Phase 3)
 
 Open **http://127.0.0.1:8601/app** with the usual `python -m screener.webapp`.
-Today (your most-run or pinned screens), Screens (library, live-checked
-spec editor, results), Watchlist, Sizing, Pairs and Data are all built;
-the current interface at http://127.0.0.1:8601/ keeps running alongside.
+Today (your most-run or pinned screens), Screens, Watchlist, Sizing, Pairs,
+Cohorts and Data are all built; the current interface at
+http://127.0.0.1:8601/ keeps running alongside until you no longer need it.
+Screens: pick from the library, describe a screen in plain English ("Read
+it" shows how it was understood and what defaults it filled in; needs
+`ANTHROPIC_API_KEY`), or build it condition by condition (no API key; every
+field comes from the engine's own schema, so new condition types appear
+automatically). The JSON tab edits the same screen. Results can be tracked
+as a forward cohort ("Track these matches"). The Evidence tab shows the
+screen's backtest (net of costs against the same-date index average, per
+holding period, with a 5–95% range, a verdict, events per month and
+parameter sensitivity), its forward cohorts and how trade management did
+across them, and the research note behind a preset.
 Pairs: same-sector pairs (short leg F&O-eligible) ranked by distance or by
 cointegration after false-discovery control, each with today's z against
 its frozen formation stats, and an out-of-sample record. The record
@@ -397,6 +407,11 @@ return since tag vs the index, worst/best since, and an optional stop
 and note. It shares data/watchlist.jsonl with the current interface. A global
 "As of" date replays every page on a past day, among that day's index
 members. Click any stock (or j/k + Enter) for its chart drawer.
+
+The server has no login because it only listens on 127.0.0.1. It also
+refuses requests whose Host isn't 127.0.0.1, localhost or ::1 (DNS
+rebinding; extend with `ALLOWED_HOSTS` in `data/config_local.toml`) and any
+browser write (POST/PUT/PATCH/DELETE) coming from another site.
 
 The built app is committed in `web/app/`, so running it needs no Node.
 To change the frontend (`frontend/`, React + TypeScript + Vite):

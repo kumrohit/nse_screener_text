@@ -79,6 +79,49 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v2/screens/parse": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Parse Text
+         * @description Plain English to a screen, via the LLM. Optional: everything else
+         *     works without an API key (presets, the builder, JSON).
+         */
+        post: operations["parse_text_api_v2_screens_parse_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/screens/backtest": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Backtest
+         * @description Event study of a screen (the v1 backtest, same method and log):
+         *     every date it fired, entry next open, forward returns net of costs
+         *     against the same-date Nifty 500 average.
+         */
+        post: operations["backtest_api_v2_screens_backtest_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v2/presets": {
         parameters: {
             query?: never;
@@ -350,7 +393,12 @@ export interface paths {
         /** Cohorts List */
         get: operations["cohorts_list_api_v2_cohorts_get"];
         put?: never;
-        post?: never;
+        /**
+         * Cohort Create
+         * @description Track a screen's matches forward, equal weight (out-of-sample
+         *     evidence; a past `as_of` makes a replay cohort instead).
+         */
+        post: operations["cohort_create_api_v2_cohorts_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -447,53 +495,38 @@ export interface components {
                 [key: string]: unknown;
             } | null;
         };
-        /** BacktestIn */
-        BacktestIn: {
-            /** Spec */
-            spec: {
-                [key: string]: unknown;
-            };
-            /**
-             * Horizons
-             * @default [
-             *       5,
-             *       20,
-             *       60
-             *     ]
-             */
-            horizons: number[];
-            /**
-             * Cooldown
-             * @default 20
-             */
+        /** BacktestOut */
+        BacktestOut: {
+            /** Spec Hash */
+            spec_hash: string;
+            /** English */
+            english: string;
+            /** N Events */
+            n_events: number;
+            /** N Symbols */
+            n_symbols: number;
+            /** Cooldown */
             cooldown: number;
-            /**
-             * Cost Pct
-             * @default 0.3
-             */
+            /** Cost Pct */
             cost_pct: number;
+            /** Horizons */
+            horizons: components["schemas"]["HorizonStats"][];
             /**
-             * Min Turnover Cr
-             * @default 0.5
+             * Timeline
+             * @description events per month
              */
-            min_turnover_cr: number;
+            timeline: components["schemas"]["MonthCount"][];
+            /** Sensitivity */
+            sensitivity: components["schemas"]["SensitivityRow"][];
+            /** Survivorship Note */
+            survivorship_note?: string | null;
             /**
-             * Stride
-             * @default 20
+             * Warnings
+             * @default []
              */
-            stride: number;
-            /**
-             * Min Events
-             * @default 30
-             */
-            min_events: number;
-            /** Hypothesis */
-            hypothesis?: string | null;
-            /**
-             * Sensitivity
-             * @default true
-             */
-            sensitivity: boolean;
+            warnings: string[];
+            /** Elapsed Sec */
+            elapsed_sec?: number | null;
         };
         /** Bar */
         Bar: {
@@ -544,36 +577,6 @@ export interface components {
             spec: {
                 [key: string]: unknown;
             };
-        };
-        /** CohortCreateIn */
-        CohortCreateIn: {
-            /** Spec */
-            spec: {
-                [key: string]: unknown;
-            };
-            /** Symbols */
-            symbols?: string[] | null;
-            /** Positions */
-            positions?: {
-                [key: string]: unknown;
-            }[] | null;
-            /**
-             * Method
-             * @default equal
-             */
-            method: string;
-            /**
-             * Notes
-             * @default
-             */
-            notes: string;
-            /**
-             * Name
-             * @default
-             */
-            name: string;
-            /** As Of */
-            as_of?: string | null;
         };
         /** CohortItem */
         CohortItem: {
@@ -727,6 +730,49 @@ export interface components {
             /** Detail */
             detail?: components["schemas"]["ValidationError"][];
         };
+        /** HorizonStats */
+        HorizonStats: {
+            /** Horizon */
+            horizon: number;
+            /** Count */
+            count: number;
+            /** Insufficient */
+            insufficient: boolean;
+            /**
+             * Event Net Mean
+             * @description average return after costs
+             */
+            event_net_mean?: number | null;
+            /**
+             * Baseline Mean
+             * @description same-date universe average
+             */
+            baseline_mean?: number | null;
+            /** Excess Net Mean */
+            excess_net_mean?: number | null;
+            /** Excess Net Median */
+            excess_net_median?: number | null;
+            /**
+             * Hit Rate
+             * @description share of events beating the baseline, net
+             */
+            hit_rate?: number | null;
+            /**
+             * Ci Lo
+             * @description bootstrap 5th percentile of the mean excess
+             */
+            ci_lo?: number | null;
+            /**
+             * Ci Hi
+             * @description bootstrap 95th percentile
+             */
+            ci_hi?: number | null;
+            /**
+             * Worst5 Mean
+             * @description average of the worst 5% of events
+             */
+            worst5_mean?: number | null;
+        };
         /** IntradayBar */
         IntradayBar: {
             /**
@@ -839,6 +885,13 @@ export interface components {
             members_today: number;
             /** Ever Members */
             ever_members: number;
+        };
+        /** MonthCount */
+        MonthCount: {
+            /** Month */
+            month: string;
+            /** N */
+            n: number;
         };
         /** MoverRow */
         MoverRow: {
@@ -1079,10 +1132,21 @@ export interface components {
             /** Data Version */
             data_version: string;
         };
-        /** ParseIn */
-        ParseIn: {
-            /** Query */
-            query: string;
+        /** ParseOut */
+        ParseOut: {
+            /** Spec */
+            spec: {
+                [key: string]: unknown;
+            };
+            /** English */
+            english: string;
+            /** Spec Hash */
+            spec_hash: string;
+            /**
+             * Assumptions
+             * @description defaults the model filled in beyond what you said
+             */
+            assumptions?: string[];
         };
         /** PooledStrategy */
         PooledStrategy: {
@@ -1265,6 +1329,28 @@ export interface components {
             value: number;
             /** Pct */
             pct: number;
+        };
+        /** SensitivityCell */
+        SensitivityCell: {
+            /** Step */
+            step: number;
+            /** Value */
+            value: number | null;
+            /** Count */
+            count: number;
+            /** Mean Excess Net */
+            mean_excess_net: number | null;
+        };
+        /** SensitivityRow */
+        SensitivityRow: {
+            /** Condition Index */
+            condition_index: number;
+            /** Param */
+            param: string;
+            /** Base Value */
+            base_value: number | null;
+            /** Cells */
+            cells: components["schemas"]["SensitivityCell"][];
         };
         /** SizingIn */
         SizingIn: {
@@ -1789,6 +1875,127 @@ export interface components {
             /** Data Version */
             data_version: string;
         };
+        /** BacktestIn */
+        screener__api_v2__BacktestIn: {
+            /** Spec */
+            spec: {
+                [key: string]: unknown;
+            };
+            /** Horizons */
+            horizons?: number[];
+            /**
+             * Sensitivity
+             * @default true
+             */
+            sensitivity: boolean;
+        };
+        /** CohortCreateIn */
+        screener__api_v2__CohortCreateIn: {
+            /** Spec */
+            spec: {
+                [key: string]: unknown;
+            };
+            /** Symbols */
+            symbols: string[];
+            /**
+             * Name
+             * @default
+             */
+            name: string;
+            /**
+             * As Of
+             * @description a past date makes a replay cohort
+             */
+            as_of?: string | null;
+        };
+        /** ParseIn */
+        screener__api_v2__ParseIn: {
+            /** Text */
+            text: string;
+        };
+        /** BacktestIn */
+        screener__webapp__BacktestIn: {
+            /** Spec */
+            spec: {
+                [key: string]: unknown;
+            };
+            /**
+             * Horizons
+             * @default [
+             *       5,
+             *       20,
+             *       60
+             *     ]
+             */
+            horizons: number[];
+            /**
+             * Cooldown
+             * @default 20
+             */
+            cooldown: number;
+            /**
+             * Cost Pct
+             * @default 0.3
+             */
+            cost_pct: number;
+            /**
+             * Min Turnover Cr
+             * @default 0.5
+             */
+            min_turnover_cr: number;
+            /**
+             * Stride
+             * @default 20
+             */
+            stride: number;
+            /**
+             * Min Events
+             * @default 30
+             */
+            min_events: number;
+            /** Hypothesis */
+            hypothesis?: string | null;
+            /**
+             * Sensitivity
+             * @default true
+             */
+            sensitivity: boolean;
+        };
+        /** CohortCreateIn */
+        screener__webapp__CohortCreateIn: {
+            /** Spec */
+            spec: {
+                [key: string]: unknown;
+            };
+            /** Symbols */
+            symbols?: string[] | null;
+            /** Positions */
+            positions?: {
+                [key: string]: unknown;
+            }[] | null;
+            /**
+             * Method
+             * @default equal
+             */
+            method: string;
+            /**
+             * Notes
+             * @default
+             */
+            notes: string;
+            /**
+             * Name
+             * @default
+             */
+            name: string;
+            /** As Of */
+            as_of?: string | null;
+        };
+        /** ParseIn */
+        screener__webapp__ParseIn: {
+            /** Query */
+            query: string;
+        };
     };
     responses: never;
     parameters: never;
@@ -1880,6 +2087,79 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ValidateOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    parse_text_api_v2_screens_parse_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["screener__api_v2__ParseIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ParseOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description ANTHROPIC_API_KEY not set */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    backtest_api_v2_screens_backtest_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["screener__api_v2__BacktestIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BacktestOut"];
                 };
             };
             /** @description Validation Error */
@@ -2416,6 +2696,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CohortsOut"];
+                };
+            };
+        };
+    };
+    cohort_create_api_v2_cohorts_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["screener__api_v2__CohortCreateIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CohortItem"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

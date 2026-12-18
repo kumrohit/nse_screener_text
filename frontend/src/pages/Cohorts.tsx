@@ -108,7 +108,7 @@ function SummaryTable({ rows, selected, onSelect }: {
   );
 }
 
-function ScreenPooled({ specHash, horizon }: { specHash: string; horizon: number | null }) {
+export function ScreenPooled({ specHash, horizon }: { specHash: string; horizon: number | null }) {
   const [replay, setReplay] = useState(false);
   const q = useQuery({ queryKey: ["screen-tm", specHash, horizon, replay], queryFn: () => fetchScreenTradeMgmt(specHash, horizon, replay) });
   return (

@@ -113,6 +113,93 @@
     }
    }
   },
+  "/api/v2/screens/parse": {
+   "post": {
+    "tags": [
+     "v2"
+    ],
+    "summary": "Parse Text",
+    "description": "Plain English to a screen, via the LLM. Optional: everything else\nworks without an API key (presets, the builder, JSON).",
+    "operationId": "parse_text_api_v2_screens_parse_post",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/screener__api_v2__ParseIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ParseOut"
+        }
+       }
+      }
+     },
+     "503": {
+      "description": "ANTHROPIC_API_KEY not set"
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v2/screens/backtest": {
+   "post": {
+    "tags": [
+     "v2"
+    ],
+    "summary": "Backtest",
+    "description": "Event study of a screen (the v1 backtest, same method and log):\nevery date it fired, entry next open, forward returns net of costs\nagainst the same-date Nifty 500 average.",
+    "operationId": "backtest_api_v2_screens_backtest_post",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/screener__api_v2__BacktestIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/BacktestOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/api/v2/presets": {
    "get": {
     "tags": [
@@ -982,6 +1069,46 @@
       }
      }
     }
+   },
+   "post": {
+    "tags": [
+     "v2"
+    ],
+    "summary": "Cohort Create",
+    "description": "Track a screen's matches forward, equal weight (out-of-sample\nevidence; a past `as_of` makes a replay cohort instead).",
+    "operationId": "cohort_create_api_v2_cohorts_post",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/screener__api_v2__CohortCreateIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/CohortItem"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
    }
   },
   "/api/v2/cohorts/{cohort_id}/trade-management": {
@@ -1318,51 +1445,55 @@
     ],
     "title": "AllocateIn"
    },
-   "BacktestIn": {
+   "BacktestOut": {
     "properties": {
-     "spec": {
-      "additionalProperties": true,
-      "type": "object",
-      "title": "Spec"
+     "spec_hash": {
+      "type": "string",
+      "title": "Spec Hash"
      },
-     "horizons": {
-      "items": {
-       "type": "integer"
-      },
-      "type": "array",
-      "title": "Horizons",
-      "default": [
-       5,
-       20,
-       60
-      ]
+     "english": {
+      "type": "string",
+      "title": "English"
+     },
+     "n_events": {
+      "type": "integer",
+      "title": "N Events"
+     },
+     "n_symbols": {
+      "type": "integer",
+      "title": "N Symbols"
      },
      "cooldown": {
       "type": "integer",
-      "title": "Cooldown",
-      "default": 20
+      "title": "Cooldown"
      },
      "cost_pct": {
       "type": "number",
-      "title": "Cost Pct",
-      "default": 0.3
+      "title": "Cost Pct"
      },
-     "min_turnover_cr": {
-      "type": "number",
-      "title": "Min Turnover Cr",
-      "default": 0.5
+     "horizons": {
+      "items": {
+       "$ref": "#/components/schemas/HorizonStats"
+      },
+      "type": "array",
+      "title": "Horizons"
      },
-     "stride": {
-      "type": "integer",
-      "title": "Stride",
-      "default": 20
+     "timeline": {
+      "items": {
+       "$ref": "#/components/schemas/MonthCount"
+      },
+      "type": "array",
+      "title": "Timeline",
+      "description": "events per month"
      },
-     "min_events": {
-      "type": "integer",
-      "title": "Min Events",
-      "default": 30
+     "sensitivity": {
+      "items": {
+       "$ref": "#/components/schemas/SensitivityRow"
+      },
+      "type": "array",
+      "title": "Sensitivity"
      },
-     "hypothesis": {
+     "survivorship_note": {
       "anyOf": [
        {
         "type": "string"
@@ -1371,19 +1502,41 @@
         "type": "null"
        }
       ],
-      "title": "Hypothesis"
+      "title": "Survivorship Note"
      },
-     "sensitivity": {
-      "type": "boolean",
-      "title": "Sensitivity",
-      "default": true
+     "warnings": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Warnings",
+      "default": []
+     },
+     "elapsed_sec": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Elapsed Sec"
      }
     },
     "type": "object",
     "required": [
-     "spec"
+     "spec_hash",
+     "english",
+     "n_events",
+     "n_symbols",
+     "cooldown",
+     "cost_pct",
+     "horizons",
+     "timeline",
+     "sensitivity"
     ],
-    "title": "BacktestIn"
+    "title": "BacktestOut"
    },
    "Bar": {
     "properties": {
@@ -1521,75 +1674,6 @@
      "spec"
     ],
     "title": "ChartIn"
-   },
-   "CohortCreateIn": {
-    "properties": {
-     "spec": {
-      "additionalProperties": true,
-      "type": "object",
-      "title": "Spec"
-     },
-     "symbols": {
-      "anyOf": [
-       {
-        "items": {
-         "type": "string"
-        },
-        "type": "array"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "title": "Symbols"
-     },
-     "positions": {
-      "anyOf": [
-       {
-        "items": {
-         "additionalProperties": true,
-         "type": "object"
-        },
-        "type": "array"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "title": "Positions"
-     },
-     "method": {
-      "type": "string",
-      "title": "Method",
-      "default": "equal"
-     },
-     "notes": {
-      "type": "string",
-      "title": "Notes",
-      "default": ""
-     },
-     "name": {
-      "type": "string",
-      "title": "Name",
-      "default": ""
-     },
-     "as_of": {
-      "anyOf": [
-       {
-        "type": "string"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "title": "As Of"
-     }
-    },
-    "type": "object",
-    "required": [
-     "spec"
-    ],
-    "title": "CohortCreateIn"
    },
    "CohortItem": {
     "properties": {
@@ -1988,6 +2072,123 @@
     "type": "object",
     "title": "HTTPValidationError"
    },
+   "HorizonStats": {
+    "properties": {
+     "horizon": {
+      "type": "integer",
+      "title": "Horizon"
+     },
+     "count": {
+      "type": "integer",
+      "title": "Count"
+     },
+     "insufficient": {
+      "type": "boolean",
+      "title": "Insufficient"
+     },
+     "event_net_mean": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Event Net Mean",
+      "description": "average return after costs"
+     },
+     "baseline_mean": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Baseline Mean",
+      "description": "same-date universe average"
+     },
+     "excess_net_mean": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Excess Net Mean"
+     },
+     "excess_net_median": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Excess Net Median"
+     },
+     "hit_rate": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Hit Rate",
+      "description": "share of events beating the baseline, net"
+     },
+     "ci_lo": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Ci Lo",
+      "description": "bootstrap 5th percentile of the mean excess"
+     },
+     "ci_hi": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Ci Hi",
+      "description": "bootstrap 95th percentile"
+     },
+     "worst5_mean": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Worst5 Mean",
+      "description": "average of the worst 5% of events"
+     }
+    },
+    "type": "object",
+    "required": [
+     "horizon",
+     "count",
+     "insufficient"
+    ],
+    "title": "HorizonStats"
+   },
    "IntradayBar": {
     "properties": {
      "t": {
@@ -2344,6 +2545,24 @@
      "ever_members"
     ],
     "title": "Membership"
+   },
+   "MonthCount": {
+    "properties": {
+     "month": {
+      "type": "string",
+      "title": "Month"
+     },
+     "n": {
+      "type": "integer",
+      "title": "N"
+     }
+    },
+    "type": "object",
+    "required": [
+     "month",
+     "n"
+    ],
+    "title": "MonthCount"
    },
    "MoverRow": {
     "properties": {
@@ -3039,18 +3258,37 @@
     ],
     "title": "PairsOut"
    },
-   "ParseIn": {
+   "ParseOut": {
     "properties": {
-     "query": {
+     "spec": {
+      "additionalProperties": true,
+      "type": "object",
+      "title": "Spec"
+     },
+     "english": {
       "type": "string",
-      "title": "Query"
+      "title": "English"
+     },
+     "spec_hash": {
+      "type": "string",
+      "title": "Spec Hash"
+     },
+     "assumptions": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Assumptions",
+      "description": "defaults the model filled in beyond what you said"
      }
     },
     "type": "object",
     "required": [
-     "query"
+     "spec",
+     "english",
+     "spec_hash"
     ],
-    "title": "ParseIn"
+    "title": "ParseOut"
    },
    "PooledStrategy": {
     "properties": {
@@ -3568,6 +3806,86 @@
      "pct"
     ],
     "title": "SectorExposure"
+   },
+   "SensitivityCell": {
+    "properties": {
+     "step": {
+      "type": "integer",
+      "title": "Step"
+     },
+     "value": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Value"
+     },
+     "count": {
+      "type": "integer",
+      "title": "Count"
+     },
+     "mean_excess_net": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Mean Excess Net"
+     }
+    },
+    "type": "object",
+    "required": [
+     "step",
+     "value",
+     "count",
+     "mean_excess_net"
+    ],
+    "title": "SensitivityCell"
+   },
+   "SensitivityRow": {
+    "properties": {
+     "condition_index": {
+      "type": "integer",
+      "title": "Condition Index"
+     },
+     "param": {
+      "type": "string",
+      "title": "Param"
+     },
+     "base_value": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Base Value"
+     },
+     "cells": {
+      "items": {
+       "$ref": "#/components/schemas/SensitivityCell"
+      },
+      "type": "array",
+      "title": "Cells"
+     }
+    },
+    "type": "object",
+    "required": [
+     "condition_index",
+     "param",
+     "base_value",
+     "cells"
+    ],
+    "title": "SensitivityRow"
    },
    "SizingIn": {
     "properties": {
@@ -5142,6 +5460,240 @@
      "data_version"
     ],
     "title": "WatchlistOut"
+   },
+   "screener__api_v2__BacktestIn": {
+    "properties": {
+     "spec": {
+      "additionalProperties": true,
+      "type": "object",
+      "title": "Spec"
+     },
+     "horizons": {
+      "items": {
+       "type": "integer"
+      },
+      "type": "array",
+      "maxItems": 6,
+      "minItems": 1,
+      "title": "Horizons"
+     },
+     "sensitivity": {
+      "type": "boolean",
+      "title": "Sensitivity",
+      "default": true
+     }
+    },
+    "type": "object",
+    "required": [
+     "spec"
+    ],
+    "title": "BacktestIn"
+   },
+   "screener__api_v2__CohortCreateIn": {
+    "properties": {
+     "spec": {
+      "additionalProperties": true,
+      "type": "object",
+      "title": "Spec"
+     },
+     "symbols": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "maxItems": 200,
+      "minItems": 1,
+      "title": "Symbols"
+     },
+     "name": {
+      "type": "string",
+      "maxLength": 120,
+      "title": "Name",
+      "default": ""
+     },
+     "as_of": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "As Of",
+      "description": "a past date makes a replay cohort"
+     }
+    },
+    "type": "object",
+    "required": [
+     "spec",
+     "symbols"
+    ],
+    "title": "CohortCreateIn"
+   },
+   "screener__api_v2__ParseIn": {
+    "properties": {
+     "text": {
+      "type": "string",
+      "maxLength": 2000,
+      "minLength": 3,
+      "title": "Text"
+     }
+    },
+    "type": "object",
+    "required": [
+     "text"
+    ],
+    "title": "ParseIn"
+   },
+   "screener__webapp__BacktestIn": {
+    "properties": {
+     "spec": {
+      "additionalProperties": true,
+      "type": "object",
+      "title": "Spec"
+     },
+     "horizons": {
+      "items": {
+       "type": "integer"
+      },
+      "type": "array",
+      "title": "Horizons",
+      "default": [
+       5,
+       20,
+       60
+      ]
+     },
+     "cooldown": {
+      "type": "integer",
+      "title": "Cooldown",
+      "default": 20
+     },
+     "cost_pct": {
+      "type": "number",
+      "title": "Cost Pct",
+      "default": 0.3
+     },
+     "min_turnover_cr": {
+      "type": "number",
+      "title": "Min Turnover Cr",
+      "default": 0.5
+     },
+     "stride": {
+      "type": "integer",
+      "title": "Stride",
+      "default": 20
+     },
+     "min_events": {
+      "type": "integer",
+      "title": "Min Events",
+      "default": 30
+     },
+     "hypothesis": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Hypothesis"
+     },
+     "sensitivity": {
+      "type": "boolean",
+      "title": "Sensitivity",
+      "default": true
+     }
+    },
+    "type": "object",
+    "required": [
+     "spec"
+    ],
+    "title": "BacktestIn"
+   },
+   "screener__webapp__CohortCreateIn": {
+    "properties": {
+     "spec": {
+      "additionalProperties": true,
+      "type": "object",
+      "title": "Spec"
+     },
+     "symbols": {
+      "anyOf": [
+       {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Symbols"
+     },
+     "positions": {
+      "anyOf": [
+       {
+        "items": {
+         "additionalProperties": true,
+         "type": "object"
+        },
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Positions"
+     },
+     "method": {
+      "type": "string",
+      "title": "Method",
+      "default": "equal"
+     },
+     "notes": {
+      "type": "string",
+      "title": "Notes",
+      "default": ""
+     },
+     "name": {
+      "type": "string",
+      "title": "Name",
+      "default": ""
+     },
+     "as_of": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "As Of"
+     }
+    },
+    "type": "object",
+    "required": [
+     "spec"
+    ],
+    "title": "CohortCreateIn"
+   },
+   "screener__webapp__ParseIn": {
+    "properties": {
+     "query": {
+      "type": "string",
+      "title": "Query"
+     }
+    },
+    "type": "object",
+    "required": [
+     "query"
+    ],
+    "title": "ParseIn"
    }
   }
  }

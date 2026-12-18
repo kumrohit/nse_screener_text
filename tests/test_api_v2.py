@@ -213,3 +213,41 @@ def test_pair_detail_and_export(monkeypatch):
 def test_pairs_in_demo_mode_explain_instead_of_500():
     r = client.get("/api/v2/pairs")
     assert r.status_code == 409 and "backfill" in r.json()["detail"]
+
+
+# ---------------------------------------------------------------- screens page parity
+def test_parse_needs_a_key_and_returns_a_checked_spec(monkeypatch):
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    r = client.post("/api/v2/screens/parse", json={"text": "above the 50 ema"})
+    assert r.status_code == 503 and "ANTHROPIC_API_KEY" in r.json()["detail"][0]
+    from screener import parser
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "x")
+    monkeypatch.setattr(parser, "parse_with_assumptions", lambda t: (SPEC, ["logic AND"]))
+    j = client.post("/api/v2/screens/parse", json={"text": "above the 50 ema"}).json()
+    assert j["spec_hash"] == dsl.spec_hash(j["spec"]) and j["assumptions"] == ["logic AND"]
+    monkeypatch.setattr(parser, "parse_with_assumptions",
+                        lambda t: ({"conditions": [{"type": "nope"}]}, []))
+    assert client.post("/api/v2/screens/parse", json={"text": "gibberish"}).status_code == 422
+
+
+def test_backtest_v2_is_typed_and_matches_v1():
+    from screener import presets
+    spec = presets.active_presets()[0]["spec"]
+    v2 = client.post("/api/v2/screens/backtest", json={"spec": spec, "horizons": [20, 5]}).json()
+    v1 = client.post("/api/backtest", json={"spec": spec, "horizons": [5, 20]}).json()
+    assert [h["horizon"] for h in v2["horizons"]] == [5, 20]
+    assert v2["n_events"] == v1["n_events_total"]
+    assert v2["horizons"][1]["excess_net_mean"] == v1["horizons"]["20"]["excess_net"]["mean"]
+    assert sum(t["n"] for t in v2["timeline"]) == v1["n_events_total"]
+    bad = client.post("/api/v2/screens/backtest", json={"spec": {"conditions": []}})
+    assert bad.status_code == 422
+
+
+def test_cohort_create_from_the_screens_page(tmp_path, monkeypatch):
+    from screener import config
+    monkeypatch.setattr(config, "DATA_DIR", tmp_path)
+    r = client.post("/api/v2/cohorts", json={"spec": SPEC, "symbols": ["pullbk", "STEADY"], "name": "test"})
+    assert r.status_code == 200, r.text
+    j = r.json()
+    assert j["n_symbols"] == 2 and j["spec_hash"] == dsl.spec_hash(SPEC) and j["mode"] == "forward"
+    assert client.post("/api/v2/cohorts", json={"spec": SPEC, "symbols": []}).status_code == 422
