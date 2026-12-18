@@ -272,6 +272,68 @@ Seaton, Smith & Thomas, "Breaking into the blackbox" (J. Asset Management
 exit. So a rule only earns its place if it beats Hold across many forward
 cohorts, net of costs.
 
+### Telegram bot
+
+Alerts and quick lookups on your phone. The bot runs on your computer and
+only makes outgoing connections to Telegram (long polling): no webhook, no
+open port. It answers linked chats only, never places orders and holds no
+broker credentials. Messages pass through Telegram's servers, so
+`/settings privacy on` hides rupee amounts.
+
+One-time setup:
+
+```bash
+python3.12 -m pip install -r requirements.txt    # adds matplotlib for charts
+python3.12 -m screener.cli bot-setup             # paste the token from @BotFather
+python3.12 -m screener.bot                       # leave running
+# in Telegram, send the bot:  /start <code printed by bot-setup>
+python3.12 -m screener.cli bot-test              # checks delivery
+```
+
+The token is saved to `.env` (git-ignored, readable only by you);
+`TELEGRAM_BOT_TOKEN` in the environment overrides it. Linked chats, alert
+state and the sent log live in `data/notify/` (git-ignored).
+
+What it sends (weekdays, IST, all on end-of-day data):
+
+- **19:40, evening**: runs the data update (as `screener.cli update`, then
+  `backup`), then the digest: index move and breadth, each followed
+  screen's match count with what's new and dropped, watchlist (stops hit,
+  names within 1 ATR of their stop, names that no longer meet their screen),
+  pairs beyond ±2, filings on watched names, the day's stock-specific
+  moves. Separate alerts for new screen matches, stop hit / near stop /
+  screen broken, new pair signals and exits, and high-importance filings
+  on watched names. A failed update or stale data is a system alert.
+- **08:45, pre-market brief**: watchlist sorted by distance to the stop,
+  and board meetings / results / ex-dates on your names today and ahead.
+
+Each alert is sent once (dedupe log). Alerts that fall in quiet hours
+(22:00–07:00) wait until they end; system alerts don't. If the computer
+was off at 19:40, the digest goes out when the bot next starts, marked
+late. Followed screens default to your three most-run; `/follow` and
+`/unfollow` pin your own.
+
+Commands: `/today`, `/brief`, `/screens`, `/run 1`, `/ask <plain English>`
+(shows how it read the query, then a Run button; needs `ANTHROPIC_API_KEY`),
+`/chart SYMBOL`, `/why SYMBOL 1`, `/watch SYMBOL [stop]`, `/unwatch`,
+`/watchlist`, `/size SYMBOL [capital]` (1% risk, Zerodha costs; `5L` and
+`2cr` work), `/pairs`, `/follow`, `/unfollow`, `/mute RELIANCE 3d` ·
+`/mute screen 2 1w` · `/mute pairs 1d` · `... off`, `/settings` (privacy,
+quiet hours, digest/brief times, capital, update on/off, each alert type
+on/off), `/status`, `/update`. Alerts carry Chart, Watch, Size and Mute
+buttons.
+
+`python3.12 -m screener.cli notify --dry-run` prints tonight's digest and
+alerts without sending anything.
+
+To keep it running in the background (starts at login, restarts if it
+stops): `zsh scripts/install_bot.sh`. Like the daily-update job, this
+needs the project outside Downloads, Desktop and Documents, which macOS
+doesn't let background services read; until then, run the bot in a
+terminal. Because the bot runs the update itself, the separate daily-update
+job becomes optional (both together are safe: the data lock makes the
+second wait).
+
 ### Development checks
 
 `pytest` (the same suite CI runs on the locked versions, the newest

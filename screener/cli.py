@@ -387,6 +387,70 @@ def cmd_events_refresh(args) -> None:
               f"{df['date'].min().date()} → {df['date'].max().date()}")
 
 
+def cmd_bot_setup(args) -> None:
+    """Save the Telegram bot token (to the git-ignored .env) and print a
+    one-time code to link your chat: send `/start <code>` to the bot."""
+    import getpass
+    from . import notify, telegram_api
+    token = args.token or notify.bot_token()
+    if not token or args.new_token:
+        print("Create a bot: open Telegram, message @BotFather, send /newbot,\n"
+              "pick a name, and paste the token it gives you here.")
+        token = getpass.getpass("Bot token (hidden): ").strip()
+    me = telegram_api.Telegram(token).get_me()        # fails loudly on a bad token
+    if token != notify.bot_token():
+        path = notify.save_token(token)
+        print(f"Saved token to {path} (git-ignored, readable only by you)")
+    code = notify.new_link_code()
+    linked = notify.chat_ids(notify.load_settings())
+    print(f"Bot: @{me.get('username')}  ·  linked chats: {len(linked)}")
+    print(f"\nIn Telegram, open https://t.me/{me.get('username')} and send:\n\n"
+          f"    /start {code}\n\n(valid {notify.LINK_CODE_MINUTES} minutes). "
+          "If the bot isn't running yet, start it in another terminal:\n"
+          "    python3.12 -m screener.bot")
+
+
+def cmd_bot_test(args) -> None:
+    """Send a test message to every linked chat."""
+    from . import notify, telegram_api
+    token = notify.bot_token()
+    if not token:
+        raise SystemExit("No token yet: run bot-setup first.")
+    chats = notify.chat_ids(notify.load_settings())
+    if not chats:
+        raise SystemExit("No chat linked yet: run bot-setup and send the /start code.")
+    tg = telegram_api.Telegram(token)
+    for c in chats:
+        tg.send_text(c, "✅ Test from nse_screener. Alerts will arrive here.")
+    print(f"Sent to {len(chats)} chat(s).")
+
+
+def cmd_notify(args) -> None:
+    """Build the evening digest now. --dry-run prints it (and the alerts)
+    without sending or recording anything."""
+    from . import bot as bot_mod, notify, telegram_api
+    s = notify.load_settings()
+    if args.dry_run:
+        snap = notify.snapshot(s)
+        text, alerts, _ = notify.evening(snap, notify.load_state(), s)
+        import html as _h
+        import re as _re
+        plain = lambda t: _h.unescape(_re.sub(r"<[^>]+>", "", t))  # noqa: E731
+        print(plain(text))
+        for a in alerts:
+            print(f"\n--- alert [{a.kind}] {a.key}\n{plain(a.text)}")
+        return
+    token = notify.bot_token()
+    if not token or not notify.chat_ids(s):
+        raise SystemExit("Bot not set up: run bot-setup first.")
+    b = bot_mod.Bot(telegram_api.Telegram(token))
+    if not args.update:
+        s["run_update"] = False
+        b.settings = lambda: s                         # this run only
+    b.evening_job()
+    print("Digest sent.")
+
+
 def cmd_intraday_sync(args) -> None:
     """Refresh cached intraday bars (provider: config.INTRADAY_PROVIDER)."""
     from . import intraday, universe as universe_mod
@@ -1131,6 +1195,16 @@ def main() -> None:
     it.add_argument("--symbols", help="comma list (default: the universe)")
     it.add_argument("--universe", default="nifty500")
     it.set_defaults(func=cmd_intraday_sync)
+    bs = sub.add_parser("bot-setup", help="Telegram bot: save the token, print a link code")
+    bs.add_argument("--token", help="bot token (else prompted, hidden)")
+    bs.add_argument("--new-token", action="store_true", help="replace the saved token")
+    bs.set_defaults(func=cmd_bot_setup)
+    bt = sub.add_parser("bot-test", help="Telegram bot: send a test message")
+    bt.set_defaults(func=cmd_bot_test)
+    nt = sub.add_parser("notify", help="evening digest + alerts now (Telegram)")
+    nt.add_argument("--dry-run", action="store_true", help="print, don't send or record")
+    nt.add_argument("--update", action="store_true", help="run the data update first")
+    nt.set_defaults(func=cmd_notify)
     cf = sub.add_parser("corp-factor",
                         help="Phase 1: set price factors for demergers by hand")
     cf.add_argument("action", choices=["list", "set", "remove"], nargs="?",

@@ -11,5 +11,6 @@ fastapi>=0.110
 uvicorn>=0.29
 pydantic>=2.6
 pdfplumber>=0.11      # Phase 1: index press releases (membership)
+matplotlib>=3.8       # Telegram bot chart images
 pytest>=8.0
 ruff>=0.6

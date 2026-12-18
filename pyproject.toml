@@ -17,6 +17,7 @@ dependencies = [
   "uvicorn>=0.29",
   "pydantic>=2.6",
   "pdfplumber>=0.11",
+  "matplotlib>=3.8",
 ]
 
 [project.optional-dependencies]

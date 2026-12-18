@@ -64,3 +64,5 @@ frontend/tsconfig.tsbuildinfo
 # fetched/derived data (events store, intraday bar cache)
 data/events/
 data/intraday/
+# Telegram bot: linked chat ids, alert state, sent log (token is in .env)
+data/notify/
