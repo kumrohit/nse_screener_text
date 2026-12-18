@@ -209,8 +209,10 @@ explain) and your watchlist's upcoming and recent events.
   never stops the others or the update.
 - **Unusual moves** are computed from the panels: the day's return minus
   the sector's median return (or beta x the index for sectors with fewer
-  than 5 stocks), flagged at 3 of its own 60-day standard deviations and
-  2%, or volume 4x its 50-day median. Each is linked to anything filed
+  than 5 stocks), flagged when it is at least 2% and either 3 of its own
+  60-day standard deviations or on 6x its 50-day median volume (tuned on
+  2026 data: about 13 stocks a day, a third with a filing that day or the
+  day before, against 17% on calm days). Each is linked to anything filed
   that day or the trading day before (amber arrows on the daily chart).
 
 The drawer's **1D / 5D / 1M / 1Y** tabs show intraday candles with volume

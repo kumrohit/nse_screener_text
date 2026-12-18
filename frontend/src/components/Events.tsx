@@ -9,6 +9,8 @@ const LABEL: Record<string, string> = {
   orders: "Order", fund_raising: "Fund raising", pledge: "Pledge", buyback: "Buyback",
   corporate_action: "Corp. action", board_meeting: "Board meeting", guidance: "Update",
   deal: "Deal", insider_buy: "Insider buy", insider_sell: "Insider sell", fno_ban: "F&O ban",
+  stake_change: "Stake change", operations: "Operations", press_release: "Press release",
+  presentation: "Presentation", agreement: "Agreement",
   noise: "Routine", other: "Filing",
 };
 
@@ -85,11 +87,11 @@ export function EventsPanel({ symbol }: { symbol: string }) {
           : <p className="text-xs text-muted">Nothing scheduled in the next 60 days.</p>}
       </div>
       <div>
-        <h4 className="mb-1 text-[10px] uppercase tracking-wide text-faint" title="Days the stock moved far more than its sector (or beta × index) explains, or traded 4× its usual volume">
+        <h4 className="mb-1 text-[10px] uppercase tracking-wide text-faint" title="Days the stock moved at least 2% beyond its sector (or beta × index), and either 3σ of its usual gap or on 6× its usual volume">
           Unusual moves · last 6 months
         </h4>
         {d.moves.length ? <ul className="divide-y divide-line/60">{d.moves.map((m) => <MoveLine key={m.date} m={m} byUid={byUid} />)}</ul>
-          : <p className="text-xs text-muted">None: every day was within 3σ of what its sector did, on normal volume.</p>}
+          : <p className="text-xs text-muted">None in the last 6 months: no day moved 2%+ beyond its sector with a 3σ move or 6× volume.</p>}
       </div>
       <div>
         <h4 className="mb-1 text-[10px] uppercase tracking-wide text-faint">Filings, deals and insider trades · last 6 months</h4>

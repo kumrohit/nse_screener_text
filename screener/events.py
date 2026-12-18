@@ -23,7 +23,8 @@ Two halves:
    daily return minus its sector's median return that day (or minus
    beta x the benchmark when the sector is too small), scaled by that
    abnormal return's own trailing 60-day volatility; and volume against
-   its 50-day median. A day is flagged at |z| >= 3 or volume >= 4x, and
+   its 50-day median. A day is flagged when the abnormal return is at
+   least 2% and either |z| >= 3 or volume >= 6x, and
    linked to any event filed that day or the trading day before (most
    filings land after the close).
 
@@ -54,7 +55,11 @@ IMPORTANCE = ("high", "medium", "low")
 WINDOW_DAYS = 30            # NSE date-range queries are chunked to this
 MOVE_Z = 3.0                # |abnormal return| in its own trailing sds
 MOVE_MIN_ABS = 0.02         # ... and at least 2% abnormal
-VOLUME_SPIKE = 4.0          # volume / 50-day median
+VOLUME_SPIKE = 6.0          # volume / 50-day median, with the same 2% abnormal move
+# Tuned 2026-12-18 on Jan-Dec 2026 Nifty 500 data: z >= 3 and 2% alone
+# flags a median 8 stocks a day, 38% of them with a medium/high filing
+# that day or the day before (17% on calm days); volume >= 4x on its own
+# added 4,352 flags at a 30% filing rate and tripled the noise.
 ABN_WINDOW = 60
 MIN_SECTOR = 5              # sector median needs this many stocks that day
 
@@ -79,67 +84,168 @@ def status_path():
 
 
 # ------------------------------------------------------------------ classification
-# (category, importance, pattern) — first match wins, so order matters:
-# specific, price-moving categories before broad ones, noise last.
-_RULES: list[tuple[str, str, re.Pattern]] = [(c, i, re.compile(p, re.I)) for c, i, p in [
-    ("regulatory", "high", r"penalt|show[- ]cause|sebi (?:order|adjudicat)|"
-     r"enforcement|search (?:and|&) seizure|raid|investigat|fraud|forensic|"
-     r"tax demand|demand notice|gst (?:order|notice|demand)|income[- ]tax (?:order|demand)|"
-     r"litigation|court order|arbitra"),
-    ("default", "high", r"default|insolven|\bnclt\b|\bibc\b|cirp|winding up|"
-     r"delay in (?:payment|servicing)|non[- ]payment"),
-    ("disruption", "high", r"\bfire\b|explosion|accident|shut ?down|strike|"
-     r"lock[- ]?out|cyber|ransomware|outage|force majeure|suspension of (?:operations|production)"),
-    ("results", "high", r"financial results?|quarterly results?|audited|"
-     r"unaudited|integrated filing \(financial\)"),
-    ("rating", "high", r"credit rating|rating(?:s)? (?:action|revis|reaffirm|"
-     r"upgrade|downgrade)|\b(?:crisil|icra|care ratings|india ratings|"
-     r"brickwork|acuite)\b"),
-    ("m&a", "high", r"acqui|amalgamat|merger|demerger|scheme of arrangement|"
-     r"takeover|open offer|divest|stake sale|slump sale|joint venture"),
-    ("management", "high", r"resignation of (?:the )?(?:statutory )?auditor|"
-     r"resignation.*(?:chief executive|ceo|chief financial|cfo|"
-     r"managing director|\bmd\b|whole[- ]time director)"),
-    ("buyback", "high", r"buy[- ]?back"),
-    ("orders", "medium", r"\border(?:s)? (?:win|received|bagged|worth)|"
-     r"bag(?:s|ged)? .*order|award(?:ed)? .*(?:contract|order)|"
-     r"letter of (?:award|intent)|\bloa\b|\bloi\b|contract (?:win|award)"),
+# Classification v2 (2026-12-18, after the first year of real filings).
+# NSE files every announcement under its own subject taxonomy ("Credit
+# Rating- Revision", "Bagging/Receiving of orders/contracts", "Trading
+# Window", ...), so the subject decides first. Only generic subjects
+# ("Updates", "Press Release", "Outcome of Board Meeting", ...) fall
+# through to the summary text. Rules: (category, importance, pattern);
+# first match wins.
+CLASSIFIER_VERSION = 2
+
+def _rules(rows):
+    return [(c, i, re.compile(p, re.I)) for c, i, p in rows]
+
+
+# routine filings, decided on the subject alone whatever the summary says
+_NOISE_TITLES = re.compile(
+    r"trading window|newspaper|certificate under sebi|regulation 74|"
+    r"monitoring agency|statement of deviation|shareholders? meeting|"
+    r"esop|esos|esps|analysts?/institutional|investor meet|con\. ?call|"
+    r"committee meeting|amendment to (?:aoa|moa)|compliance certificate|"
+    r"loss of share certificate|duplicate share|record date for|"
+    r"closure of trading window|change of (?:name|address)|"
+    r"intimation of (?:agm|egm)|postal ballot|book closure|"
+    r"copy of (?:annual report|notice)|annual report|integrated filing.*governance|"
+    r"reconciliation of share capital|shareholding pattern|"
+    r"spurt in volume|price movement|clarification|news verification|"
+    r"rumou?r verification|structural digital database|options to purchase|"
+    r"corrigendum|address change|name change|registrar|^incorporation", re.I)
+
+# subjects too generic to classify on their own
+_GENERIC_TITLES = re.compile(
+    r"^(?:general )?updates?$|^press release|^outcome of board meeting|"
+    r"^board meeting|^disclosure of material issue|^others?$|^agreements?$",
+    re.I)
+
+_TITLE_RULES = _rules([
+    ("results", "high", r"integrated filing.*financial|^financial results|"
+     r"^(?:audited|unaudited) (?:financial )?results"),
+    ("rating", "high", r"credit rating.*revision|rating.*(?:upgrade|downgrade)"),
+    ("rating", "medium", r"credit rating"),
+    ("m&a", "high", r"amalgamation|merger|scheme of arrangement|open offer|"
+     r"demerger|delisting"),
+    ("m&a", "medium", r"^acquisition|sale or disposal|other restructuring|"
+     r"slump sale|joint venture|diversification|disinvestment"),
+    ("agreement", "medium", r"strategic, technical|tie[- ]?up|collaboration"),
+    ("stake_change", "medium", r"sebi takeover|substantial acquisition"),
+    ("default", "high", r"insolvency|defaults? on payment|delay.*payment of "
+     r"(?:interest|principal)|winding up"),
+    ("regulatory", "high", r"fraud|arrest|forensic audit|\bsearch\b|\braid\b"),
+    ("regulatory", "medium", r"action\(?s?\)? (?:taken|initiated)|orders passed|"
+     r"pendency of litigation|penalt|delay.*fines|key licen[cs]es|"
+     r"regulatory approvals"),
+    ("management", "high", r"resignation of (?:the )?statutory auditor"),
+    ("management", "medium", r"resignation|cessation|change in management|"
+     r"change in director|change in auditors|appointment|retirement|"
+     r"change in (?:company secretary|kmp)|demise"),
+    ("orders", "medium", r"bagging|receiving of orders|awarding of order|"
+     r"order(?:s)? (?:received|win)"),
+    ("operations", "medium", r"capacity addition|commencement of commercial|"
+     r"commencement of (?:production|operations)|new product|launch"),
+    ("disruption", "high", r"strike|lockout|disturbance|disruption of operations|"
+     r"closure of operations|suspension of operations"),
+    ("buyback", "high", r"buy ?back"),
     ("fund_raising", "medium", r"\bqip\b|qualified institution|preferential|"
-     r"rights issue|fund[- ]?rais|warrants?|non[- ]convertible|\bncds?\b|"
-     r"debentures?|commercial paper|issue of (?:equity|securities)"),
+     r"rights issue|fund ?rais|issue of securities"),
+    ("fund_raising", "low", r"allotment of securities"),
+    ("pledge", "medium", r"pledge|encumbrance"),
+    ("corporate_action", "medium", r"dividend|bonus|split|sub-division"),
+    ("presentation", "low", r"investor presentation"),
+])
+
+# summary-text rules, used for generic subjects
+_DETAIL_RULES = _rules([
+    ("regulatory", "high", r"penalt|show[- ]cause|sebi (?:order|adjudicat)|"
+     r"enforcement directorate|search (?:and|&) seizure|raid|fraud|forensic|"
+     r"tax demand|demand (?:notice|order)"),
+    ("default", "high", r"default|insolven|\bnclt\b|\bcirp\b|winding up"),
+    ("disruption", "high", r"\bfire\b|explosion|accident|shut ?down|strike|"
+     r"lock[- ]?out|cyber|ransomware|outage|force majeure"),
+    ("results", "high", r"financial results?|quarterly results?|audited|"
+     r"unaudited"),
+    ("rating", "high", r"rating.*(?:upgrade|downgrade|revis)|"
+     r"(?:upgrade|downgrade)d?.*rating"),
+    ("rating", "medium", r"credit rating|rating(?:s)? (?:action|reaffirm)"),
+    ("m&a", "high", r"amalgamat|merger|demerger|scheme of arrangement|"
+     r"open offer"),
+    ("m&a", "medium", r"acqui|divest|stake sale|slump sale|joint venture"),
+    ("management", "high", r"resignation.*(?:statutory auditor|chief executive|"
+     r"\bceo\b|chief financial|\bcfo\b|managing director)"),
+    ("buyback", "high", r"buy[- ]?back"),
+    ("orders", "medium", r"\border|contract|letter of (?:award|intent)|"
+     r"\bloa\b|\bloi\b|bagged|secured"),
+    ("fund_raising", "medium", r"\bqip\b|preferential|rights issue|fund ?rais|"
+     r"warrants?|non[- ]convertible|\bncds?\b|debentures?"),
     ("pledge", "medium", r"pledge|encumbranc"),
-    ("management", "medium", r"resignation|cessation|change in (?:kmp|"
-     r"management|directorate)|appointment of .*(?:ceo|cfo|managing director|"
-     r"chief executive|chief financial)"),
-    ("corporate_action", "medium", r"bonus|split|sub[- ]division|"
-     r"record date|dividend"),
-    ("board_meeting", "medium", r"board meeting|outcome of (?:the )?board"),
     ("guidance", "medium", r"business update|operational update|"
-     r"production (?:update|numbers)|sales (?:update|numbers)|guidance"),
-    ("noise", "low", r"trading window|newspaper|certificate under|"
-     r"regulation 74|loss of share certificate|duplicate share|"
-     r"esop|esos|\besps\b|analyst|investor(?:s)? meet|institutional investor|"
-     r"con(?:ference)? ?call|earnings call|transcript|recording|"
-     r"compliance certificate|\bxbrl\b|change of (?:name|address)|"
-     r"shareholders? meeting|\bagm\b|\begm\b|postal ballot|"
-     r"general updates?|clarification"),
-]]
+     r"production (?:update|numbers)|sales (?:update|numbers)|guidance|"
+     r"(?:interest|lending|deposit) rates?|\bmclr\b"),
+    ("operations", "medium", r"capacity|commission(?:ed|ing)|commercial "
+     r"production|launch"),
+    ("management", "medium", r"resignation|cessation|appointment"),
+    ("corporate_action", "medium", r"dividend|bonus|split|record date"),
+])
+
+# what a generic subject means when its summary matches nothing
+_GENERIC_FALLBACK = _rules([
+    ("press_release", "medium", r"^press release"),
+    ("board_meeting", "medium", r"board meeting"),
+    ("agreement", "low", r"agreement"),
+])
 
 
 def classify(title: str, detail: str = "") -> tuple[str, str]:
-    """(category, importance) of a filing from its subject line, falling
-    back to its summary text. Unknown filings are ('other', 'low')."""
-    both = f"{title or ''} {detail or ''}"
-    for text in (title or "", detail or ""):
-        for category, importance, rx in _RULES:
-            if rx.search(text):
-                # a rating that only reaffirms is worth knowing, not acting on
-                if category == "rating" and re.search(r"reaffirm", both, re.I) \
-                        and not re.search(r"upgrad|downgrad|watch|negative|"
-                                          r"positive", both, re.I):
-                    return category, "medium"
+    """(category, importance) of a filing. NSE's own subject decides
+    unless it's generic; routine subjects are noise whatever the
+    summary says. Unknown filings are ('other', 'low')."""
+    title = (title or "").strip()
+    detail = detail or ""
+    if _NOISE_TITLES.search(title):
+        return "noise", "low"
+    if not _GENERIC_TITLES.search(title):
+        for category, importance, rx in _TITLE_RULES:
+            if rx.search(title):
+                if category == "rating":
+                    return _rating(title, detail, importance)
                 return category, importance
+    # generic subject (or an unmapped one): read the summary
+    text = detail if _GENERIC_TITLES.search(title) else f"{title} {detail}"
+    for category, importance, rx in _DETAIL_RULES:
+        if rx.search(text):
+            if category == "rating":
+                return _rating(title, detail, importance)
+            return category, importance
+    for category, importance, rx in _GENERIC_FALLBACK:
+        if rx.search(title):
+            return category, importance
+    if re.search(r"general updates?", title, re.I):
+        return "noise", "low"
     return "other", "low"
+
+
+def _rating(title: str, detail: str, importance: str) -> tuple[str, str]:
+    both = f"{title} {detail}"
+    if re.search(r"upgrad|downgrad|revis|watch|negative|positive", both, re.I) \
+            and not re.search(r"outlook.*stable.*reaffirm", both, re.I):
+        return "rating", "high"
+    return "rating", "medium"
+
+
+def classify_frame(df: pd.DataFrame) -> pd.DataFrame:
+    """Re-classify announcement rows in bulk (each distinct subject and
+    summary pair once)."""
+    ann = df["source"] == "announcement"
+    if not ann.any():
+        return df
+    pairs = df.loc[ann, ["title", "detail"]].fillna("")
+    uniq = pairs.drop_duplicates()
+    labels = {(t, d): classify(t, d) for t, d in uniq.itertuples(index=False)}
+    out = [labels[(t, d)] for t, d in pairs.itertuples(index=False)]
+    df = df.copy()
+    df.loc[ann, "category"] = [c for c, _ in out]
+    df.loc[ann, "importance"] = [i for _, i in out]
+    return df
 
 
 _CALENDAR_IMPORTANCE = [
@@ -255,17 +361,65 @@ def parse_calendar(payload, fetched_at: str) -> pd.DataFrame:
     return _frame(rows)
 
 
-def parse_deals(csv_text: str, kind: str, fetched_at: str) -> pd.DataFrame:
-    """NSE's bulk/block deal CSV: Date, Symbol, Security Name, Client
-    Name, Buy / Sell, Quantity Traded, Trade Price / Wght. Avg. Price,
-    Remarks (header spacing varies, so spaces are stripped first)."""
+class UnexpectedResponse(RuntimeError):
+    """NSE answered, but not with the data asked for (an HTML page, an
+    error object): reported per source instead of counting as 0 rows."""
+
+
+_DEAL_KEYS = {"date": ("BD_DT_DATE", "date", "Date", "mTIMESTAMP"),
+              "symbol": ("BD_SYMBOL", "symbol", "Symbol"),
+              "clientname": ("BD_CLIENT_NAME", "clientName", "Client Name"),
+              "buy": ("BD_BUY_SELL", "buySell", "Buy / Sell"),
+              "quantity": ("BD_QTY_TRD", "qty", "Quantity Traded"),
+              "trade": ("BD_TP_WATP", "watp", "Trade Price / Wght. Avg. Price")}
+
+
+def parse_deals(text, kind: str, fetched_at: str) -> pd.DataFrame:
+    """NSE's bulk/block deals, as JSON ({"data": [{BD_DT_DATE, BD_SYMBOL,
+    BD_CLIENT_NAME, BD_BUY_SELL, BD_QTY_TRD, BD_TP_WATP, ...}]}) or as
+    the CSV download (Date, Symbol, Security Name, Client Name, Buy /
+    Sell, Quantity Traded, Trade Price / Wght. Avg. Price, Remarks).
+    Raises UnexpectedResponse for anything else, so a blocked request
+    shows up as an error rather than as a quiet day."""
+    body = ""
+    if isinstance(text, (dict, list)):
+        payload = text
+    else:
+        body = (text or "").lstrip("﻿").strip()
+        if not body:
+            return _frame([])
+        payload = None
+        if body[:1] in "[{":
+            try:
+                payload = json.loads(body)
+            except ValueError as exc:
+                raise UnexpectedResponse(f"unreadable JSON: {body[:120]!r}") from exc
+    if payload is not None:
+        recs = _records(payload)
+        if not recs and isinstance(payload, dict) and payload and "data" not in payload:
+            raise UnexpectedResponse(f"no deal data in {str(payload)[:120]!r}")
+        if not recs:
+            return _frame([])
+        raw = pd.DataFrame([{k: _first(r, *keys) for k, keys in _DEAL_KEYS.items()}
+                            for r in recs])
+        return _deal_rows(raw, {k: k for k in _DEAL_KEYS}, kind, fetched_at)
+    if body.lower().startswith(("<!doctype", "<html")):
+        raise UnexpectedResponse(f"an HTML page, not deals: {body[:120]!r}")
     try:
-        raw = pd.read_csv(io.StringIO(csv_text.lstrip("﻿")), dtype=str)
-    except (pd.errors.EmptyDataError, pd.errors.ParserError):
-        return _frame([])
+        raw = pd.read_csv(io.StringIO(body), dtype=str)
+    except (pd.errors.EmptyDataError, pd.errors.ParserError) as exc:
+        raise UnexpectedResponse(f"unreadable CSV: {body[:120]!r}") from exc
     raw.columns = [re.sub(r"[\s\"]", "", c).lower() for c in raw.columns]
     col = {k: next((c for c in raw.columns if c.startswith(k)), None) for k in
            ("date", "symbol", "clientname", "buy", "quantity", "trade")}
+    if not len(raw):
+        return _frame([])
+    if col["date"] is None or col["symbol"] is None:
+        raise UnexpectedResponse(f"CSV without date/symbol columns: {list(raw.columns)[:6]}")
+    return _deal_rows(raw, col, kind, fetched_at)
+
+
+def _deal_rows(raw: pd.DataFrame, col: dict, kind: str, fetched_at: str) -> pd.DataFrame:
     rows = []
     label = "Bulk deal" if kind == "bulk_deal" else "Block deal"
     for _, r in raw.iterrows():
@@ -368,10 +522,12 @@ class NSEClient:
             pass
         self._warm = True
 
-    def get(self, url: str, params: dict | None = None, as_json: bool = True):
+    def get(self, url: str, params: dict | None = None, as_json: bool = True,
+            referer: str | None = None):
         self._warm_up()
+        headers = {**_HEADERS, **({"Referer": referer} if referer else {})}
         for attempt in range(2):
-            resp = self.s.get(url, params=params, headers=_HEADERS, timeout=30)
+            resp = self.s.get(url, params=params, headers=headers, timeout=30)
             if resp.status_code in (401, 403) and attempt == 0:
                 self._warm = False          # stale cookies: warm up again
                 self._warm_up()
@@ -429,8 +585,10 @@ def fetch_source(source: str, start: dt.date, end: dt.date,
             option = "bulk_deals" if source == "bulk_deal" else "block_deals"
             frames.append(parse_deals(client.get(
                 f"{API}/historicalOR/bulk-block-short-deals",
-                {"optionType": option, "from": _dmy(a), "to": _dmy(b),
-                 "csv": "true"}, as_json=False), source, now))
+                {"optionType": option, "from": _dmy(a), "to": _dmy(b)},
+                as_json=False,
+                referer="https://www.nseindia.com/report-detail/"
+                        "display-bulk-and-block-deals"), source, now))
         elif source == "insider":
             frames.append(parse_insider(client.get(
                 f"{API}/corporates-pit",
@@ -446,11 +604,24 @@ SOURCES = ("announcement", "calendar", "bulk_deal", "block_deal", "insider",
 
 
 # ------------------------------------------------------------------ store
+def _reclassify_if_stale(df: pd.DataFrame) -> pd.DataFrame:
+    """Rows filed under an older classifier get the current rules once
+    (and are saved), so a rule fix never needs a refetch."""
+    status = read_status()
+    if status.get("_classifier") == CLASSIFIER_VERSION or df.empty:
+        return df
+    df = classify_frame(df)
+    storage.write_parquet_atomic(df, store_path(), index=False)
+    status["_classifier"] = CLASSIFIER_VERSION
+    storage.write_json_atomic(status_path(), status, indent=1)
+    return df
+
+
 def load(symbols=None, start=None, end=None) -> pd.DataFrame:
     path = store_path()
     if not path.exists():
         return _frame([])
-    df = storage.read_parquet(path)
+    df = _reclassify_if_stale(storage.read_parquet(path))
     if symbols is not None:
         df = df[df["symbol"].isin(set(symbols))]
     if start is not None:
@@ -625,9 +796,13 @@ def flag_moves(f: MoveFrames, symbol: str, start=None) -> pd.DataFrame:
                        "basis": f.basis[symbol]})
     if start is not None:
         df = df[df.index >= pd.Timestamp(start)]
-    hit = (((df["z"].abs() >= MOVE_Z) & (df["abnormal"].abs() >= MOVE_MIN_ABS))
-           | (df["vol_ratio"] >= VOLUME_SPIKE))
-    return df[hit.fillna(False)]
+    return df[_hit(df)]
+
+
+def _hit(df: pd.DataFrame) -> pd.Series:
+    big = df["abnormal"].abs() >= MOVE_MIN_ABS
+    return ((big & (df["z"].abs() >= MOVE_Z))
+            | (big & (df["vol_ratio"] >= VOLUME_SPIKE))).fillna(False)
 
 
 def movers_on(f: MoveFrames, day=None, limit: int = 20,
@@ -642,9 +817,7 @@ def movers_on(f: MoveFrames, day=None, limit: int = 20,
                         "basis": f.basis.loc[day]})
     if symbols is not None:
         row = row[row.index.isin(set(symbols))]
-    hit = (((row["z"].abs() >= MOVE_Z) & (row["abnormal"].abs() >= MOVE_MIN_ABS))
-           | (row["vol_ratio"] >= VOLUME_SPIKE))
-    row = row[hit.fillna(False)].copy()
+    row = row[_hit(row)].copy()
     row["rank"] = row["z"].abs().fillna(0) + 0.25 * row["vol_ratio"].fillna(0)
     return row.sort_values("rank", ascending=False).head(limit).assign(date=day)
 

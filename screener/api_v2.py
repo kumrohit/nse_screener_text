@@ -1146,8 +1146,8 @@ def movers(as_of: str | None = None, limit: int = 15,
             linked=[_event(x) for x in linked.itertuples(index=False)][:3]))
     notes = [f"Flagged: abnormal return (vs the sector's median that day, or "
              f"beta x {st.get('benchmark_label') or 'the index'} for thin sectors) "
-             f"of at least {ev.MOVE_Z:g} of its own 60-day sds and "
-             f"{ev.MOVE_MIN_ABS:.0%}, or volume {ev.VOLUME_SPIKE:g}x its 50-day median.",
+             f"of at least {ev.MOVE_MIN_ABS:.0%} and either {ev.MOVE_Z:g} of its own "
+             f"60-day sds or on {ev.VOLUME_SPIKE:g}x its 50-day median volume.",
              "Linked filings are those dated that day or the trading day before; "
              "a missing link means none was filed, not that there was no cause."]
     return MoversOut(date=str(pd.Timestamp(day).date()), movers=rows, notes=notes,

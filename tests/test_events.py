@@ -28,7 +28,24 @@ def data_dir(tmp_path, monkeypatch):
     ("Financial Results", "", ("results", "high")),
     ("Credit Rating", "CRISIL has downgraded the long-term rating", ("rating", "high")),
     ("Credit Rating", "ICRA has reaffirmed the rating at AA", ("rating", "medium")),
-    ("Acquisition", "", ("m&a", "high")),
+    ("Acquisition", "", ("m&a", "medium")),
+    ("Amalgamation/Merger", "", ("m&a", "high")),
+    ("Disclosure under SEBI Takeover Regulations", "", ("stake_change", "medium")),
+    ("General Updates", "Bank has informed the Exchange about Change in Interest Rate",
+     ("guidance", "medium")),
+    ("General Updates", "Company has informed the Exchange about an update", ("noise", "low")),
+    ("Monitoring Agency Report", "CARE Ratings, monitoring agency", ("noise", "low")),
+    ("Clarification - Financial Results", "", ("noise", "low")),
+    ("Spurt in Volume", "", ("noise", "low")),
+    ("Outcome of Board Meeting", "approved the unaudited financial results", ("results", "high")),
+    ("Outcome of Board Meeting", "approved the appointment of an independent director",
+     ("management", "medium")),
+    ("Outcome of Board Meeting", "", ("board_meeting", "medium")),
+    ("Press Release", "commissioned a new plant", ("operations", "medium")),
+    ("Press Release", "", ("press_release", "medium")),
+    ("Credit Rating- Revision", "", ("rating", "high")),
+    ("Corporate Insolvency Resolution Process", "", ("default", "high")),
+    ("Action(s) taken or orders passed", "", ("regulatory", "medium")),
     ("Bagging/Receiving of orders/contracts", "bagged an order worth Rs 450 crore",
      ("orders", "medium")),
     ("Resignation of Statutory Auditors", "", ("management", "high")),
@@ -180,10 +197,12 @@ def _panels(n=200, jump_day=150, jump=0.09, vol_spike_day=170, market_day=120):
         r = mkt + rng.normal(0, 0.01, n)
         if k == 0:
             r[jump_day] += jump                # stock-specific jump
+        if k == 2:                             # 6x+ volume with a 3.5% move
+            r[vol_spike_day] += 0.035
         close = 100 * np.cumprod(1 + r)
         vol = np.full(n, 1e6)
-        if k == 1:
-            vol[vol_spike_day] = 6e6
+        if k in (1, 2):
+            vol[vol_spike_day] = 7e6
         panels[f"S{k}"] = pd.DataFrame({"open": close, "high": close, "low": close,
                                         "close": close, "volume": vol}, index=idx)
         rows.append({"symbol": f"S{k}", "name": f"Stock {k}", "industry": "Tech"})
@@ -200,8 +219,15 @@ def test_flags_the_idiosyncratic_jump_not_the_market_day():
     row = s0.loc[idx[150]]
     assert row["basis"] == "sector" and row["z"] > events.MOVE_Z
     assert row["abnormal"] == pytest.approx(0.09, abs=0.03)
+    # a volume spike on an ordinary price day is not flagged on its own
     s1 = events.flag_moves(f, "S1")
-    assert idx[170] in s1.index and s1.loc[idx[170], "vol_ratio"] >= 4
+    assert idx[170] not in s1.index and f.vol_ratio.loc[idx[170], "S1"] >= 6
+
+
+def test_a_volume_spike_with_a_real_move_is_flagged():
+    panels, uni, bench, idx = _panels()
+    f = events.move_frames(panels, uni, bench)
+    assert idx[170] in events.flag_moves(f, "S2").index
 
 
 def test_thin_sector_falls_back_to_beta_times_market():
@@ -342,3 +368,29 @@ def test_intraday_api(monkeypatch, data_dir):
 def test_intraday_in_demo_mode_is_explained():
     r = TestClient(webapp.app).get("/api/v2/symbols/ALPHA/intraday")
     assert r.status_code == 409
+
+
+
+def test_parse_deals_json_and_loud_failures():
+    j = {"data": [{"BD_DT_DATE": "12-Dec-2026", "BD_SYMBOL": "ABC", "BD_SCRIP_NAME": "ABC Ltd",
+                   "BD_CLIENT_NAME": "BIG FUND", "BD_BUY_SELL": "SELL", "BD_QTY_TRD": 300000,
+                   "BD_TP_WATP": 500.0, "BD_REMARKS": "-"}]}
+    df = events.parse_deals(__import__("json").dumps(j), "block_deal", NOW)
+    assert len(df) == 1 and df.iloc[0]["value_cr"] == pytest.approx(15.0)
+    assert "BIG FUND sold 3.00 lakh" in df.iloc[0]["title"]
+    assert events.parse_deals('{"data": []}', "bulk_deal", NOW).empty
+    with pytest.raises(events.UnexpectedResponse, match="HTML"):
+        events.parse_deals("<!DOCTYPE html><html>Access Denied</html>", "bulk_deal", NOW)
+    with pytest.raises(events.UnexpectedResponse, match="no deal data"):
+        events.parse_deals('{"error": "Resource not found"}', "bulk_deal", NOW)
+
+
+def test_stored_rows_are_reclassified_once(data_dir):
+    old = events._frame([{"uid": "a", "symbol": "X", "date": pd.Timestamp("2026-12-01"),
+                          "source": "announcement", "category": "other", "importance": "low",
+                          "title": "Bagging/Receiving of orders/contracts", "detail": ""}])
+    events.save_merged(old)
+    df = events.load()
+    assert df.iloc[0]["category"] == "orders"
+    assert events.read_status()["_classifier"] == events.CLASSIFIER_VERSION
+    assert events.storage.read_parquet(events.store_path()).iloc[0]["category"] == "orders"
