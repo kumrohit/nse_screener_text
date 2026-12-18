@@ -182,8 +182,12 @@ mkdir -p ~/Projects && mv ~/Downloads/Trading_Strategy_Dev/nse_screener ~/Projec
 cd ~/Projects/nse_screener
 rm -rf .venv && python3.12 -m venv .venv && source .venv/bin/activate
 pip install -r requirements.lock
-zsh scripts/install_daily_update.sh --remove && zsh scripts/install_daily_update.sh --now
+zsh scripts/install_daily_update.sh --remove   # its plist points at the old path
+zsh scripts/install_bot.sh                     # the bot runs the update itself
 ```
+
+(Or reinstall the daily job with `zsh scripts/install_daily_update.sh` if
+you don't use the bot.)
 
 The venv has to be recreated because it records its own path.
 
@@ -303,7 +307,9 @@ What it sends (weekdays, IST, all on end-of-day data):
   pairs beyond ±2, filings on watched names, the day's stock-specific
   moves. Separate alerts for new screen matches, stop hit / near stop /
   screen broken, new pair signals and exits, and high-importance filings
-  on watched names. A failed update or stale data is a system alert.
+  on watched names. Pair alerts only for F&O-tradeable pairs that reverted
+  at least half the time out of sample (`/settings pair_oos 30` to loosen).
+  A failed update or stale data is a system alert.
 - **08:45, pre-market brief**: watchlist sorted by distance to the stop,
   and board meetings / results / ex-dates on your names today and ahead.
 

@@ -44,6 +44,7 @@ DEFAULTS = {
     "brief_time": "08:45",       # weekdays, IST
     "run_update": True,
     "capital": None,             # default for /size
+    "pair_min_oos": 0.5,         # alert only on pairs that reverted this often out of sample
     "alerts": {"new_match": True, "watchlist": True, "pairs": True,
                "events": True, "movers": True, "system": True},
 }
@@ -198,8 +199,16 @@ def alert_screens(settings: dict) -> list[dict]:
     if settings.get("screens"):
         return settings["screens"]
     from . import api_v2
-    return [{"name": f.name, "spec": f.spec, "spec_hash": f.spec_hash}
+    return [{"name": short_name(f.name), "spec": f.spec, "spec_hash": f.spec_hash}
             for f in api_v2.frequent(days=120, limit=3)]
+
+
+def short_name(name: str, limit: int = 60) -> str:
+    """A screen's display name: drop the English 'Screening for:' lead-in
+    that unnamed screens carry, and cap the length."""
+    n = name.removeprefix("Screening for:").strip()
+    n = n[:1].upper() + n[1:]
+    return n if len(n) <= limit else n[:limit - 1].rstrip() + "…"
 
 
 def snapshot(settings: dict | None = None) -> dict:
@@ -331,11 +340,15 @@ def evening(snap: dict, state: dict, settings: dict, late: bool = False
                 and w.get("to_stop_pct") is not None and w.get("atr_pct")
                 and w["to_stop_pct"] <= NEAR_STOP_ATR * w["atr_pct"]]
         broke = [w for w in snap["watch"] if w.get("still_holds") is False]
+        nodata = [w for w in snap["watch"] if w.get("close") is None]
         best = sorted([w for w in snap["watch"] if w.get("move_pct") is not None],
                       key=lambda w: w["move_pct"], reverse=True)
         if best:
             lines.append("Since tagged: " + ", ".join(f"{esc(w['symbol'])} {pct(w['move_pct'])}"
                                              for w in best[:3]))
+        if nodata:
+            lines.append("No price data (delisted, renamed or demo?): "
+                         + ", ".join(esc(w["symbol"]) for w in nodata) + " · /unwatch to remove")
         if hit:
             lines.append("🛑 Stop hit: " + ", ".join(esc(w["symbol"]) for w in hit))
         if broke:
@@ -373,15 +386,21 @@ def evening(snap: dict, state: dict, settings: dict, late: bool = False
     if snap["pairs"] or state.get("pairs"):
         in_signal = {p["pair"]: p for p in snap["pairs"] if p.get("signal")}
         new_state["pairs"] = sorted(in_signal)
+        first = "pairs" not in state                   # no baseline yet: no alert flood
         prev = set(state.get("pairs", []))
-        fresh = [p for k, p in in_signal.items() if k not in prev]
+        min_oos = settings.get("pair_min_oos", DEFAULTS["pair_min_oos"])
+        worth = {k: p for k, p in in_signal.items()
+                 if p.get("tradeable") and (p.get("oos_convergence") or 0) >= min_oos}
+        fresh = [] if first else [p for k, p in worth.items() if k not in prev]
         reverted = [p for p in snap["pairs"] if p["pair"] in prev and p.get("z_now") is not None
                     and abs(p["z_now"]) <= 0.5]
         lines.append("")
         tradeable = sum(1 for p in in_signal.values() if p.get("tradeable"))
-        lines.append(f"<b>Pairs</b>: {len(in_signal)} beyond ±2 in the top 100 "
-                     f"({tradeable} tradeable)" + ("" if snap.get("pairs_fdr") else
-                                                   " · none pass false-discovery control"))
+        lines.append(f"<b>Pairs</b>: {len(in_signal)} beyond ±2 in the top 100, "
+                     f"{tradeable} tradeable, {len(worth)} with out-of-sample reversion "
+                     f"≥ {min_oos:.0%}" + ("" if snap.get("pairs_fdr") else
+                                           " · none pass false-discovery control"))
+        lines += [f"• {esc(k)} z {p['z_now']:+.2f}" for k, p in list(worth.items())[:5]]
         if on.get("pairs", True):
             for p in fresh[:5]:
                 alerts.append(Alert("pair", f"pair:{p['pair']}:{day}",
@@ -423,7 +442,7 @@ def evening(snap: dict, state: dict, settings: dict, late: bool = False
         for mv in snap["movers"][:5]:
             why = mv["linked"][0]["title"] if mv.get("linked") else "no filing"
             lines.append(f"• {esc(mv['symbol'])} {pct(mv['ret'] * 100)} "
-                         f"(vs {esc(mv['basis'])} {pct((mv.get('abnormal') or 0) * 100)}) · {esc(why)}")
+                         f"({pct((mv.get('abnormal') or 0) * 100)} vs {esc(mv['basis'])}) · {esc(why)}")
 
     if snap["sources_failing"]:
         lines.append("")

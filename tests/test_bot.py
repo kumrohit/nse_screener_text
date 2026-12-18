@@ -195,19 +195,20 @@ Since tagged: RELIANCE +4.2%, JUMPY -12.0%
 ↘️ No longer meets its screen: JUMPY
 ⚠️ Within 1 ATR of stop: RELIANCE (1.6% away)
 
-<b>Pairs</b>: 1 beyond ±2 in the top 100 (1 tradeable) · none pass false-discovery control
+<b>Pairs</b>: 1 beyond ±2 in the top 100, 1 tradeable, 1 with out-of-sample reversion ≥ 50% · none pass false-discovery control
+• UNOMINDA/ASAHIINDIA z +2.31
 
 <b>Watchlist events</b>
 • RELIANCE: Acquisition (₹250.00 cr)
 • 2026-12-22 RELIANCE: Board meeting
 
 <b>Stock-specific moves</b>
-• IDEA +8.1% (vs sector +7.2%) · Board meeting: fund raising"""
+• IDEA +8.1% (+7.2% vs sector) · Board meeting: fund raising"""
 
 
 def test_evening_digest_golden_and_alert_transitions():
     s = dict(notify.DEFAULTS)
-    state = {"matches": {"abc123": ["TATAELXSI", "LT"]}}
+    state = {"matches": {"abc123": ["TATAELXSI", "LT"]}, "pairs": []}
     text, alerts, new = notify.evening(_snap(), state, s)
     assert text == GOLDEN_DIGEST
     kinds = sorted(a.kind for a in alerts)
@@ -402,3 +403,34 @@ def test_failed_job_raises_a_system_alert(demo_bot):
         raise RuntimeError("disk full")
     b._guard(broken_job)
     assert "disk full" in tg.texts()[-1] and "broken" in tg.texts()[-1]
+
+
+def test_pair_alerts_need_a_baseline_tradeability_and_oos_reversion():
+    pairs = [
+        {"pair": "A/B", "short_leg": "A", "long_leg": "B", "z_now": 2.5, "signal": True,
+         "tradeable": True, "oos_convergence": 0.6, "half_life": 8.0, "hedge_ratio": 1.0},
+        {"pair": "C/D", "short_leg": "C", "long_leg": "D", "z_now": -2.5, "signal": True,
+         "tradeable": False, "oos_convergence": 0.9, "half_life": 8.0, "hedge_ratio": 1.0},
+        {"pair": "E/F", "short_leg": "E", "long_leg": "F", "z_now": 3.0, "signal": True,
+         "tradeable": True, "oos_convergence": 0.1, "half_life": 8.0, "hedge_ratio": 1.0}]
+    snap = _snap(pairs=pairs, watch=[], watch_events=[])
+    _, first, state = notify.evening(snap, {}, dict(notify.DEFAULTS))
+    assert not [a for a in first if a.kind == "pair"]          # first run: baseline only
+    _, alerts, _ = notify.evening(snap, {"pairs": []}, dict(notify.DEFAULTS))
+    assert [a.key for a in alerts if a.kind == "pair"] == ["pair:A/B:2026-12-18"]
+    loose = dict(notify.DEFAULTS, pair_min_oos=0.05)
+    _, alerts, _ = notify.evening(snap, {"pairs": []}, loose)
+    assert sorted(a.key for a in alerts if a.kind == "pair") == [
+        "pair:A/B:2026-12-18", "pair:E/F:2026-12-18"]
+
+
+def test_watched_symbol_without_data_is_named():
+    w = {"id": "w3", "symbol": "JUMPY", "close": None, "stop": None, "to_stop_pct": None,
+         "stop_hit": False, "still_holds": None, "move_pct": None, "tagged_date": "2026-12-04"}
+    text, _, _ = notify.evening(_snap(watch=[w]), {}, dict(notify.DEFAULTS))
+    assert "No price data (delisted, renamed or demo?): JUMPY" in text
+
+
+def test_short_name():
+    assert notify.short_name("Screening for: uptrend (close > EMA50)") == "Uptrend (close > EMA50)"
+    assert len(notify.short_name("x" * 200)) == 60

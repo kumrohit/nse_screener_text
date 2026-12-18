@@ -507,6 +507,9 @@ class Bot:
                 elif key in ("digest", "brief"):
                     _hm(args[1])
                     s[f"{key}_time"] = args[1]
+                elif key == "pair_oos":
+                    v = _float(args[1].rstrip("%"))
+                    s["pair_min_oos"] = v / 100 if v > 1 else v
                 elif key == "capital":
                     s["capital"] = _float(args[1])
                 elif key == "update":
@@ -517,7 +520,7 @@ class Bot:
                     raise ValueError
             except (IndexError, ValueError):
                 return self.reply(cid, "Try: /settings privacy on · quiet 22:00 07:00 · digest 19:40 · "
-                                       "brief 08:45 · capital 500000 · update off · pairs off")
+                                       "brief 08:45 · capital 500000 · update off · pairs off · pair_oos 50")
             notify.save_settings(s)
         live = {k: v for k, v in s["mutes"].items() if v > notify.now_ist().isoformat()}
         self.reply(cid, "\n".join([
@@ -526,6 +529,7 @@ class Bot:
             f"Quiet hours: {s['quiet'][0]}–{s['quiet'][1]} IST (system alerts still come through)",
             f"Weekdays: {'update + ' if s['run_update'] else ''}digest {s['digest_time']}, brief {s['brief_time']}",
             f"Capital for /size: {money(s.get('capital'), s['privacy'])}",
+            f"Pair alerts: tradeable, out-of-sample reversion ≥ {s['pair_min_oos']:.0%}",
             "Alerts: " + ", ".join(f"{k} {'on' if v else 'off'}" for k, v in s["alerts"].items()),
             "Mutes: " + (", ".join(f"{esc(k.split(':', 1)[1][:16])} to {v[5:16]}" for k, v in live.items())
                          or "none"),
