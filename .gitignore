@@ -60,3 +60,7 @@ frontend/dist/
 # runtime lock files (screener/storage.py) and the TypeScript build cache
 data/.locks/
 frontend/tsconfig.tsbuildinfo
+
+# fetched/derived data (events store, intraday bar cache)
+data/events/
+data/intraday/
