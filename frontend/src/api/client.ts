@@ -106,3 +106,6 @@ export const parseText = (text: string) => unwrap(api.POST("/api/v2/screens/pars
 export const runBacktest = (spec: Spec) => unwrap(api.POST("/api/v2/screens/backtest", { body: { spec, horizons: [5, 20, 60], sensitivity: true } }));
 export const createCohort = (spec: Spec, symbols: string[], name: string, as_of: string | null) =>
   unwrap(api.POST("/api/v2/cohorts", { body: { spec, symbols, name, as_of } }));
+export type UniverseOut = Schemas["UniverseOut"];
+export const fetchUniverses = () => unwrap(api.GET("/api/v2/universes"));
+export const activateUniverse = (id: string) => unwrap(api.POST("/api/v2/universes/active", { body: { id } }));

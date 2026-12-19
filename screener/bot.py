@@ -542,15 +542,16 @@ class Bot:
         self.heavy(cid, lambda c: self.reply(c, self.run_update()))
 
     # ------------------------------------------------------------ jobs
-    def run_update(self) -> str:
+    def run_update(self, universe: str = "nifty500") -> str:
         self.update_running = True
         try:
-            r = subprocess.run([sys.executable, "-m", "screener.cli", "update"],
+            r = subprocess.run([sys.executable, "-m", "screener.cli", "update", "--universe", universe],
                                cwd=notify.ROOT, capture_output=True, text=True, timeout=90 * 60)
             tail = (r.stdout + r.stderr).strip().splitlines()[-4:]
             if r.returncode == 0:
-                subprocess.run([sys.executable, "-m", "screener.cli", "backup"], cwd=notify.ROOT,
-                               capture_output=True, timeout=15 * 60)
+                if universe == "nifty500":
+                    subprocess.run([sys.executable, "-m", "screener.cli", "backup"], cwd=notify.ROOT,
+                                   capture_output=True, timeout=15 * 60)
                 return "✅ " + esc(" ".join(tail)[:600])
             return f"⚠️ Update failed (exit {r.returncode}):\n<code>{esc(chr(10).join(tail)[:800])}</code>"
         except subprocess.TimeoutExpired:
@@ -586,6 +587,24 @@ class Bot:
         cur.update(new_state)
         cur["digest_day"] = notify.now_ist().date().isoformat()
         notify.save_state(cur)
+        self.update_other_universes(s)
+
+    def update_other_universes(self, s: dict) -> None:
+        """After the digest, so it isn't delayed: refresh the other
+        universes the dashboard can switch to (NSE ETFs, NSE Full), if
+        they've been backfilled. A failure is a system alert."""
+        from . import config
+        if not s.get("run_update"):
+            return
+        for uid in s.get("also_update", []):
+            if not config.price_store(uid).exists():
+                continue
+            msg = self.run_update(uid)
+            log.info("update %s: %s", uid, msg[:200])
+            if not msg.startswith("✅"):
+                notify.deliver(self.tg, s, [notify.Alert(
+                    "system", f"update_failed:{uid}:{notify.now_ist():%Y-%m-%d}",
+                    f"⚠️ {esc(uid)}: {msg}", urgent=True)], pace=self.pace)
 
     def brief_job(self) -> None:
         s = self.settings()

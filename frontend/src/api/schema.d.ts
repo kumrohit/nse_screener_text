@@ -21,6 +21,45 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v2/universes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Universes List */
+        get: operations["universes_list_api_v2_universes_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/universes/active": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Universe Activate
+         * @description Switch the universe every page reads (process-wide: this is a
+         *     single-user local app). Takes a few seconds the first time, longer
+         *     for NSE Full.
+         */
+        post: operations["universe_activate_api_v2_universes_active_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v2/catalog": {
         parameters: {
             query?: never;
@@ -702,6 +741,33 @@ export interface components {
             symbol: string;
             /** Reason */
             reason: string;
+        };
+        /**
+         * Features
+         * @description What the active universe supports, so pages can explain a gap
+         *     instead of showing an error.
+         */
+        Features: {
+            /**
+             * Pairs
+             * @description pairs need sectors and the F&O list (Nifty 500 only)
+             */
+            pairs: boolean;
+            /**
+             * Sectors
+             * @description industry classification exists (not in NSE's raw listing)
+             */
+            sectors: boolean;
+            /**
+             * Point In Time
+             * @description past dates use that day's index members
+             */
+            point_in_time: boolean;
+            /**
+             * Movers
+             * @description stock-specific moves and filings make sense (not for ETFs)
+             */
+            movers: boolean;
         };
         /** FrequentScreen */
         FrequentScreen: {
@@ -1486,6 +1552,11 @@ export interface components {
             mode: "live" | "demo";
             /** Universe Id */
             universe_id: string;
+            /** Universe Name */
+            universe_name: string;
+            /** Survivorship Note */
+            survivorship_note: string;
+            features: components["schemas"]["Features"];
             /** As Of */
             as_of: string;
             /** Stale */
@@ -1656,6 +1727,25 @@ export interface components {
         UniverseIn: {
             /** Id */
             id: string;
+        };
+        /** UniverseOut */
+        UniverseOut: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /** Active */
+            active: boolean;
+            /**
+             * Available
+             * @description a price store exists (else the universe needs a backfill)
+             */
+            available: boolean;
+            /**
+             * Updated
+             * @description date the price store was last written
+             */
+            updated?: string | null;
         };
         /** UnusualMove */
         UnusualMove: {
@@ -1851,6 +1941,12 @@ export interface components {
              * @default true
              */
             in_index_today: boolean;
+            /**
+             * Universe Id
+             * @description universe it was tagged in
+             * @default nifty500
+             */
+            universe_id: string;
         };
         /** WatchPatchIn */
         WatchPatchIn: {
@@ -2026,6 +2122,59 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["StatusOut"];
+                };
+            };
+        };
+    };
+    universes_list_api_v2_universes_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UniverseOut"][];
+                };
+            };
+        };
+    };
+    universe_activate_api_v2_universes_active_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UniverseIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StatusOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

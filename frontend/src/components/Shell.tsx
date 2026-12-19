@@ -1,6 +1,6 @@
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { ReactNode } from "react";
-import { fetchStatus } from "../api/client";
+import { activateUniverse, fetchStatus, fetchUniverses } from "../api/client";
 import { actions, useApp, type Page } from "../state";
 
 const ICONS: Record<Page, ReactNode> = {
@@ -92,14 +92,49 @@ function AsOfPicker() {
   );
 }
 
+function UniversePicker() {
+  const qc = useQueryClient();
+  const list = useQuery({ queryKey: ["universes"], queryFn: fetchUniverses });
+  const sw = useMutation({
+    mutationFn: (id: string) => activateUniverse(id),
+    // every page's numbers change with the universe
+    onSuccess: (status) => {
+      qc.setQueryData(["status"], status);   // pages see the new universe before refetching
+      void qc.invalidateQueries({ predicate: (q) => q.queryKey[0] !== "status" });
+    },
+  });
+  const active = list.data?.find((u) => u.active);
+  return (
+    <label className="flex items-center gap-1.5 text-[11px] text-muted">
+      <span className="sr-only">Universe</span>
+      <select
+        value={active?.id ?? ""}
+        disabled={sw.isPending || !list.data}
+        onChange={(e) => sw.mutate(e.target.value)}
+        className="rounded border border-line bg-bg px-1.5 py-0.5 text-[11px] font-medium text-fg outline-none focus:border-accent"
+        title="Which stocks every page screens, sizes and charts"
+      >
+        {(list.data ?? []).map((u) => (
+          <option key={u.id} value={u.id} disabled={!u.available}>
+            {u.name}{u.available ? "" : " (no data: backfill first)"}
+          </option>
+        ))}
+      </select>
+      {sw.isPending && <span className="text-accent">loading{active?.id === "nse_full" || sw.variables === "nse_full" ? " (NSE Full takes a while)" : ""}…</span>}
+      {sw.error && <span className="text-down" title={String((sw.error as Error).message)}>couldn't switch</span>}
+    </label>
+  );
+}
+
 export function Shell({ children }: { children: ReactNode }) {
   const asOf = useApp((s) => s.asOf);
+  const { data: status } = useQuery({ queryKey: ["status"], queryFn: fetchStatus });
   return (
     <div className="flex h-full">
       <Rail />
       <div className="flex min-w-0 flex-1 flex-col">
         <header className="flex h-11 shrink-0 items-center gap-4 border-b border-line px-4">
-          <span className="rounded border border-line px-1.5 py-0.5 text-[11px] font-medium text-fg">Nifty 500</span>
+          <UniversePicker />
           <AsOfPicker />
           <div className="ml-auto flex items-center gap-3">
             <Freshness />
@@ -107,7 +142,7 @@ export function Shell({ children }: { children: ReactNode }) {
         </header>
         {asOf && (
           <div className="border-b border-accent/30 bg-accent/10 px-4 py-1 text-xs text-accent">
-            Replaying {asOf}: every page shows what was knowable on that day, among that day's index members.
+            Replaying {asOf}: every page shows what was knowable on that day{status?.features.point_in_time ? ", among that day's index members" : ""}.
           </div>
         )}
         <main className="min-h-0 flex-1 overflow-auto">{children}</main>

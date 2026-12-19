@@ -40,7 +40,7 @@ function ScreenCard({ pin, asOf }: { pin: Pin; asOf: string | null }) {
             <p className="py-3 text-xs text-muted">No matches among {q.data.universe_size} stocks on {q.data.as_of}.</p>
           )}
           <div className="mt-2 flex items-center justify-between text-[11px] text-faint">
-            <span>{q.data.as_of} · {q.data.universe_size} members · 3M return shown</span>
+            <span>{q.data.as_of} · {q.data.universe_size} stocks · 3M return shown</span>
             <button type="button" className="text-accent hover:underline" onClick={() => actions.editSpec(pin.spec, tidy(pin.name))}>
               Open in Screens →
             </button>
@@ -92,6 +92,7 @@ function MoversPanel({ asOf }: { asOf: string | null }) {
 function WatchPanel() {
   const wl = useQuery({ queryKey: ["watchlist"], queryFn: fetchWatchlist });
   const ev = useQuery({ queryKey: ["watch-events"], queryFn: fetchWatchEvents });
+  const { data: st } = useQuery({ queryKey: ["status"], queryFn: fetchStatus });
   const items = wl.data?.items ?? [];
   if (wl.isLoading) return <Panel title="Your watchlist"><div className="p-3"><Spinner /></div></Panel>;
   if (!items.length) return null;
@@ -112,7 +113,7 @@ function WatchPanel() {
                 <span className="font-mono">{w.symbol}</span>
                 {w.stop_hit && <Badge tone="down">stop hit</Badge>}
                 {w.still_holds === false && <span className="ml-1 text-[10px] text-down" title="no longer meets the screen it was tagged from">setup broken</span>}
-                {w.close == null && <span className="ml-1 text-[10px] text-faint">no data</span>}
+                {w.close == null && <span className="ml-1 text-[10px] text-faint">{w.universe_id !== st?.universe_id ? `in ${w.universe_id}` : "no data"}</span>}
               </td>
               <td className="num">{fmt(w.close, 2)}</td>
               <td><Pct v={w.day_pct} /></td>
@@ -191,7 +192,7 @@ export function Today() {
         <h1 className="text-lg font-semibold">Today</h1>
         {s && (
           <span className="text-xs text-muted">
-            {s.membership.members_today} Nifty 500 stocks with data · benchmark {s.benchmark_label} ·{" "}
+            {s.universe_name}: {s.membership.members_today} stocks with data · benchmark {s.benchmark_label} ·{" "}
             {s.membership.mode === "point_in_time" ? "point-in-time membership" : "today's list applied to past dates"}
           </span>
         )}
@@ -202,7 +203,7 @@ export function Today() {
       {editing && <PinEditor all={all} pinned={shown.map((p) => p.hash)} onClose={() => setEditing(false)} />}
       <div className="mb-4 grid grid-cols-1 gap-3 xl:grid-cols-2">
         <WatchPanel />
-        {s?.mode !== "demo" && <MoversPanel asOf={asOf} />}
+        {s?.mode !== "demo" && s?.features.movers && <MoversPanel asOf={asOf} />}
       </div>
       {!pinned && !editing && (
         <p className="mb-3 text-xs text-faint">

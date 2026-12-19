@@ -26,6 +26,73 @@
     }
    }
   },
+  "/api/v2/universes": {
+   "get": {
+    "tags": [
+     "v2"
+    ],
+    "summary": "Universes List",
+    "operationId": "universes_list_api_v2_universes_get",
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "items": {
+          "$ref": "#/components/schemas/UniverseOut"
+         },
+         "type": "array",
+         "title": "Response Universes List Api V2 Universes Get"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v2/universes/active": {
+   "post": {
+    "tags": [
+     "v2"
+    ],
+    "summary": "Universe Activate",
+    "description": "Switch the universe every page reads (process-wide: this is a\nsingle-user local app). Takes a few seconds the first time, longer\nfor NSE Full.",
+    "operationId": "universe_activate_api_v2_universes_active_post",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/UniverseIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/StatusOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/api/v2/catalog": {
    "get": {
     "tags": [
@@ -2007,6 +2074,39 @@
      "reason"
     ],
     "title": "Excluded"
+   },
+   "Features": {
+    "properties": {
+     "pairs": {
+      "type": "boolean",
+      "title": "Pairs",
+      "description": "pairs need sectors and the F&O list (Nifty 500 only)"
+     },
+     "sectors": {
+      "type": "boolean",
+      "title": "Sectors",
+      "description": "industry classification exists (not in NSE's raw listing)"
+     },
+     "point_in_time": {
+      "type": "boolean",
+      "title": "Point In Time",
+      "description": "past dates use that day's index members"
+     },
+     "movers": {
+      "type": "boolean",
+      "title": "Movers",
+      "description": "stock-specific moves and filings make sense (not for ETFs)"
+     }
+    },
+    "type": "object",
+    "required": [
+     "pairs",
+     "sectors",
+     "point_in_time",
+     "movers"
+    ],
+    "title": "Features",
+    "description": "What the active universe supports, so pages can explain a gap\ninstead of showing an error."
    },
    "FrequentScreen": {
     "properties": {
@@ -4243,6 +4343,17 @@
       "type": "string",
       "title": "Universe Id"
      },
+     "universe_name": {
+      "type": "string",
+      "title": "Universe Name"
+     },
+     "survivorship_note": {
+      "type": "string",
+      "title": "Survivorship Note"
+     },
+     "features": {
+      "$ref": "#/components/schemas/Features"
+     },
      "as_of": {
       "type": "string",
       "title": "As Of"
@@ -4285,6 +4396,9 @@
     "required": [
      "mode",
      "universe_id",
+     "universe_name",
+     "survivorship_note",
+     "features",
      "as_of",
      "stale",
      "age_days",
@@ -4820,6 +4934,47 @@
      "id"
     ],
     "title": "UniverseIn"
+   },
+   "UniverseOut": {
+    "properties": {
+     "id": {
+      "type": "string",
+      "title": "Id"
+     },
+     "name": {
+      "type": "string",
+      "title": "Name"
+     },
+     "active": {
+      "type": "boolean",
+      "title": "Active"
+     },
+     "available": {
+      "type": "boolean",
+      "title": "Available",
+      "description": "a price store exists (else the universe needs a backfill)"
+     },
+     "updated": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Updated",
+      "description": "date the price store was last written"
+     }
+    },
+    "type": "object",
+    "required": [
+     "id",
+     "name",
+     "active",
+     "available"
+    ],
+    "title": "UniverseOut"
    },
    "UnusualMove": {
     "properties": {
@@ -5385,6 +5540,12 @@
       "type": "boolean",
       "title": "In Index Today",
       "default": true
+     },
+     "universe_id": {
+      "type": "string",
+      "title": "Universe Id",
+      "description": "universe it was tagged in",
+      "default": "nifty500"
      }
     },
     "type": "object",

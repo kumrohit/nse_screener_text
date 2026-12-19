@@ -3108,59 +3108,21 @@ class TestCapTierPresets:
         assert res.empty
 
 
-class TestResetButton:
+class TestOldInterfaceRetired:
+    """The vanilla-JS interface (web/index.html + app.js) was retired on
+    2026-12-19 once the React dashboard at /app reached parity. Old links
+    and bookmarks land on the matching dashboard page."""
     client = TestClient(app)
 
-    def test_reset_button_and_function_served(self):
-        html = self.client.get("/").text
-        assert 'id="btnReset"' in html and "resetAll()" in html
-        # sidebar nav (ROADMAP Item 22) — the panel-toggle labels live as
-        # static HTML text now, not JS-set textContent
-        for label in ("recent screens", "manage my screens",
-                      "watchlist", "dashboard"):
-            assert f'class="navlabel">{label}<' in html
-        js = self.client.get("/app.js").text
-        assert "function resetAll()" in js
-        reset_body = js.split("function resetAll()")[1].split(
-            "function toast")[0]
-        # reset clears every side panel's content and returns to the
-        # home page via the client-side router (ROADMAP Item 28).
-        assert 'navigate("/")' in reset_body
-        for panel_id in ("recentPanel", "watchlistPanel", "myScreensPanel",
-                         "dashboardPanel", "cohortsPanel", "pairsPanel"):
-            assert panel_id in reset_body
-        # and must not touch persisted stores
-        assert "watchlist.jsonl" not in reset_body
-
-
-class TestClientSideRouting:
-    """ROADMAP Item 28 — each sidebar section is a real page with its own
-    URL via History API routing. The server must serve the SPA shell for
-    a direct link/refresh on any of these paths (never a 404), and the
-    router/page markup must be wired up client-side."""
-    client = TestClient(app)
-
-    def test_spa_routes_serve_index_html(self):
-        index_html = self.client.get("/").text
-        for path in ("/recent", "/watchlist", "/my-screens", "/dashboard",
-                    "/cohorts", "/pairs"):
-            r = self.client.get(path)
-            assert r.status_code == 200
-            assert r.text == index_html
-
-    def test_router_wired_in_html_and_js(self):
-        html = self.client.get("/").text
-        for page_id in ("page-home", "page-recent", "page-watchlist",
-                        "page-myscreens", "page-dashboard", "page-cohorts",
-                        "page-pairs"):
-            assert f'id="{page_id}"' in html
-        js = self.client.get("/app.js").text
-        assert "const ROUTES" in js
-        for path in ('"/recent"', '"/watchlist"', '"/my-screens"',
-                    '"/dashboard"', '"/cohorts"', '"/pairs"'):
-            assert path in js
-        assert "function navigate(" in js
-        assert "popstate" in js
+    def test_old_urls_redirect_to_the_dashboard(self):
+        for old, new in (("/", "/app/"), ("/recent", "/app/#/today"),
+                         ("/dashboard", "/app/#/today"), ("/my-screens", "/app/#/screens"),
+                         ("/watchlist", "/app/#/watchlist"), ("/cohorts", "/app/#/cohorts"),
+                         ("/pairs", "/app/#/pairs")):
+            r = self.client.get(old, follow_redirects=False)
+            assert r.status_code == 307 and r.headers["location"] == new, old
+        assert self.client.get("/app.js").status_code == 404
+        assert self.client.get("/app/").status_code == 200
 
 
 # ============================================================ ROADMAP Item 19

@@ -16,7 +16,7 @@ import pandas as pd
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
-from . import config, data_version, dsl, evaluator, panel_store, presets, spec
+from . import config, data_version, dsl, evaluator, panel_store, presets, spec, universes
 
 router = APIRouter(prefix="/api/v2", tags=["v2"])
 
@@ -55,9 +55,21 @@ class Membership(BaseModel):
     ever_members: int
 
 
+class Features(BaseModel):
+    """What the active universe supports, so pages can explain a gap
+    instead of showing an error."""
+    pairs: bool = Field(description="pairs need sectors and the F&O list (Nifty 500 only)")
+    sectors: bool = Field(description="industry classification exists (not in NSE's raw listing)")
+    point_in_time: bool = Field(description="past dates use that day's index members")
+    movers: bool = Field(description="stock-specific moves and filings make sense (not for ETFs)")
+
+
 class StatusOut(BaseModel):
     mode: Literal["live", "demo"]
     universe_id: str
+    universe_name: str
+    survivorship_note: str
+    features: Features
     as_of: str
     stale: bool
     age_days: int | None
@@ -76,8 +88,16 @@ def status() -> StatusOut:
     pit = st.get("panels_pit", st["panels"])
     point_in_time = any("in_index" in p.columns and not p["in_index"].all()
                         for p in pit.values())
+    from . import pairs as pairs_mod
+    u = universes.get(uid)
+    uni = st["universe"]
+    has_sectors = bool(uni is not None and "industry" in uni and uni["industry"].notna().any())
     return StatusOut(
-        mode=st["mode"], universe_id=uid, as_of=st["as_of"],
+        mode=st["mode"], universe_id=uid, universe_name=u.name,
+        survivorship_note=u.survivorship_note,
+        features=Features(pairs=uid in pairs_mod.SUPPORTED_UNIVERSES, sectors=has_sectors,
+                          point_in_time=point_in_time, movers=uid != "nse_etf"),
+        as_of=st["as_of"],
         stale=bool(st.get("stale", False)), age_days=st.get("age_days"),
         max_staleness_days=config.MAX_STALENESS_DAYS,
         data_version=DataVersion(**data_version.current(uid)),
@@ -87,6 +107,48 @@ def status() -> StatusOut:
             members_today=len(panel_store.members_at(pit, "latest")),
             ever_members=len(pit)),
         config_hash=config.config_hash())
+
+
+# ------------------------------------------------------------------ universes
+class UniverseOut(BaseModel):
+    id: str
+    name: str
+    active: bool
+    available: bool = Field(description="a price store exists (else the universe needs a backfill)")
+    updated: str | None = Field(None, description="date the price store was last written")
+
+
+class UniverseIn(BaseModel):
+    id: str
+
+
+@router.get("/universes", response_model=list[UniverseOut])
+def universes_list() -> list[UniverseOut]:
+    import datetime as _dt
+    out = []
+    for u in universes.UNIVERSES.values():
+        store = config.price_store(u.id)
+        out.append(UniverseOut(
+            id=u.id, name=u.name, active=u.id == _universe_id(), available=store.exists(),
+            updated=(_dt.date.fromtimestamp(store.stat().st_mtime).isoformat()
+                     if store.exists() else None)))
+    return out
+
+
+@router.post("/universes/active", response_model=StatusOut)
+def universe_activate(body: UniverseIn) -> StatusOut:
+    """Switch the universe every page reads (process-wide: this is a
+    single-user local app). Takes a few seconds the first time, longer
+    for NSE Full."""
+    from . import webapp
+    if body.id not in universes.UNIVERSES:
+        raise HTTPException(422, detail=[f"unknown universe {body.id!r}"])
+    if not config.price_store(body.id).exists():
+        raise HTTPException(409, detail=[
+            f"No data for {universes.get(body.id).name} yet: run "
+            f"`python -m screener.cli backfill --universe {body.id}` once."])
+    webapp.activate_universe(body.id)
+    return status()
 
 
 # ------------------------------------------------------------------ catalog
@@ -306,7 +368,9 @@ def list_presets() -> list[PresetOut]:
                       english=dsl.describe(p["spec"]),
                       spec_hash=dsl.spec_hash(p["spec"]),
                       evidence=p.get("evidence"))
-            for p in presets.active_presets()]
+            for p in presets.active_presets()
+            # sector and cap-tier presets only make sense where those exist
+            if not p.get("universes") or _universe_id() in p["universes"]]
 
 
 # ------------------------------------------------------------------ run
@@ -533,6 +597,7 @@ class WatchItem(BaseModel):
     still_holds: bool | None = None
     conditions: list[ConditionState] = []
     in_index_today: bool = True
+    universe_id: str = Field(universes.DEFAULT_UNIVERSE, description="universe it was tagged in")
 
 
 class WatchlistOut(BaseModel):
@@ -606,7 +671,8 @@ def _enrich(entry: dict, st: dict) -> WatchItem:
                 close_at_tag=entry["close_at_tag"],
                 stop=entry.get("stop"), note=entry.get("note"),
                 spec_hash=entry.get("spec_hash"),
-                screen=dsl.describe(spec_d) if spec_d else None)
+                screen=dsl.describe(spec_d) if spec_d else None,
+                universe_id=entry.get("universe_id") or universes.DEFAULT_UNIVERSE)
     if panel is None or panel.empty:
         return WatchItem(**item, in_index_today=False)
     tag = pd.Timestamp(entry["tagged_date"])
@@ -697,7 +763,7 @@ def watchlist_add(body: WatchAddIn) -> WatchItem:
              "spec": ({**spec_d, "as_of": "latest"} if spec_d else None),
              "spec_hash": dsl.spec_hash(spec_d) if spec_d else None,
              "close_at_tag": round(float(panel["close"].iloc[i]), 2),
-             "stop": body.stop, "note": body.note}
+             "stop": body.stop, "note": body.note, "universe_id": _universe_id()}
     _wl_write(_wl_read() + [entry])
     return _enrich(entry, st)
 

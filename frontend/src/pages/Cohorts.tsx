@@ -223,7 +223,7 @@ export function Cohorts() {
         {q.error && <div className="p-3"><ErrorBox error={q.error} /></div>}
         {q.data && (rows.length
           ? <Table rows={rows} columns={cols} rowKey={(c) => c.cohort_id} onOpen={(c) => setSel(c.cohort_id)} />
-          : <p className="px-3 text-sm text-muted">No cohorts yet. Track a screen's matches from the current interface's Cohorts page, or with a replay as of a past date.</p>)}
+          : <p className="px-3 text-sm text-muted">No cohorts yet. Run a screen and press “Track these matches” (set an as-of date first for a replay cohort).</p>)}
       </aside>
       <main className="min-h-0 overflow-auto p-4">
         {current ? (current.entry_date ? <Detail key={current.cohort_id} c={current} /> : <p className="text-sm text-muted">This cohort is pending: it enters at the next open.</p>)

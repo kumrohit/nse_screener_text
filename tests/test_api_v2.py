@@ -1,6 +1,7 @@
 """API v2 (Phase 2) — runs on the demo data like the v1 webapp tests."""
 from __future__ import annotations
 
+import pandas as pd
 from fastapi.testclient import TestClient
 
 from screener import dsl, webapp
@@ -262,3 +263,35 @@ def test_watch_item_has_day_change():
     want = round(100 * (p["close"].iloc[-1] / p["close"].iloc[-2] - 1), 2)
     assert item["day_pct"] == want
     client.delete(f"/api/v2/watchlist/{item['id']}")
+
+
+# ---------------------------------------------------------------- universes
+def test_universes_list_and_switch(tmp_path, monkeypatch):
+    from screener import config, webapp
+    lst = client.get("/api/v2/universes").json()
+    assert [u["id"] for u in lst] == ["nifty500", "nse_full", "nse_etf"]
+    assert sum(u["active"] for u in lst) == 1
+    assert client.post("/api/v2/universes/active", json={"id": "nope"}).status_code == 422
+    monkeypatch.setattr(config, "DATA_DIR", tmp_path)           # no stores at all
+    r = client.post("/api/v2/universes/active", json={"id": "nse_etf"})
+    assert r.status_code == 409 and "backfill --universe nse_etf" in r.json()["detail"][0]
+
+    loaded = []
+    demo_state = webapp._load_state("nifty500")                  # tests run in demo mode
+    monkeypatch.setattr(config, "price_store", lambda uid="nifty500": tmp_path / "x")
+    pd.DataFrame({"date": pd.to_datetime(["2026-12-18"]), "symbol": ["X"],
+                  "close": [1.0]}).to_parquet(tmp_path / "x")
+    monkeypatch.setattr(webapp, "_load_state",
+                        lambda uid="nifty500": loaded.append(uid) or {**demo_state, "universe_id": uid})
+    monkeypatch.setattr(webapp, "_ACTIVE_UNIVERSE", "nifty500")
+    webapp._state["nse_full"] = {"big": True}
+    try:
+        st = client.post("/api/v2/universes/active", json={"id": "nse_etf"})
+        assert st.status_code == 200, st.text
+        j = st.json()
+        assert j["universe_id"] == "nse_etf" and j["universe_name"] == "NSE Equity ETFs"
+        assert j["features"]["pairs"] is False and j["features"]["movers"] is False
+        assert "nse_full" not in webapp._state                   # other universes evicted
+        assert client.get("/api/v2/pairs").status_code == 422
+    finally:
+        webapp._ACTIVE_UNIVERSE = "nifty500"

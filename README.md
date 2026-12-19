@@ -310,6 +310,9 @@ What it sends (weekdays, IST, all on end-of-day data):
   on watched names. Pair alerts only for F&O-tradeable pairs that reverted
   at least half the time out of sample (`/settings pair_oos 30` to loosen).
   A failed update or stale data is a system alert.
+- **After the digest**: updates NSE ETFs and NSE Full too, if they've been
+  backfilled (`/settings` shows it; set `also_update` in
+  `data/notify/settings.json` to change the list).
 - **08:45, pre-market brief**: watchlist sorted by distance to the stop,
   and board meetings / results / ex-dates on your names today and ahead.
 
@@ -375,8 +378,7 @@ services don't see your shell's exports, so put `ANTHROPIC_API_KEY=...` in
 the project's git-ignored `.env` for the plain-English box; the web server
 and the bot both read it.
 Today (your most-run or pinned screens), Screens, Watchlist, Sizing, Pairs,
-Cohorts and Data are all built; the current interface at
-http://127.0.0.1:8601/ keeps running alongside until you no longer need it.
+Cohorts and Data are all built.
 Screens: pick from the library, describe a screen in plain English ("Read
 it" shows how it was understood and what defaults it filled in; needs
 `ANTHROPIC_API_KEY`), or build it condition by condition (no API key; every
@@ -411,7 +413,7 @@ comparison, everything left out with its reason, and a CSV export.
 Watchlist: press **w** (or Watch) in any chart drawer; the entry keeps
 the screen you opened it from and re-checks each condition daily, with
 return since tag vs the index, worst/best since, and an optional stop
-and note. It shares data/watchlist.jsonl with the current interface. A global
+and note. It's stored in data/watchlist.jsonl. A global
 "As of" date replays every page on a past day, among that day's index
 members. Click any stock (or j/k + Enter) for its chart drawer.
 
@@ -456,7 +458,7 @@ python3.12 -m venv .venv && source .venv/bin/activate   # once
 pip install -r requirements.txt
 python -m screener.cli backfill     # ~10-15 min
 python -m screener.cli verify       # automated data health report
-python -m screener.webapp           # then open http://127.0.0.1:8601
+python -m screener.webapp           # then open http://127.0.0.1:8601/app/
 ```
 
 `verify` runs 15 checks — symbol coverage vs the index list, freshness,
@@ -472,143 +474,32 @@ it can gate a cron pipeline (`... update && ... verify && ...`).
 ## Web UI
 
 ```bash
-python -m screener.webapp        # http://127.0.0.1:8601
+python -m screener.webapp        # http://127.0.0.1:8601/app/
 python -m screener.webapp --port 8701   # or SCREENER_PORT=8701 — any free port
 ```
 
-Three ways to define a screen: type it in **plain English** and hit
-**Interpret query** to see exactly how it was understood (plain English +
-the compiled JSON spec, plus any canonical defaults the parser filled in
-that you didn't state explicitly) before running; paste a raw **JSON
-spec**; or pick from the **preset dropdown** — 31 curated screens grouped
-by intent (trend continuation, breakouts, reversals, relative strength,
-bearish), each shown with its rationale, compiled English, and an
-**evidence tag** (academic / practitioner / mixed) with the literature
-finding and honest caveat behind it — see [LITERATURE.md](LITERATURE.md) —
-no API key needed.
+The dashboard is described under [New dashboard](#new-dashboard-phase-3).
+The original single-page interface (web/index.html, app.js) was retired
+on 2026-12-19; its old URLs redirect to the matching dashboard page.
+Every screen run is still logged to `data/screen_log.jsonl` (browse it with
+`python -m screener.cli log`), and the methodology behind the backtest,
+cohorts and sizing is in [TECHNICAL_DESIGN.md](TECHNICAL_DESIGN.md).
 
-An **as-of date picker** replays any historical date — evaluation, metrics,
-and charts all reflect that date, so you can see exactly what a screen
-would have shown last month (current-constituent universe, so historical
-replays carry survivorship bias — see the design doc).
-
-Every match expands into an **evidence trail**: each condition with a ✓/✗
-and the observed values behind it — which bar touched the EMA and how
-close, the pattern date and its OHLC, the cross date, the stock-vs-Nifty
-return gap — plus an **evidence sparkline**: a 60-bar mini-chart overlaying
-exactly the series the spec referenced and the support/resistance levels
-the evidence found, so verifying a setup doesn't require switching to your
-charting platform. A **near-misses** section (with a hide/show toggle)
-shows stocks that failed exactly one condition, so you can see the
-boundary of your filter. Large result sets are capped at 100 displayed
-matches with a note showing the true total — **export matches to CSV**
-downloads whatever's currently displayed. Match cards also carry a
-small **⚠ data-quality badge** when something's worth a second look —
-an unadjusted-looking jump within the chart window, thin history, or a
-symbol that's stopped updating (possibly suspended) — with the reason
-in a tooltip.
-
-Every run is logged to `data/screen_log.jsonl` (spec + as-of date + matches
-— the full replay trail; rotates to `screen_log.rotated.jsonl` past 5,000
-entries); browse it with `python -m screener.cli log`, or from the UI's
-**recent screens** panel, which replays any past run with one click
-(restores the spec and as-of date). The methodology footer shows a short
-config hash — a screen is only truly reproducible together with the
-tunables that produced it (see [Configuration](#configuration) below),
-not the spec alone.
-
-A **"since last run" badge** shows what changed for the *same* screen
-criteria (new matches, dropped ones — with the exact condition that now
-fails), regardless of key order or as-of date. Click **full chart ⤢** on
-any match for a large candlestick modal (250 bars, volume, all
-spec-referenced overlays, drag-to-zoom). **☆ watch** a match to track it
-on the **watchlist** — current price, % move since you tagged it, and
-whether the original conditions still hold today. **💾 save as my
-screen** persists any spec you've compiled as a named, reusable preset
-(validated the same way built-ins are, rejected on save not on run) —
-manage or delete them from **manage my screens**. Run several presets
-at once from the **📊 dashboard** — one table of match counts, top-3
-symbols, and new-since-last-run per screen, the morning view. Results
-support client-side **sort** and **sector filter chips** with a sticky
-header, so browsing a hundred matches doesn't mean losing your place.
-**💰 Allocate** turns the current matches into integer-share position
-sizes — capital, a conservative/moderate/aggressive/custom risk preset,
-and a sizing method (fixed-fractional risk, inverse-volatility, or equal
-weight), with the equal-weight baseline always shown alongside for
-comparison. It's a sizing calculator with documented methodology (see
-[TECHNICAL_DESIGN.md §12d](TECHNICAL_DESIGN.md)), not a recommendation
-engine — it has no view on which stocks to buy, only on how much of each.
-
-The whole page is keyboard-operable end to end (define → run → expand a
-match → allocate), the chart modal traps focus and closes on Escape, and
-**🖨 print report** produces a clean, ink-on-paper page for sharing —
-see [TECHNICAL_DESIGN.md §12e](TECHNICAL_DESIGN.md) for the full
-accessibility and design-system notes.
-
-**🧪 Backtest** replays the current spec as an event study: historical
-signal dates vs. holding the universe on the same dates, with entry at
-the next day's open, gross and net (after costs) forward returns at
-several horizons, a same-date equal-weight universe baseline, a
-bootstrap confidence interval, an excess-return histogram, an events-
-per-month timeline, and a one-at-a-time sensitivity grid that flags
-whether an edge is robust across a parameter's range or concentrated at
-one value ("curve-fit"). A survivorship caveat is printed on every
-run — the current-constituents-only universe flatters dip-buying
-setups — and it's an *edge detector for filters*, not a portfolio
-simulator (no sizing, no compounding, no stops). See
-[TECHNICAL_DESIGN.md §12f](TECHNICAL_DESIGN.md) for the full
-methodology and the measured performance characteristics.
-
-**📈 Track these matches** (results view) or **📈 track this portfolio**
-(after allocating) freezes the current set as a **cohort** and follows it
-forward — the out-of-sample complement to the backtest above, at the
-identical horizons/baseline/entry convention, so the two numbers are
-directly comparable. Nothing is ever dropped: a symbol that later
-delists or gets suspended is flagged stale and carries its last close
-forward instead of quietly exiting the sample, which is the one bias a
-backtest can't remove and a forward tracker can. Running the screen
-with an explicit **as-of** date first and then tracking it freezes a
-**replay** cohort instead — as of that historical date, with everything
-that happened after already visible, so it's in-sample by construction
-and excluded from the out-of-sample scorecard (a REPLAY badge marks it
-everywhere). The **📈 cohorts** panel lists every tracked cohort (age,
-current return, next milestone due), opens into a per-symbol detail
-table (click a symbol for its full chart with the entry date marked)
-plus a **performance panel** — cumulative return, excess vs. baseline
-and vs. Nifty, annualised vol, max drawdown with dates, hit rates,
-weighted contributors, and an equity curve, evaluable to any date (not
-just the fixed 5/20/60-bar milestones) — and links to a **scorecard**:
-in-sample (backtest) vs. out-of-sample (cohorts) side by side per
-horizon, with the mean suppressed below 20 tracked names rather than
-shown with false confidence, plus a **T1 retirement check** (≥6
-cohorts and ≥90 days of OOS evidence, retire if mean excess < 0 or hit
-rate < 45% — decided before any preset's numbers existed, see
-[EVIDENCE_PROTOCOL.md](EVIDENCE_PROTOCOL.md), currently a draft
-awaiting sign-off). See [TECHNICAL_DESIGN.md
-§12h](TECHNICAL_DESIGN.md)/[§12i](TECHNICAL_DESIGN.md)/[§12n](TECHNICAL_DESIGN.md)
-for the full methodology.
-
-With no price store yet, the app boots into a labelled 11-stock demo
-universe so everything above is explorable immediately after clone.
-
-**Universe selector** — a dropdown in the header switches the whole app
-between registered universes: **Nifty 500** (500 large/mid/small-cap
-names, ₹0.5cr liquidity gate), **NSE Full** (all 2,047 NSE EQ-series
-symbols, a stricter ₹2cr gate for its much longer tail of thin names),
-and **NSE Equity ETFs** (36 curated broad domestic equity-index ETFs —
-NIFTYBEES, BANKBEES, and the like — ₹0.1cr gate). Neither NSE Full nor
-the ETF universe carries sector/industry data (NSE's raw listings don't
-have a classification the way the Nifty 500 index does), so a
-sector-based screen on either warns loudly instead of silently matching
-nothing, and the two sector-dependent presets hide themselves from the
-dropdown when either is active. The same applies to market-cap tier
-(`cap_tier`) — large/mid/small classification only exists on Nifty 500,
-so the three cap-tier presets are likewise Nifty-500-only. The universe dropdown itself is hidden
-until a second universe is actually backfilled (`--universe nse_full`
-or `--universe nse_etf` on `backfill`, see below). Switching resets any
-in-progress screen; the first switch to a universe in a given server
-run takes a couple of minutes for a large universe (building indicators
-for every symbol) and is instant after that.
+**Universes.** The selector at the top left switches every page between
+**Nifty 500** (₹0.5cr liquidity gate, point-in-time membership, sectors,
+pairs), **NSE Full** (all ~2,000 NSE EQ-series symbols, ₹2cr gate) and
+**NSE Equity ETFs** (36 curated broad equity-index ETFs). NSE's raw
+listings carry no sector or market-cap classification, so in the other two
+the sector and cap-tier presets are hidden, Pairs explains why it's off, and
+for ETFs the stock-specific-moves panel is hidden. A universe needs a
+one-time `python -m screener.cli backfill --universe nse_full` (or
+`nse_etf`) before it can be picked; after that the Telegram bot's evening
+run updates it too, after the digest. The first switch to NSE Full in a
+server run takes a few minutes (it loads indicators for every symbol);
+switching unloads the other universes to keep memory down. The selection
+is for the whole server and resets to Nifty 500 when it restarts.
+Watchlist entries remember the universe they were tagged in, and show
+which one when they can't be priced in the current universe.
 
 ## CLI usage
 
@@ -780,12 +671,11 @@ pytest -m perf tests/perf_bench.py         # performance-regression harness (exc
                                            # the default run above) — run before version tags
 pytest -m perf tests/test_pairs.py         # + pairs formation parallel/serial equivalence
                                            # (excluded: pool startup is slow, not a benchmark)
-cd web/visual && npm test                  # visual regression: 6 baseline screenshots
                                            # against a live demo-mode server (see below)
 python -m tests.golden_harness             # live parser scoring vs 33 hand-verified queries
 ```
 
-CI runs the offline suite on every push. The live harness gates any change to the parser prompt: N/N or it doesn't ship (also runnable as a manual GitHub Actions job — `.github/workflows/golden-harness.yml`). The visual suite needs a real running server in **demo mode** for deterministic screenshots — `SCREENER_FORCE_DEMO=1 python -m screener.webapp` in one terminal, `cd web/visual && npm install && npx playwright install chromium && npm test` in another; `npm run update` regenerates the committed baseline after an intentional UI change.
+CI runs the offline suite on every push. The live harness gates any change to the parser prompt: N/N or it doesn't ship (also runnable as a manual GitHub Actions job — `.github/workflows/golden-harness.yml`).
 
 ## Roadmap
 

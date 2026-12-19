@@ -37,7 +37,7 @@ import threading
 
 import pandas as pd
 from fastapi import FastAPI
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
 from . import (allocate, backtest, cohort_perf, cohorts as cohorts_mod, data_ingest,
@@ -136,9 +136,8 @@ _ACTIVE_UNIVERSE = universes.DEFAULT_UNIVERSE
 
 def _demo_forced() -> bool:
     """SCREENER_FORCE_DEMO=1 boots demo mode regardless of a local price
-    store — used by the visual-regression suite (web/visual) so its
-    screenshots compare against deterministic synthetic data instead of
-    a real store that drifts every trading day."""
+    store — for screenshots and demos against deterministic synthetic
+    data instead of a real store that drifts every trading day."""
     return _os.environ.get("SCREENER_FORCE_DEMO", "") not in ("", "0")
 
 
@@ -226,38 +225,25 @@ class ChartIn(BaseModel):
     spec: dict
 
 
-@app.get("/")
-def index():
-    return FileResponse(config.ROOT / "web" / "index.html")
+# The original vanilla-JS interface (web/index.html, app.js, app.css) was
+# retired on 2026-12-19: the React dashboard at /app does everything it
+# did. Old URLs and bookmarks redirect to the matching dashboard page.
+_OLD_PAGES = {"/": "", "/recent": "#/today", "/dashboard": "#/today",
+              "/my-screens": "#/screens", "/watchlist": "#/watchlist",
+              "/cohorts": "#/cohorts", "/pairs": "#/pairs"}
 
 
-@app.get("/recent")
-@app.get("/watchlist")
-@app.get("/my-screens")
-@app.get("/dashboard")
-@app.get("/cohorts")
-@app.get("/pairs")
-def spa_routes():
-    """Server-side fallback for the client-side router (ROADMAP Item 28)
-    — a direct link or refresh on e.g. /cohorts must still serve the
-    SPA shell, not 404; app.js's own router then renders the right page
-    client-side from location.pathname."""
-    return FileResponse(config.ROOT / "web" / "index.html")
+def _redirect_to(target: str):
+    from fastapi.responses import RedirectResponse
+
+    def redirect():
+        return RedirectResponse(target, status_code=307)
+    return redirect
 
 
-@app.get("/app.css")
-def app_css():
-    """Served as a static file (ROADMAP Item 11 monolith split) rather
-    than inlined in index.html — no build step, no framework, just
-    three files instead of one."""
-    return FileResponse(config.ROOT / "web" / "app.css",
-                        media_type="text/css")
-
-
-@app.get("/app.js")
-def app_js():
-    return FileResponse(config.ROOT / "web" / "app.js",
-                        media_type="application/javascript")
+for _path, _hash in _OLD_PAGES.items():
+    app.add_api_route(_path, _redirect_to(f"/app/{_hash}"), methods=["GET"],
+                      include_in_schema=False)
 
 
 @app.get("/api/status")
@@ -281,6 +267,19 @@ def universes_list():
            for u in universes.UNIVERSES.values()]
 
 
+def activate_universe(universe_id: str) -> dict:
+    """Make `universe_id` the one every endpoint reads, and drop the other
+    universes' loaded panels: NSE Full's indicators alone are several
+    hundred MB, so holding every universe at once would only cost memory
+    (switching back reloads from the panel cache in seconds)."""
+    global _ACTIVE_UNIVERSE
+    _ACTIVE_UNIVERSE = universe_id
+    with _lock:
+        for uid in [u for u in _state if u != universe_id]:
+            del _state[uid]
+    return _load_state(universe_id)
+
+
 class UniverseIn(BaseModel):
     id: str
 
@@ -290,14 +289,12 @@ def set_active_universe(body: UniverseIn):
     """Switches which universe every subsequent request reads from —
     a process-wide selection, not per-request (see `_ACTIVE_UNIVERSE`'s
     docstring above)."""
-    global _ACTIVE_UNIVERSE
     if body.id not in universes.UNIVERSES:
         return JSONResponse(
             {"error": f"unknown universe {body.id!r}; must be one of "
                       f"{sorted(universes.UNIVERSES)}"},
             status_code=422)
-    _ACTIVE_UNIVERSE = body.id
-    st = _load_state(_ACTIVE_UNIVERSE)
+    st = activate_universe(body.id)
     return {"active": _ACTIVE_UNIVERSE, "mode": st["mode"],
            "as_of": st["as_of"], "universe_size": len(st["panels"])}
 
@@ -1610,6 +1607,5 @@ if _APP_DIR.exists():
 if __name__ == "__main__":
     import uvicorn
     port = _resolve_port()
-    print(f"NSE screener on http://127.0.0.1:{port}")
-    print(f"New dashboard:  http://127.0.0.1:{port}/app/")
+    print(f"NSE screener dashboard: http://127.0.0.1:{port}/app/")
     uvicorn.run("screener.webapp:app", host="127.0.0.1", port=port)

@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { deleteWatch, fetchWatchlist, patchWatch, type WatchItem } from "../api/client";
+import { deleteWatch, fetchStatus, fetchWatchlist, patchWatch, type WatchItem } from "../api/client";
 import { Table, type Column } from "../components/Table";
 import { Badge, Button, ErrorBox, fmt, Panel, Pct, Spinner } from "../components/ui";
 import { actions, useApp } from "../state";
@@ -58,6 +58,7 @@ export function Watchlist() {
   const asOf = useApp((s) => s.asOf);
   const qc = useQueryClient();
   const q = useQuery({ queryKey: ["watchlist"], queryFn: fetchWatchlist });
+  const { data: status } = useQuery({ queryKey: ["status"], queryFn: fetchStatus });
   const [editing, setEditing] = useState<WatchItem | null>(null);
   const remove = useMutation({
     mutationFn: (id: string) => deleteWatch(id),
@@ -69,7 +70,9 @@ export function Watchlist() {
       render: (r) => (
         <span className="flex items-center gap-1.5">
           <span className="font-mono">{r.symbol}</span>
-          {!r.in_index_today && <span title="Not in Nifty 500 today" className="text-[10px] text-accent">ex</span>}
+          {r.close == null && r.universe_id !== status?.universe_id
+            ? <span title={`Tagged in another universe (${r.universe_id}); switch to it to see prices`} className="text-[10px] text-faint">{r.universe_id}</span>
+            : !r.in_index_today && <span title="Not an index member today" className="text-[10px] text-accent">ex</span>}
           {r.note && <span title={r.note} className="text-faint">✎</span>}
         </span>
       ) },

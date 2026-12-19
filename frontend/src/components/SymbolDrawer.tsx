@@ -121,7 +121,7 @@ export function SymbolDrawer() {
         <div className="min-w-0">
           <div className="flex items-center gap-2">
             <h2 className="font-mono text-base font-semibold">{symbol}</h2>
-            {d && !d.in_index_today && <Badge tone="accent">not in Nifty 500 today</Badge>}
+            {d && !d.in_index_today && <Badge tone="accent">not an index member today</Badge>}
           </div>
           <p className="truncate text-xs text-muted">{d ? `${d.name ?? ""}${d.industry ? ` · ${d.industry}` : ""}` : " "}</p>
         </div>

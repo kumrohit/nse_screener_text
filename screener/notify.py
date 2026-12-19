@@ -43,6 +43,7 @@ DEFAULTS = {
     "digest_time": "19:40",      # weekdays, IST: update (if run_update) then digest
     "brief_time": "08:45",       # weekdays, IST
     "run_update": True,
+    "also_update": ["nse_etf", "nse_full"],   # after the digest, if backfilled
     "capital": None,             # default for /size
     "pair_min_oos": 0.5,         # alert only on pairs that reverted this often out of sample
     "alerts": {"new_match": True, "watchlist": True, "pairs": True,
@@ -340,7 +341,8 @@ def evening(snap: dict, state: dict, settings: dict, late: bool = False
                 and w.get("to_stop_pct") is not None and w.get("atr_pct")
                 and w["to_stop_pct"] <= NEAR_STOP_ATR * w["atr_pct"]]
         broke = [w for w in snap["watch"] if w.get("still_holds") is False]
-        nodata = [w for w in snap["watch"] if w.get("close") is None]
+        nodata = [w for w in snap["watch"] if w.get("close") is None
+                  and w.get("universe_id", "nifty500") == "nifty500"]   # ETFs etc. aren't priced here
         best = sorted([w for w in snap["watch"] if w.get("move_pct") is not None],
                       key=lambda w: w["move_pct"], reverse=True)
         if best:

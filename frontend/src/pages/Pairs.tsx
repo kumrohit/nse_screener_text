@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { ColorType, createChart, HistogramSeries, LineSeries, LineStyle, type Time } from "lightweight-charts";
 import { useEffect, useRef, useState } from "react";
-import { fetchPairDetail, fetchPairs, pairsCsvUrl, type PairDetail, type PairRow, type PairsQuery } from "../api/client";
+import { fetchPairDetail, fetchPairs, fetchStatus, pairsCsvUrl, type PairDetail, type PairRow, type PairsQuery } from "../api/client";
 import { Table, type Column } from "../components/Table";
 import { Badge, ErrorBox, fmt, Panel, Spinner } from "../components/ui";
 import { actions } from "../state";
@@ -156,6 +156,22 @@ function Detail({ row, entry }: { row: PairRow; entry: number }) {
 }
 
 export function Pairs() {
+  const { data: status } = useQuery({ queryKey: ["status"], queryFn: fetchStatus });
+  if (status && !status.features.pairs) {
+    return (
+      <div className="p-4">
+        <h1 className="mb-2 text-lg font-semibold">Pairs</h1>
+        <p className="max-w-xl text-sm text-muted">
+          Pairs need industry groups and NSE's F&amp;O list to pick same-sector pairs with a shortable leg,
+          and {status.universe_name} has neither. Switch to Nifty 500 at the top to see them.
+        </p>
+      </div>
+    );
+  }
+  return <PairsPage />;
+}
+
+function PairsPage() {
   const [q, setQ] = useState<PairsQuery>({ method: "distance", entry_z: 2, limit: 100, signals_only: false });
   const [sel, setSel] = useState<PairRow | null>(null);
   const res = useQuery({ queryKey: ["pairs", q], queryFn: () => fetchPairs(q) });

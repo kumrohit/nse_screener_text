@@ -9,8 +9,8 @@ const p100 = (v: number | null | undefined) => (v == null ? null : 100 * v);
 /** One verdict per horizon, in words: is the edge distinguishable from zero? */
 function verdict(h: BacktestOut["horizons"][number]) {
   if (h.insufficient || h.ci_lo == null || h.ci_hi == null) return <Badge>too few events</Badge>;
-  if (h.ci_lo > 0) return <Badge tone="up">beats the index average</Badge>;
-  if (h.ci_hi < 0) return <Badge tone="down">trails the index average</Badge>;
+  if (h.ci_lo > 0) return <Badge tone="up">beats the universe average</Badge>;
+  if (h.ci_hi < 0) return <Badge tone="down">trails the universe average</Badge>;
   return <Badge>no clear edge</Badge>;
 }
 
@@ -21,7 +21,7 @@ function Backtest({ d }: { d: BacktestOut }) {
       <table className="w-full text-[12px]">
         <thead className="text-[11px] text-faint">
           <tr className="[&>th]:px-3 [&>th]:py-1.5 [&>th]:text-right [&>th:first-child]:text-left">
-            <th>Hold</th><th>Events</th><th title="average return after costs">Net return</th><th title="same-date Nifty 500 average">Index avg</th>
+            <th>Hold</th><th>Events</th><th title="average return after costs">Net return</th><th title="same-date average of every stock in the universe">Universe avg</th>
             <th>Excess (mean)</th><th>Excess (median)</th><th title="share of events beating the index, net">Hit rate</th>
             <th title="bootstrap 5–95% range of the mean excess">5–95% range</th><th title="average of the worst 5% of events">Worst 5%</th><th />
           </tr>
@@ -75,7 +75,7 @@ function Backtest({ d }: { d: BacktestOut }) {
         </div>
       )}
       <ul className="list-disc border-t border-line py-2 pl-7 pr-3 text-[11px] text-muted">
-        <li>In-sample event study: entry next open, {fmt(d.cost_pct, 2)}% round-trip cost, compared with the average Nifty 500 stock on the same dates.</li>
+        <li>In-sample event study: entry next open, {fmt(d.cost_pct, 2)}% round-trip cost, compared with the average stock in the universe on the same dates.</li>
         {d.survivorship_note && <li>{d.survivorship_note}</li>}
         {d.warnings.map((w) => <li key={w}>{w}</li>)}
       </ul>

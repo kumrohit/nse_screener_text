@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
 import {
-  createCohort, fetchFrequent, fetchPresets, parseText, runScreen, validateSpec, type MatchRow, type Spec, type ValidateOut,
+  createCohort, fetchFrequent, fetchPresets, fetchStatus, parseText, runScreen, validateSpec, type MatchRow, type Spec, type ValidateOut,
 } from "../api/client";
 import { Builder } from "../components/Builder";
 import { Evidence } from "../components/Evidence";
@@ -70,6 +70,17 @@ function Library({ onPick, current }: { onPick: (spec: Spec, name: string) => vo
       ))}
     </div>
   );
+}
+
+function downloadCsv(file: string, rows: MatchRow[]) {
+  const cols: (keyof MatchRow)[] = ["symbol", "name", "industry", "close", "pct_vs_ema50", "rsi", "vol_ratio", "ret_1m_pct", "ret_3m_pct", "pct_from_52w_high"];
+  const cell = (v: unknown) => (v == null ? "" : /[",\n]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : String(v));
+  const csv = [cols.join(","), ...rows.map((r) => cols.map((c) => cell(r[c])).join(","))].join("\n");
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv" }));
+  a.download = file;
+  a.click();
+  URL.revokeObjectURL(a.href);
 }
 
 const STARTER: Spec = { logic: "AND", conditions: [{ type: "compare", left: "close", op: ">", right: "ema_50" }] };
@@ -153,6 +164,12 @@ export function Screens() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [handed, valid]);
 
+  // results belong to the universe they ran in: clear them on a switch
+  const { data: status } = useQuery({ queryKey: ["status"], queryFn: fetchStatus });
+  const uid = status?.universe_id;
+  useEffect(() => { run.reset(); track.reset(); // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [uid]);
+
   const hash = !jsonError && check.data?.ok ? check.data.spec_hash ?? null : null;
   return (
     <div className="grid h-full grid-cols-[240px_1fr]">
@@ -206,7 +223,11 @@ export function Screens() {
                 title={`${run.data.n_matches} match${run.data.n_matches === 1 ? "" : "es"} · ${run.data.as_of}`}
                 right={
                   <span className="flex items-center gap-3">
-                    <span>{run.data.universe_size} index members · data {run.data.data_version}</span>
+                    <span>{run.data.universe_size} stocks · data {run.data.data_version}</span>
+                    {run.data.n_matches > 0 && (
+                      <Button onClick={() => downloadCsv(`${name.replace(/[^\w-]+/g, "_").slice(0, 40)}_${run.data!.as_of}.csv`, run.data!.matches)}
+                        title="Download these matches as CSV">CSV</Button>
+                    )}
                     {run.data.n_matches > 0 && (
                       track.isSuccess ? <Badge tone="up">tracking as a cohort</Badge> : (
                         <Button onClick={() => track.mutate(run.data!.matches.map((m) => m.symbol))} disabled={track.isPending || !valid}
