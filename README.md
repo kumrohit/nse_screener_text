@@ -366,7 +366,14 @@ line to switch back.
 
 ## New dashboard (Phase 3)
 
-Open **http://127.0.0.1:8601/app** with the usual `python -m screener.webapp`.
+Open **http://127.0.0.1:8601/app** with the usual `python -m screener.webapp`,
+or keep it running in the background (starts at login, restarts if it
+stops; not needed to pick up new data, which it reloads by itself):
+`zsh scripts/install_webapp.sh` (`--restart` after a code update,
+`--remove` to uninstall; log in `data/logs/webapp.log`). Background
+services don't see your shell's exports, so put `ANTHROPIC_API_KEY=...` in
+the project's git-ignored `.env` for the plain-English box; the web server
+and the bot both read it.
 Today (your most-run or pinned screens), Screens, Watchlist, Sizing, Pairs,
 Cohorts and Data are all built; the current interface at
 http://127.0.0.1:8601/ keeps running alongside until you no longer need it.

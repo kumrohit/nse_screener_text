@@ -73,6 +73,9 @@ async def _lifespan(_app):
     yield
 
 
+from . import envfile as _envfile  # noqa: E402
+_envfile.load()          # ANTHROPIC_API_KEY etc. for the background service
+
 app = FastAPI(title="NSE Text Screener", lifespan=_lifespan)
 
 _UNSAFE = {"POST", "PUT", "PATCH", "DELETE"}

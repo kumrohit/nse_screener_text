@@ -702,7 +702,8 @@ def _screen_buttons(snap) -> list | None:
 
 
 def main(argv=None) -> None:
-    from . import telegram_api
+    from . import envfile, telegram_api
+    envfile.load()                    # ANTHROPIC_API_KEY for /ask
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     token = notify.bot_token()
     if not token:
