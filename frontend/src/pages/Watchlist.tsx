@@ -77,6 +77,7 @@ export function Watchlist() {
     { key: "days", label: "Days", value: (r) => r.days_held, render: (r) => r.days_held, align: "right" },
     { key: "entry", label: "Entry", value: (r) => r.close_at_tag, render: (r) => fmt(r.close_at_tag, 2), align: "right" },
     { key: "close", label: "Close", value: (r) => r.close, render: (r) => fmt(r.close, 2), align: "right" },
+    { key: "day", label: "Day", value: (r) => r.day_pct, render: (r) => <Pct v={r.day_pct} />, align: "right" },
     { key: "move", label: "Since tag", value: (r) => r.move_pct, render: (r) => <Pct v={r.move_pct} />, align: "right" },
     { key: "excess", label: "vs index", value: (r) => r.excess_pct, render: (r) => <Pct v={r.excess_pct} />, align: "right" },
     { key: "worst", label: "Worst", value: (r) => r.worst_pct, render: (r) => <Pct v={r.worst_pct} />, align: "right" },

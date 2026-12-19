@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
-import { fetchFrequent, fetchMovers, fetchPresets, fetchStatus, fetchWatchEvents, runScreen, type Spec } from "../api/client";
+import { fetchFrequent, fetchMovers, fetchPresets, fetchStatus, fetchWatchEvents, fetchWatchlist, runScreen, type Spec } from "../api/client";
 import { EventLine } from "../components/Events";
 import { Badge, Button, ErrorBox, fmt, Panel, Pct, Spinner } from "../components/ui";
 import { actions, useApp } from "../state";
@@ -89,25 +89,54 @@ function MoversPanel({ asOf }: { asOf: string | null }) {
   );
 }
 
-function WatchEventsPanel() {
-  const q = useQuery({ queryKey: ["watch-events"], queryFn: fetchWatchEvents });
-  if (q.isLoading || q.error || !q.data) return null;
-  const d = q.data;
-  if (!d.symbols.length) return null;
+function WatchPanel() {
+  const wl = useQuery({ queryKey: ["watchlist"], queryFn: fetchWatchlist });
+  const ev = useQuery({ queryKey: ["watch-events"], queryFn: fetchWatchEvents });
+  const items = wl.data?.items ?? [];
+  if (wl.isLoading) return <Panel title="Your watchlist"><div className="p-3"><Spinner /></div></Panel>;
+  if (!items.length) return null;
+  const d = ev.data;
   return (
-    <Panel title="Your watchlist: events" right={`${d.symbols.length} stocks`}>
-      <div className="space-y-2 px-3 py-2">
-        <div>
-          <h4 className="text-[10px] uppercase tracking-wide text-faint">Next 3 weeks</h4>
-          {d.upcoming.length ? <ul className="divide-y divide-line/60">{d.upcoming.slice(0, 8).map((e) => <EventLine key={e.uid} e={e} showSymbol />)}</ul>
-            : <p className="py-1 text-xs text-muted">No board meetings, results or ex-dates scheduled.</p>}
+    <Panel title="Your watchlist" right={<button type="button" className="hover:text-accent" onClick={() => actions.go("watchlist")}>{items.length} stocks · open →</button>}>
+      <table className="w-full text-[12px]">
+        <thead className="text-[11px] text-faint">
+          <tr className="[&>th]:px-3 [&>th]:py-1 [&>th]:text-right [&>th:first-child]:text-left">
+            <th>Stock</th><th>Close</th><th>Day</th><th>Since tag</th><th title={`move minus ${wl.data?.benchmark_label ?? "index"}`}>vs index</th><th>To stop</th>
+          </tr>
+        </thead>
+        <tbody>
+          {[...items].sort((a, b) => (b.move_pct ?? -1e9) - (a.move_pct ?? -1e9)).slice(0, 12).map((w) => (
+            <tr key={w.id} onClick={() => actions.openSymbol(w.symbol)}
+              className="cursor-pointer border-t border-line/60 hover:bg-raised [&>td]:px-3 [&>td]:py-1 [&>td]:text-right [&>td:first-child]:text-left">
+              <td>
+                <span className="font-mono">{w.symbol}</span>
+                {w.stop_hit && <Badge tone="down">stop hit</Badge>}
+                {w.still_holds === false && <span className="ml-1 text-[10px] text-down" title="no longer meets the screen it was tagged from">setup broken</span>}
+                {w.close == null && <span className="ml-1 text-[10px] text-faint">no data</span>}
+              </td>
+              <td className="num">{fmt(w.close, 2)}</td>
+              <td><Pct v={w.day_pct} /></td>
+              <td><Pct v={w.move_pct} /></td>
+              <td><Pct v={w.excess_pct} /></td>
+              <td>{w.stop ? <Pct v={w.to_stop_pct} /> : <span className="text-faint" title="no stop set: Edit it on the Watchlist page">—</span>}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {d && d.symbols.length > 0 && (
+        <div className="space-y-2 border-t border-line px-3 py-2">
+          <div>
+            <h4 className="text-[10px] uppercase tracking-wide text-faint">Events · next 3 weeks</h4>
+            {d.upcoming.length ? <ul className="divide-y divide-line/60">{d.upcoming.slice(0, 6).map((e) => <EventLine key={e.uid} e={e} showSymbol />)}</ul>
+              : <p className="py-1 text-xs text-muted">No board meetings, results or ex-dates scheduled.</p>}
+          </div>
+          <div>
+            <h4 className="text-[10px] uppercase tracking-wide text-faint">Events · last week (medium and high importance)</h4>
+            {d.recent.length ? <ul className="divide-y divide-line/60">{d.recent.slice(0, 6).map((e) => <EventLine key={e.uid} e={e} showSymbol />)}</ul>
+              : <p className="py-1 text-xs text-muted">Nothing filed that matters.</p>}
+          </div>
         </div>
-        <div>
-          <h4 className="text-[10px] uppercase tracking-wide text-faint">Last week (medium and high importance)</h4>
-          {d.recent.length ? <ul className="divide-y divide-line/60">{d.recent.slice(0, 8).map((e) => <EventLine key={e.uid} e={e} showSymbol />)}</ul>
-            : <p className="py-1 text-xs text-muted">Nothing filed that matters.</p>}
-        </div>
-      </div>
+      )}
     </Panel>
   );
 }
@@ -171,12 +200,10 @@ export function Today() {
         </div>
       </div>
       {editing && <PinEditor all={all} pinned={shown.map((p) => p.hash)} onClose={() => setEditing(false)} />}
-      {s?.mode !== "demo" && (
-        <div className="mb-4 grid grid-cols-1 gap-3 xl:grid-cols-2">
-          <MoversPanel asOf={asOf} />
-          <WatchEventsPanel />
-        </div>
-      )}
+      <div className="mb-4 grid grid-cols-1 gap-3 xl:grid-cols-2">
+        <WatchPanel />
+        {s?.mode !== "demo" && <MoversPanel asOf={asOf} />}
+      </div>
       {!pinned && !editing && (
         <p className="mb-3 text-xs text-faint">
           {frequent.length

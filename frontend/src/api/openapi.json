@@ -5230,6 +5230,18 @@
       ],
       "title": "Last Bar"
      },
+     "day_pct": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Day Pct",
+      "description": "change on the last bar, %"
+     },
      "move_pct": {
       "anyOf": [
        {

@@ -251,3 +251,14 @@ def test_cohort_create_from_the_screens_page(tmp_path, monkeypatch):
     j = r.json()
     assert j["n_symbols"] == 2 and j["spec_hash"] == dsl.spec_hash(SPEC) and j["mode"] == "forward"
     assert client.post("/api/v2/cohorts", json={"spec": SPEC, "symbols": []}).status_code == 422
+
+
+def test_watch_item_has_day_change():
+    r = client.post("/api/v2/watchlist", json={"symbol": "PULLBK"})
+    assert r.status_code == 200, r.text
+    item = r.json()
+    from screener import api_v2
+    p = api_v2._state()["panels"]["PULLBK"]
+    want = round(100 * (p["close"].iloc[-1] / p["close"].iloc[-2] - 1), 2)
+    assert item["day_pct"] == want
+    client.delete(f"/api/v2/watchlist/{item['id']}")

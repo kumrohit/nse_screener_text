@@ -1794,6 +1794,11 @@ export interface components {
             close?: number | null;
             /** Last Bar */
             last_bar?: string | null;
+            /**
+             * Day Pct
+             * @description change on the last bar, %
+             */
+            day_pct?: number | null;
             /** Move Pct */
             move_pct?: number | null;
             /** Bench Move Pct */

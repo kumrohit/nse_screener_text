@@ -518,6 +518,7 @@ class WatchItem(BaseModel):
     close_at_tag: float
     close: float | None = None
     last_bar: str | None = None
+    day_pct: float | None = Field(None, description="change on the last bar, %")
     move_pct: float | None = None
     bench_move_pct: float | None = None
     excess_pct: float | None = Field(None, description="move minus benchmark")
@@ -618,6 +619,8 @@ def _enrich(entry: dict, st: dict) -> WatchItem:
         days_held=int(len(after)),
         move_pct=round(100 * (close / base - 1), 2),
         in_index_today=bool(last.get("in_index", True)))
+    if len(panel) > 1 and float(panel["close"].iloc[-2]):
+        item["day_pct"] = round(100 * (close / float(panel["close"].iloc[-2]) - 1), 2)
     if len(after):
         item["worst_pct"] = round(100 * (float(after["low"].min()) / base - 1), 2)
         item["best_pct"] = round(100 * (float(after["high"].max()) / base - 1), 2)
