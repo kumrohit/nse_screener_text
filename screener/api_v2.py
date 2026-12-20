@@ -447,6 +447,95 @@ def run(body: RunIn) -> RunOut:
                   config_hash=config.config_hash())
 
 
+class NearMissIn(BaseModel):
+    spec: dict[str, Any]
+    as_of: str | None = None
+    limit: int = Field(30, ge=1, le=200)
+
+
+class NearMiss(BaseModel):
+    symbol: str
+    name: str | None = None
+    industry: str | None = None
+    close: float | None = None
+    ret_3m_pct: float | None = None
+    failed_index: int = Field(description="which condition failed (0-based)")
+    failed: str = Field(description="that condition in English")
+    evidence: str = Field(description="what the stock showed instead")
+
+
+class BlockerCount(BaseModel):
+    index: int
+    condition: str
+    n: int
+
+
+class NearMissOut(BaseModel):
+    as_of: str
+    n: int
+    blockers: list[BlockerCount] = Field(description="how many near misses each condition stopped")
+    near_misses: list[NearMiss]
+    note: str | None = None
+
+
+@router.post("/screens/near-misses", response_model=NearMissOut)
+def near_misses(body: NearMissIn) -> NearMissOut:
+    """Stocks that fail exactly one condition of an all-of (AND) screen,
+    with the condition and the value that missed: where the filter's edge
+    is, and which condition does most of the cutting. Same universe,
+    liquidity gate and as-of rules as a run."""
+    from . import evaluator, explain
+    try:
+        s = spec.parse(body.spec).to_dict()
+    except spec.SpecError as exc:
+        raise HTTPException(422, detail=exc.messages) from None
+    as_of = body.as_of or s.get("as_of") or "latest"
+    s["as_of"] = as_of
+    conds = s.get("conditions", [])
+    st = _state()
+    uid = _universe_id()
+    panels = panel_store.members_at(st.get("panels_pit", st["panels"]), as_of)
+    day = max((p.index[-1] for p in panels.values()), default=None)
+    if s.get("logic", "AND") != "AND" or len(conds) < 2:
+        return NearMissOut(as_of=str(pd.Timestamp(day).date()) if day is not None else as_of,
+                           n=0, blockers=[], near_misses=[],
+                           note="Near misses apply to screens that need all of two or more conditions.")
+    sec, cap, cs, br = evaluator._cross_sectional_context(s, panels, st["universe"], as_of)
+    gate = config.liquidity_gate_cr(uid)
+    uni = st["universe"].set_index("symbol") if st["universe"] is not None else None
+    found: list[NearMiss] = []
+    for sym, panel in panels.items():
+        i = evaluator._row_at(panel, as_of)
+        if i is None or i < 0:
+            continue
+        turnover = panel["turnover_cr"].iloc[max(0, i - 19): i + 1].median()
+        if st["mode"] == "live" and pd.notna(turnover) and turnover < gate:
+            continue
+        ev = explain.explain_symbol(panel, s, as_of, benchmark=st["benchmark"], symbol=sym,
+                                    sector_by_symbol=sec, cross_section=cs, breadth=br,
+                                    cap_tier_by_symbol=cap)
+        failed = [k for k, e in enumerate(ev) if not e["passed"]]
+        if len(failed) != 1:
+            continue
+        k = failed[0]
+        last = panel.iloc[i]
+        meta = uni.loc[sym] if uni is not None and sym in uni.index else None
+        r3 = panel["close"].iloc[i] / panel["close"].iloc[i - 63] - 1 if i >= 63 else None
+        found.append(NearMiss(
+            symbol=sym, name=None if meta is None else str(meta.get("name", sym)),
+            industry=None if meta is None or pd.isna(meta.get("industry")) else str(meta["industry"]),
+            close=_num(last["close"]), ret_3m_pct=_num(100 * r3) if r3 is not None else None,
+            failed_index=k, failed=ev[k]["description"], evidence=ev[k]["evidence"]))
+    counts: dict[int, int] = {}
+    for m in found:
+        counts[m.failed_index] = counts.get(m.failed_index, 0) + 1
+    blockers = [BlockerCount(index=k, condition=next(m.failed for m in found if m.failed_index == k), n=n)
+                for k, n in sorted(counts.items(), key=lambda kv: -kv[1])]
+    found.sort(key=lambda m: (m.ret_3m_pct is None, -(m.ret_3m_pct or 0)))
+    return NearMissOut(as_of=str(pd.Timestamp(day).date()) if day is not None else as_of,
+                       n=len(found), blockers=blockers, near_misses=found[:body.limit])
+
+
 # ------------------------------------------------------------------ symbol
 class Bar(BaseModel):
     t: str

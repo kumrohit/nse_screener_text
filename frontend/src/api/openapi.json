@@ -333,6 +333,48 @@
     }
    }
   },
+  "/api/v2/screens/near-misses": {
+   "post": {
+    "tags": [
+     "v2"
+    ],
+    "summary": "Near Misses",
+    "description": "Stocks that fail exactly one condition of an all-of (AND) screen,\nwith the condition and the value that missed: where the filter's edge\nis, and which condition does most of the cutting. Same universe,\nliquidity gate and as-of rules as a run.",
+    "operationId": "near_misses_api_v2_screens_near_misses_post",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/NearMissIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/NearMissOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/api/v2/symbols/{symbol}": {
    "get": {
     "tags": [
@@ -1649,6 +1691,29 @@
     ],
     "title": "Bar"
    },
+   "BlockerCount": {
+    "properties": {
+     "index": {
+      "type": "integer",
+      "title": "Index"
+     },
+     "condition": {
+      "type": "string",
+      "title": "Condition"
+     },
+     "n": {
+      "type": "integer",
+      "title": "N"
+     }
+    },
+    "type": "object",
+    "required": [
+     "index",
+     "condition",
+     "n"
+    ],
+    "title": "BlockerCount"
+   },
    "CatalogOut": {
     "properties": {
      "conditions": {
@@ -2826,6 +2891,159 @@
      "data_version"
     ],
     "title": "MoversOut"
+   },
+   "NearMiss": {
+    "properties": {
+     "symbol": {
+      "type": "string",
+      "title": "Symbol"
+     },
+     "name": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Name"
+     },
+     "industry": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Industry"
+     },
+     "close": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Close"
+     },
+     "ret_3m_pct": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Ret 3M Pct"
+     },
+     "failed_index": {
+      "type": "integer",
+      "title": "Failed Index",
+      "description": "which condition failed (0-based)"
+     },
+     "failed": {
+      "type": "string",
+      "title": "Failed",
+      "description": "that condition in English"
+     },
+     "evidence": {
+      "type": "string",
+      "title": "Evidence",
+      "description": "what the stock showed instead"
+     }
+    },
+    "type": "object",
+    "required": [
+     "symbol",
+     "failed_index",
+     "failed",
+     "evidence"
+    ],
+    "title": "NearMiss"
+   },
+   "NearMissIn": {
+    "properties": {
+     "spec": {
+      "additionalProperties": true,
+      "type": "object",
+      "title": "Spec"
+     },
+     "as_of": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "As Of"
+     },
+     "limit": {
+      "type": "integer",
+      "maximum": 200.0,
+      "minimum": 1.0,
+      "title": "Limit",
+      "default": 30
+     }
+    },
+    "type": "object",
+    "required": [
+     "spec"
+    ],
+    "title": "NearMissIn"
+   },
+   "NearMissOut": {
+    "properties": {
+     "as_of": {
+      "type": "string",
+      "title": "As Of"
+     },
+     "n": {
+      "type": "integer",
+      "title": "N"
+     },
+     "blockers": {
+      "items": {
+       "$ref": "#/components/schemas/BlockerCount"
+      },
+      "type": "array",
+      "title": "Blockers",
+      "description": "how many near misses each condition stopped"
+     },
+     "near_misses": {
+      "items": {
+       "$ref": "#/components/schemas/NearMiss"
+      },
+      "type": "array",
+      "title": "Near Misses"
+     },
+     "note": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Note"
+     }
+    },
+    "type": "object",
+    "required": [
+     "as_of",
+     "n",
+     "blockers",
+     "near_misses"
+    ],
+    "title": "NearMissOut"
    },
    "PairDetailOut": {
     "properties": {

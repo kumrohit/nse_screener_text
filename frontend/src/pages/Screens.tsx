@@ -5,6 +5,7 @@ import {
 } from "../api/client";
 import { Builder } from "../components/Builder";
 import { Evidence } from "../components/Evidence";
+import { NearMisses } from "../components/NearMisses";
 import { Table, type Column } from "../components/Table";
 import { Badge, Button, ErrorBox, fmt, Panel, Pct, Spinner } from "../components/ui";
 import { actions, useApp } from "../state";
@@ -130,7 +131,7 @@ export function Screens() {
   const [text, setText] = useState(show(handed?.spec ?? STARTER));
   const [jsonError, setJsonError] = useState<string | null>(null);
   const [editor, setEditor] = useState<"builder" | "json">("builder");
-  const [tab, setTab] = useState<"matches" | "evidence">("matches");
+  const [tab, setTab] = useState<"matches" | "near" | "evidence">("matches");
 
   const load = (s: Spec, n: string) => { setName(n); setSpec(s); setText(show(s)); setJsonError(null); run.reset(); track.reset(); };
   useEffect(() => { if (handed) load(handed.spec, handed.name); // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -213,7 +214,7 @@ export function Screens() {
             )}
           </div>
         </Panel>
-        <Tabs value={tab} onChange={setTab} options={[["matches", run.data ? `Matches (${run.data.n_matches})` : "Matches"], ["evidence", "Evidence"]]} />
+        <Tabs value={tab} onChange={setTab} options={[["matches", run.data ? `Matches (${run.data.n_matches})` : "Matches"], ["near", "Near misses"], ["evidence", "Evidence"]]} />
         {tab === "matches" && (
           <>
             {run.error && <ErrorBox error={run.error} />}
@@ -247,6 +248,9 @@ export function Screens() {
             )}
           </>
         )}
+        {tab === "near" && (valid && hash
+          ? <NearMisses spec={spec} specHash={hash} asOf={asOf} universe={uid} name={name} />
+          : <p className="text-xs text-muted">Fix the screen's errors to see its near misses.</p>)}
         {tab === "evidence" && (valid ? <Evidence spec={spec} specHash={hash} /> : <p className="text-xs text-muted">Fix the screen's errors to see its evidence.</p>)}
       </div>
     </div>

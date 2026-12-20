@@ -195,6 +195,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v2/screens/near-misses": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Near Misses
+         * @description Stocks that fail exactly one condition of an all-of (AND) screen,
+         *     with the condition and the value that missed: where the filter's edge
+         *     is, and which condition does most of the cutting. Same universe,
+         *     liquidity gate and as-of rules as a run.
+         */
+        post: operations["near_misses_api_v2_screens_near_misses_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v2/symbols/{symbol}": {
         parameters: {
             query?: never;
@@ -581,6 +604,15 @@ export interface components {
             c: number;
             /** V */
             v?: number | null;
+        };
+        /** BlockerCount */
+        BlockerCount: {
+            /** Index */
+            index: number;
+            /** Condition */
+            condition: string;
+            /** N */
+            n: number;
         };
         /** CatalogOut */
         CatalogOut: {
@@ -1013,6 +1045,64 @@ export interface components {
             notes: string[];
             /** Data Version */
             data_version: string;
+        };
+        /** NearMiss */
+        NearMiss: {
+            /** Symbol */
+            symbol: string;
+            /** Name */
+            name?: string | null;
+            /** Industry */
+            industry?: string | null;
+            /** Close */
+            close?: number | null;
+            /** Ret 3M Pct */
+            ret_3m_pct?: number | null;
+            /**
+             * Failed Index
+             * @description which condition failed (0-based)
+             */
+            failed_index: number;
+            /**
+             * Failed
+             * @description that condition in English
+             */
+            failed: string;
+            /**
+             * Evidence
+             * @description what the stock showed instead
+             */
+            evidence: string;
+        };
+        /** NearMissIn */
+        NearMissIn: {
+            /** Spec */
+            spec: {
+                [key: string]: unknown;
+            };
+            /** As Of */
+            as_of?: string | null;
+            /**
+             * Limit
+             * @default 30
+             */
+            limit: number;
+        };
+        /** NearMissOut */
+        NearMissOut: {
+            /** As Of */
+            as_of: string;
+            /** N */
+            n: number;
+            /**
+             * Blockers
+             * @description how many near misses each condition stopped
+             */
+            blockers: components["schemas"]["BlockerCount"][];
+            /** Near Misses */
+            near_misses: components["schemas"]["NearMiss"][];
+            /** Note */
+            note?: string | null;
         };
         /** PairDetailOut */
         PairDetailOut: {
@@ -2373,6 +2463,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RunOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    near_misses_api_v2_screens_near_misses_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NearMissIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NearMissOut"];
                 };
             };
             /** @description Validation Error */

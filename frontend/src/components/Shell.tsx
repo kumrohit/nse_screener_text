@@ -115,8 +115,8 @@ function UniversePicker() {
         title="Which stocks every page screens, sizes and charts"
       >
         {(list.data ?? []).map((u) => (
-          <option key={u.id} value={u.id} disabled={!u.available}>
-            {u.name}{u.available ? "" : " (no data: backfill first)"}
+          <option key={u.id} value={u.id} disabled={!u.available && !u.active}>
+            {u.name}{u.available || u.active ? "" : " (no data: backfill first)"}
           </option>
         ))}
       </select>

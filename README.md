@@ -388,7 +388,9 @@ as a forward cohort ("Track these matches"). The Evidence tab shows the
 screen's backtest (net of costs against the same-date index average, per
 holding period, with a 5–95% range, a verdict, events per month and
 parameter sensitivity), its forward cohorts and how trade management did
-across them, and the research note behind a preset.
+across them, and the research note behind a preset. The Near misses tab
+lists stocks that fail exactly one condition of an all-of screen, with the
+value that missed, and counts which condition stops the most.
 Pairs: same-sector pairs (short leg F&O-eligible) ranked by distance or by
 cointegration after false-discovery control, each with today's z against
 its frozen formation stats, and an out-of-sample record. The record
@@ -494,7 +496,10 @@ the sector and cap-tier presets are hidden, Pairs explains why it's off, and
 for ETFs the stock-specific-moves panel is hidden. A universe needs a
 one-time `python -m screener.cli backfill --universe nse_full` (or
 `nse_etf`) before it can be picked; after that the Telegram bot's evening
-run updates it too, after the digest. The first switch to NSE Full in a
+run updates it too, after the digest. With `PRIMARY_SOURCE = "bhavcopy"`
+those two update from NSE's daily files (already downloaded for the whole
+market by the Nifty 500 update) instead of Yahoo, so the update takes
+seconds and new listings join with their NSE history. The first switch to NSE Full in a
 server run takes a few minutes (it loads indicators for every symbol);
 switching unloads the other universes to keep memory down. The selection
 is for the whole server and resets to Nifty 500 when it restarts.

@@ -416,6 +416,10 @@ def update_all(universe: pd.DataFrame,
                 universe_mod.fetch_fno_eligible(max_age_days=7)
             except Exception as exc:  # noqa: BLE001
                 print(f"[fno] refresh failed ({exc})", file=sys.stderr)
+    if _nse_only(universe_id, bhav):
+        prices, report = extend_from_bhavcopy(universe, universe_id, bhav)
+        report["bhavcopy_error"] = bhav_error
+        return prices, report
     prices = incremental_update(universe, universe_id=universe_id)
     target = max(pd.Timestamp(bench.index.max()), prices["date"].max())
     filled, report = fill_latest_gaps(prices, universe, target, bhav,
@@ -428,9 +432,65 @@ def update_all(universe: pd.DataFrame,
     return filled, report
 
 
+def _nse_only(universe_id: str, bhav: pd.DataFrame | None) -> bool:
+    """NSE Full and the ETF universe update from NSE's own daily files.
+
+    With PRIMARY_SOURCE "bhavcopy" every price they're screened on already
+    comes from the bhavcopy store, which the update refreshes for the
+    whole market anyway (all ~3,700 EQ symbols, ETFs included); Yahoo was
+    only extending a store whose bars `load_prices` then replaces. So the
+    other universes skip ~2,000 Yahoo downloads (slow, rate-limited) and
+    the store is extended from NSE instead. Nifty 500 keeps Yahoo for now:
+    it's the reference the repairs and checks were built against."""
+    return (config.PRIMARY_SOURCE == "bhavcopy" and universe_id != DEFAULT_UNIVERSE
+            and bhav is not None and not bhav.empty
+            and config.price_store(universe_id).exists())
+
+
+def extend_from_bhavcopy(universe: pd.DataFrame, universe_id: str,
+                         bhav: pd.DataFrame) -> tuple[pd.DataFrame, dict]:
+    """Append NSE bars newer than each symbol's last stored bar, for every
+    current member (new listings get their whole NSE history). Raw NSE
+    prices: `load_prices` applies corporate actions to the bhavcopy series
+    the panels are built from, so these rows only carry the symbol list
+    and dates forward (staleness, data version, as-of)."""
+    store = config.price_store(universe_id)
+    prices = storage.read_parquet(store)
+    members = set(universe["symbol"])
+    last = prices.groupby("symbol")["date"].max()
+    rows = bhav[bhav["symbol"].isin(members)]
+    floor = rows["symbol"].map(last)
+    rows = rows[floor.isna() | (rows["date"] > floor)]
+    added = new_symbols = 0
+    if not rows.empty:
+        cols = ["symbol", "date", "open", "high", "low", "close", "volume"]
+        fill = _clean(rows[cols])
+        added = len(fill)
+        new_symbols = len(set(fill["symbol"]) - set(last.index))
+        prices = _clean(pd.concat([prices, fill], ignore_index=True)
+                        .drop_duplicates(subset=["symbol", "date"], keep="first"))
+        write_parquet_atomic(prices, store, index=False)
+    latest = prices["date"].max()
+    now_last = prices.groupby("symbol")["date"].max()
+    now_last = now_last[now_last.index.isin(members)]
+    behind = sorted(now_last.index[now_last < latest])
+    return prices, {"target": str(latest.date()), "as_of": str(latest.date()),
+                    "source": "nse", "rows_added": added, "new_symbols": new_symbols,
+                    "missing": 0, "retried": 0, "filled_from_nse": 0,
+                    "still_missing": [], "behind": behind}
+
+
 def describe_update(report: dict) -> str:
     """One line for the CLI / UI toast."""
     msg = f"prices through {report['as_of']}"
+    if report.get("source") == "nse":
+        msg += f" from NSE's daily files ({report['rows_added']} new bars"
+        if report.get("new_symbols"):
+            msg += f", {report['new_symbols']} new listings"
+        msg += ")"
+        if report.get("behind"):
+            msg += (f"; {len(report['behind'])} not traded on the latest day "
+                    f"(e.g. {', '.join(report['behind'][:5])}: suspended or illiquid?)")
     if report["missing"]:
         msg += (f"; Yahoo returned no prices for {report['missing']} "
                 f"stock(s) on {report['target']}")

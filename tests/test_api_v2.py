@@ -310,3 +310,16 @@ def test_run_logs_only_when_asked():
     assert e["spec_hash"] == r["spec_hash"] and e["matched"] == [m["symbol"] for m in r["matches"]]
     freq = client.get("/api/v2/screens/frequent").json()
     assert any(f["runs"] >= 1 for f in freq)
+
+
+def test_near_misses_fail_exactly_one_condition():
+    from screener import presets
+    p = next(x for x in presets.active_presets() if x["id"] == "weekly_up_daily_dip")
+    j = client.post("/api/v2/screens/near-misses", json={"spec": p["spec"]}).json()
+    assert j["n"] == len(j["near_misses"]) > 0 and j["note"] is None
+    assert sum(b["n"] for b in j["blockers"]) == j["n"]
+    matched = {m["symbol"] for m in client.post("/api/v2/screens/run", json={"spec": p["spec"]}).json()["matches"]}
+    for m in j["near_misses"]:
+        assert m["symbol"] not in matched and m["failed"] and m["evidence"]
+    one = {"conditions": [{"type": "compare", "left": "close", "op": ">", "right": "ema_50"}]}
+    assert client.post("/api/v2/screens/near-misses", json={"spec": one}).json()["note"]

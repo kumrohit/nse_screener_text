@@ -109,3 +109,6 @@ export const createCohort = (spec: Spec, symbols: string[], name: string, as_of:
 export type UniverseOut = Schemas["UniverseOut"];
 export const fetchUniverses = () => unwrap(api.GET("/api/v2/universes"));
 export const activateUniverse = (id: string) => unwrap(api.POST("/api/v2/universes/active", { body: { id } }));
+export type NearMissOut = Schemas["NearMissOut"];
+export const fetchNearMisses = (spec: Spec, as_of: string | null) =>
+  unwrap(api.POST("/api/v2/screens/near-misses", { body: { spec, as_of, limit: 40 } }));
