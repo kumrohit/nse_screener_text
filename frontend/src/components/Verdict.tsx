@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { fetchScorecard, fetchScorecards, type Scorecard } from "../api/client";
 
 import { Badge, Panel, Pct, Spinner } from "./ui";
+import { Term } from "./Term";
 
 const TONE: Record<string, "up" | "down" | "accent" | undefined> = { retain: "up", retire: "down", watch: "accent" };
 const WORD: Record<string, string> = {
@@ -52,7 +53,7 @@ export function ReviewTable() {
       <table className="w-full text-[12px]">
         <thead className="text-[11px] text-faint">
           <tr className="[&>th]:px-3 [&>th]:py-1.5 [&>th]:text-right [&>th:first-child]:text-left">
-            <th>Screen</th><th>Forward</th><th>Days</th><th>20-bar excess</th><th>Hit rate</th><th>Backtest</th><th className="!text-left">Verdict</th><th className="!text-left">Needs</th>
+            <th>Screen</th><th><Term>Forward</Term></th><th><Term>Days</Term></th><th><Term>20-bar excess</Term></th><th><Term>Hit rate</Term></th><th><Term>Backtest</Term></th><th className="!text-left"><Term>Verdict</Term></th><th className="!text-left"><Term>Needs</Term></th>
           </tr>
         </thead>
         <tbody>

@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { fetchSymbolEvents, type EventItem, type SymbolEvents, type UnusualMove } from "../api/client";
 import { Badge, ErrorBox, fmt, Pct, Spinner } from "./ui";
+import { Term } from "./Term";
 
 const LABEL: Record<string, string> = {
   results: "Results", rating: "Rating", "m&a": "M&A", management: "Management",
@@ -44,9 +45,9 @@ function MoveLine({ m, byUid }: { m: UnusualMove; byUid: Map<string, EventItem> 
         <span className="num w-[84px] shrink-0 whitespace-nowrap text-muted">{m.date}</span>
         <span className="w-14 text-right"><Pct v={100 * m.ret} /></span>
         <span className="w-28 text-muted" title={`expected ${fmt(100 * (m.expected ?? 0), 1)}% from the ${m.basis}`}>
-          vs {m.basis}: <Pct v={m.abnormal == null ? null : 100 * m.abnormal} />
+          <Term k={m.basis === "sector" ? "vs sector" : "vs index"}>vs {m.basis}</Term>: <Pct v={m.abnormal == null ? null : 100 * m.abnormal} />
         </span>
-        <span className="num w-14 text-muted" title="abnormal return in its own 60-day standard deviations">{m.z == null ? "" : `${fmt(m.z, 1)}σ`}</span>
+        <span className="num w-14 text-muted">{m.z == null ? "" : <Term tip="How unusual the stock-specific move was: the abnormal return divided by its own typical daily size over the last 60 sessions. 3σ or more is rare.">{`${fmt(m.z, 1)}σ`}</Term>}</span>
         <span className="num w-16 text-muted" title="volume / 50-day median">{m.vol_ratio == null ? "" : `${fmt(m.vol_ratio, 1)}× vol`}</span>
       </div>
       {linked.length ? (

@@ -455,10 +455,66 @@ def evening(snap: dict, state: dict, settings: dict, late: bool = False
     return "\n".join(lines), alerts, new_state
 
 
-def brief(snap: dict, settings: dict) -> str:
-    """Pre-market: watchlist stops, what's scheduled today on watched names."""
+def overnight(glob: dict | None) -> list[str]:
+    """Pre-market lines: what settled after Nifty's last close (the markets
+    whose link is to the next Indian session) and Asia's latest. Pure."""
+    if not glob or not glob.get("rows"):
+        return []
+    rows = glob["rows"]
+    pick = ["^GSPC", "^IXIC", "^VIX", "^TNX", "BZ=F", "USDINR=X", "^N225", "^HSI"]
+    by = {r["ticker"]: r for r in rows}
+    bits = []
+    for t in pick:
+        r = by.get(t)
+        if not r or r.get("day_pct") is None:
+            continue
+        val = (f"{r['last']:.2f}" if r.get("is_level") else pct(r["day_pct"]))
+        bits.append(f"{esc(r['name'])} {val}" + (f" ({pct(r['day_pct'])})" if r.get("is_level") else ""))
+    if not bits:
+        return []
+    strongest = max((r for r in rows if r.get("timing") == "next Indian session"
+                     and r.get("corr") is not None and r.get("day_pct") is not None),
+                    key=lambda r: abs(r["corr"]), default=None)
+    out = ["", "<b>Overnight</b>", " · ".join(bits)]
+    if strongest and strongest.get("beta") is not None:
+        out.append(f"<i>{esc(strongest['name'])} has the strongest next-day link to Nifty "
+                   f"(correlation {strongest['corr']:.2f}); on average Nifty moves "
+                   f"{strongest['beta']:.2f}% per 1% there. Indicative, not a forecast.</i>")
+    if glob.get("error"):
+        out.append(f"<i>{esc(glob['error'][:120])}</i>")
+    return out
+
+
+def global_text(glob: dict) -> str:
+    """/global: every market, grouped, with its link to Nifty. Pure."""
+    lines = ["🌍 <b>Global markets</b>"]
+    if glob.get("nifty", {}).get("day_pct") is not None:
+        n = glob["nifty"]
+        lines.append(f"Nifty 50 {pct(n['day_pct'])} on {esc(n['last_date'])}")
+    group = None
+    for r in glob["rows"]:
+        if r["group"] != group:
+            group = r["group"]
+            lines += ["", f"<b>{esc(group)}</b>"]
+        move = f"{r['last']:.2f} ({pct(r['day_pct'])})" if r.get("is_level") else pct(r["day_pct"])
+        link = (f" · corr {r['corr']:+.2f} {'next day' if r['timing'] != 'same day' else 'same day'}"
+                if r.get("corr") is not None else "")
+        lines.append(f"• {esc(r['name'])} {move} · {esc(r['last_date'][5:])}{link}")
+    lines += ["", "<i>corr = correlation of daily returns with Nifty 50 over the last year "
+              "(US, Europe, commodities and FX against Nifty's next session). Indicative.</i>"]
+    if glob.get("error"):
+        lines.append(f"<i>{esc(glob['error'][:150])}</i>")
+    return "\n".join(lines)
+
+
+def brief(snap: dict, settings: dict, glob: dict | None = None) -> str:
+    """Pre-market: overnight markets, watchlist stops, what's scheduled
+    today on watched names."""
     today = now_ist().date().isoformat()
     lines = [f"🌅 <b>Pre-market · {esc(today)}</b> (data through {esc(snap['as_of'])})"]
+    lines += overnight(glob)
+    if glob and glob.get("rows"):
+        lines.append("")
     if not snap["watch"]:
         lines.append("Your watchlist is empty: /watch SYMBOL to add one.")
     else:

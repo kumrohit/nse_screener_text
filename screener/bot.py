@@ -50,6 +50,7 @@ COMMANDS = [
     ("watchlist", "your watchlist with stops"),
     ("size", "position size: /size RELIANCE [capital]"),
     ("pairs", "pairs currently beyond ±2"),
+    ("global", "global markets and their link to Nifty"),
     ("follow", "get alerts for a screen: /follow 3 or /follow <preset id>"),
     ("unfollow", "stop alerts for a screen: /unfollow 2"),
     ("mute", "mute alerts: /mute RELIANCE 3d · /mute screen 2 1w · /mute pairs 1d"),
@@ -215,7 +216,7 @@ class Bot:
 
     def cmd_brief(self, cid, args, rest):
         self.heavy(cid, lambda c: self.reply(c, notify.brief(notify.snapshot(self.settings()),
-                                                             self.settings())))
+                                                             self.settings(), self._global())))
 
     def cmd_screens(self, cid, args, rest):
         from . import api_v2
@@ -433,6 +434,15 @@ class Bot:
             lines.append(f"• <b>{esc(p.pair)}</b> z {p.z_now:+.2f} · {esc(p.direction or '')}"
                          f" · HL {p.half_life:.0f}d" + (" · F&amp;O" if p.tradeable else ""))
         self.reply(cid, "\n".join(lines))
+
+    def cmd_global(self, cid, args, rest):
+        self.heavy(cid, self._global_cmd)
+
+    def _global_cmd(self, cid):
+        g = self._global()
+        if not g:
+            return self.reply(cid, "Couldn't reach Yahoo for global markets just now.")
+        self.reply(cid, notify.global_text(g))
 
     def cmd_follow(self, cid, args, rest):
         if not args:
@@ -660,9 +670,17 @@ class Bot:
                     "system", f"update_failed:{uid}:{notify.now_ist():%Y-%m-%d}",
                     f"⚠️ {esc(uid)}: {msg}", urgent=True)], pace=self.pace)
 
+    def _global(self) -> dict | None:
+        from . import global_markets
+        try:
+            return global_markets.snapshot(refresh=True)
+        except Exception as exc:  # noqa: BLE001 — the brief goes out without it
+            log.warning("global markets unavailable: %s", exc)
+            return None
+
     def brief_job(self) -> None:
         s = self.settings()
-        text = notify.brief(notify.snapshot(s), s)
+        text = notify.brief(notify.snapshot(s), s, self._global())
         for c in notify.chat_ids(s):
             self.reply(c, text)
         cur = notify.load_state()

@@ -1,3 +1,4 @@
+import { Term } from "./Term";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 export interface Column<T> {
@@ -65,7 +66,7 @@ export function Table<T>({ rows, columns, rowKey, onOpen, initialSort, empty = "
                     className={`inline-flex items-center gap-1 hover:text-fg ${active ? "text-accent" : ""}`}
                     onClick={() => setSort({ key: c.key, desc: active ? !sort!.desc : true })}
                   >
-                    {c.label}
+                    <Term focusable={false}>{c.label}</Term>
                     {active && <span aria-hidden>{sort!.desc ? "▾" : "▴"}</span>}
                   </button>
                 </th>

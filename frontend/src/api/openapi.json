@@ -93,6 +93,50 @@
     }
    }
   },
+  "/api/v2/markets/global": {
+   "get": {
+    "tags": [
+     "v2"
+    ],
+    "summary": "Markets Global",
+    "description": "US, Asian and European indices, oil, gold, the dollar, US yields\nand volatility: their moves and their measured link to Nifty 50\n(Yahoo Finance, cached for a few hours; indicative).",
+    "operationId": "markets_global_api_v2_markets_global_get",
+    "parameters": [
+     {
+      "name": "refresh",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "boolean",
+       "default": false,
+       "title": "Refresh"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/GlobalOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/api/v2/catalog": {
    "get": {
     "tags": [
@@ -2292,6 +2336,156 @@
     ],
     "title": "FrequentScreen"
    },
+   "GlobalOut": {
+    "properties": {
+     "fetched_at": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Fetched At"
+     },
+     "error": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Error"
+     },
+     "nifty": {
+      "$ref": "#/components/schemas/NiftyRef"
+     },
+     "rows": {
+      "items": {
+       "$ref": "#/components/schemas/GlobalRow"
+      },
+      "type": "array",
+      "title": "Rows"
+     }
+    },
+    "type": "object",
+    "required": [
+     "fetched_at",
+     "nifty",
+     "rows"
+    ],
+    "title": "GlobalOut"
+   },
+   "GlobalRow": {
+    "properties": {
+     "ticker": {
+      "type": "string",
+      "title": "Ticker"
+     },
+     "name": {
+      "type": "string",
+      "title": "Name"
+     },
+     "group": {
+      "type": "string",
+      "title": "Group"
+     },
+     "last": {
+      "type": "number",
+      "title": "Last"
+     },
+     "last_date": {
+      "type": "string",
+      "title": "Last Date"
+     },
+     "day_pct": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Day Pct"
+     },
+     "week_pct": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Week Pct"
+     },
+     "month_pct": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Month Pct"
+     },
+     "corr": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Corr",
+      "description": "correlation of daily returns with Nifty 50, last year"
+     },
+     "beta": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Beta",
+      "description": "Nifty's average % move per 1% move here"
+     },
+     "n": {
+      "type": "integer",
+      "title": "N",
+      "default": 0
+     },
+     "timing": {
+      "type": "string",
+      "title": "Timing",
+      "description": "'same day' or 'next Indian session'"
+     },
+     "is_level": {
+      "type": "boolean",
+      "title": "Is Level",
+      "description": "a yield or volatility level, not a price",
+      "default": false
+     }
+    },
+    "type": "object",
+    "required": [
+     "ticker",
+     "name",
+     "group",
+     "last",
+     "last_date",
+     "timing"
+    ],
+    "title": "GlobalRow"
+   },
    "HTTPValidationError": {
     "properties": {
      "detail": {
@@ -3112,6 +3306,45 @@
      "near_misses"
     ],
     "title": "NearMissOut"
+   },
+   "NiftyRef": {
+    "properties": {
+     "last": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Last"
+     },
+     "last_date": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Last Date"
+     },
+     "day_pct": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Day Pct"
+     }
+    },
+    "type": "object",
+    "title": "NiftyRef"
    },
    "PairDetailOut": {
     "properties": {

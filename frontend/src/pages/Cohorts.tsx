@@ -9,6 +9,7 @@ import { Table, type Column } from "../components/Table";
 import { ReviewTable } from "../components/Verdict";
 import { Badge, Button, ErrorBox, fmt, Panel, Pct, Spinner } from "../components/ui";
 import { actions } from "../state";
+import { Term } from "../components/Term";
 
 const COLORS = ["#8a96a8", "#60a5fa", "#a78bfa", "#f5a524", "#22c55e", "#ef4444"];
 const pct = (v: number | null | undefined) => (v == null ? null : 100 * v);
@@ -80,8 +81,8 @@ function SummaryTable({ rows, selected, onSelect }: {
     <table className="w-full text-[12.5px]">
       <thead className="text-[10px] uppercase tracking-wide text-faint">
         <tr className="[&>th]:px-2 [&>th]:py-1.5 [&>th:not(:first-child)]:text-right">
-          <th className="text-left">Rules</th><th>Return</th><th>vs hold</th><th title="1R = 2 × 20-day ATR at entry">Mean R</th>
-          <th>Win</th><th>Stopped</th><th>Days</th><th title="peak money deployed per rupee of first units">Capital</th><th>Worst</th>
+          <th className="text-left">Rules</th><th><Term>Return</Term></th><th><Term>vs hold</Term></th><th><Term>Mean R</Term></th>
+          <th><Term>Win</Term></th><th><Term>Stopped</Term></th><th><Term>Days</Term></th><th><Term tip="Peak money deployed per rupee of the first units: how much extra capital pyramiding needed.">Capital</Term></th><th><Term>Worst</Term></th>
         </tr>
       </thead>
       <tbody className="divide-y divide-line/60">

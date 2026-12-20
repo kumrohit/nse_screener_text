@@ -60,6 +60,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v2/markets/global": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Markets Global
+         * @description US, Asian and European indices, oil, gold, the dollar, US yields
+         *     and volatility: their moves and their measured link to Nifty 50
+         *     (Yahoo Finance, cached for a few hours; indicative).
+         */
+        get: operations["markets_global_api_v2_markets_global_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v2/catalog": {
         parameters: {
             query?: never;
@@ -861,6 +883,61 @@ export interface components {
             /** Last Run */
             last_run: string;
         };
+        /** GlobalOut */
+        GlobalOut: {
+            /** Fetched At */
+            fetched_at: string | null;
+            /** Error */
+            error?: string | null;
+            nifty: components["schemas"]["NiftyRef"];
+            /** Rows */
+            rows: components["schemas"]["GlobalRow"][];
+        };
+        /** GlobalRow */
+        GlobalRow: {
+            /** Ticker */
+            ticker: string;
+            /** Name */
+            name: string;
+            /** Group */
+            group: string;
+            /** Last */
+            last: number;
+            /** Last Date */
+            last_date: string;
+            /** Day Pct */
+            day_pct?: number | null;
+            /** Week Pct */
+            week_pct?: number | null;
+            /** Month Pct */
+            month_pct?: number | null;
+            /**
+             * Corr
+             * @description correlation of daily returns with Nifty 50, last year
+             */
+            corr?: number | null;
+            /**
+             * Beta
+             * @description Nifty's average % move per 1% move here
+             */
+            beta?: number | null;
+            /**
+             * N
+             * @default 0
+             */
+            n: number;
+            /**
+             * Timing
+             * @description 'same day' or 'next Indian session'
+             */
+            timing: string;
+            /**
+             * Is Level
+             * @description a yield or volatility level, not a price
+             * @default false
+             */
+            is_level: boolean;
+        };
         /** HTTPValidationError */
         HTTPValidationError: {
             /** Detail */
@@ -1141,6 +1218,15 @@ export interface components {
             near_misses: components["schemas"]["NearMiss"][];
             /** Note */
             note?: string | null;
+        };
+        /** NiftyRef */
+        NiftyRef: {
+            /** Last */
+            last?: number | null;
+            /** Last Date */
+            last_date?: string | null;
+            /** Day Pct */
+            day_pct?: number | null;
         };
         /** PairDetailOut */
         PairDetailOut: {
@@ -2361,6 +2447,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["StatusOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    markets_global_api_v2_markets_global_get: {
+        parameters: {
+            query?: {
+                refresh?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GlobalOut"];
                 };
             };
             /** @description Validation Error */

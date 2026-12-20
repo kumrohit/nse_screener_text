@@ -66,3 +66,5 @@ data/events/
 data/intraday/
 # Telegram bot: linked chat ids, alert state, sent log (token is in .env)
 data/notify/
+# global markets cache (Yahoo)
+data/global/

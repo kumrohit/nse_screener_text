@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { fetchNearMisses, type Spec } from "../api/client";
 import { actions } from "../state";
 import { ErrorBox, fmt, Panel, Pct, Spinner } from "./ui";
+import { Term } from "./Term";
 
 /** Stocks failing exactly one condition: where the filter's edge is, and
  * which condition does most of the cutting. */
@@ -36,7 +37,7 @@ export function NearMisses({ spec, specHash, asOf, universe, name }: {
           <table className="w-full text-[12px]">
             <thead className="text-[11px] text-faint">
               <tr className="[&>th]:px-3 [&>th]:py-1.5 [&>th]:text-left [&>th.r]:text-right">
-                <th>Symbol</th><th>Industry</th><th className="r">Close</th><th className="r">3M</th><th>Missed</th><th>What it showed</th>
+                <th>Symbol</th><th><Term>Industry</Term></th><th className="r"><Term>Close</Term></th><th className="r"><Term>3M</Term></th><th><Term>Missed</Term></th><th>What it showed</th>
               </tr>
             </thead>
             <tbody>

@@ -4,6 +4,8 @@ import { fetchFrequent, fetchMovers, fetchPresets, fetchStatus, fetchWatchEvents
 import { EventLine } from "../components/Events";
 import { Badge, Button, ErrorBox, fmt, Panel, Pct, Spinner } from "../components/ui";
 import { actions, useApp } from "../state";
+import { Term } from "../components/Term";
+import { GlobalMarkets } from "../components/GlobalMarkets";
 
 interface Pin { hash: string; name: string; english: string; spec: Spec; runs?: number; id?: string }
 
@@ -74,7 +76,7 @@ function MoversPanel({ asOf }: { asOf: string | null }) {
                 <span className="w-28 shrink-0 font-mono">{m.symbol}</span>
                 <span className="min-w-0 flex-1 truncate text-muted">{m.sector ?? ""}</span>
                 <span className="w-14 text-right"><Pct v={100 * m.ret} /></span>
-                <span className="w-24 text-right text-muted" title={`vs ${m.basis}`}>vs {m.basis === "sector" ? "sector" : "index"} <Pct v={m.abnormal == null ? null : 100 * m.abnormal} /></span>
+                <span className="w-24 text-right text-muted"><Term k={m.basis === "sector" ? "vs sector" : "vs index"}>vs {m.basis === "sector" ? "sector" : "index"}</Term> <Pct v={m.abnormal == null ? null : 100 * m.abnormal} /></span>
                 <span className="num w-12 text-right text-muted">{m.z == null ? "" : `${fmt(Math.abs(m.z), 1)}σ`}</span>
                 <span className="num w-14 text-right text-muted">{m.vol_ratio == null ? "" : `${fmt(m.vol_ratio, 1)}×`}</span>
               </button>
@@ -102,7 +104,7 @@ function WatchPanel() {
       <table className="w-full text-[12px]">
         <thead className="text-[11px] text-faint">
           <tr className="[&>th]:px-3 [&>th]:py-1 [&>th]:text-right [&>th:first-child]:text-left">
-            <th>Stock</th><th>Close</th><th>Day</th><th>Since tag</th><th title={`move minus ${wl.data?.benchmark_label ?? "index"}`}>vs index</th><th>To stop</th>
+            <th>Stock</th><th><Term>Close</Term></th><th><Term>Day</Term></th><th><Term>Since tag</Term></th><th><Term>vs index</Term></th><th><Term>To stop</Term></th>
           </tr>
         </thead>
         <tbody>
@@ -204,6 +206,7 @@ export function Today() {
       <div className="mb-4 grid grid-cols-1 gap-3 xl:grid-cols-2">
         <WatchPanel />
         {s?.mode !== "demo" && s?.features.movers && <MoversPanel asOf={asOf} />}
+        {!asOf && <GlobalMarkets />}
       </div>
       {!pinned && !editing && (
         <p className="mb-3 text-xs text-faint">

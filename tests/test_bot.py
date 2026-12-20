@@ -477,3 +477,26 @@ def test_auto_track_fridays_once(demo_bot, monkeypatch):
     assert b.auto_track(dict(s, auto_track=False), snap) == []
     assert b.auto_track(dict(s, auto_track_weekday=(fri.weekday() + 1) % 7), snap) == []
     assert b.auto_track(s, dict(snap, stale=True)) == []
+
+
+def test_overnight_and_global_text():
+    glob = {"fetched_at": "x", "error": None, "nifty": {"last": 1, "last_date": "2026-12-18", "day_pct": -0.4},
+            "rows": [
+                {"ticker": "^GSPC", "name": "S&P 500", "group": "United States", "last": 6000.0,
+                 "last_date": "2026-12-18", "day_pct": 1.2, "corr": 0.41, "beta": 0.35,
+                 "timing": "next Indian session", "is_level": False},
+                {"ticker": "^VIX", "name": "VIX (US volatility)", "group": "United States", "last": 14.2,
+                 "last_date": "2026-12-18", "day_pct": -5.0, "corr": -0.3, "beta": -0.02,
+                 "timing": "next Indian session", "is_level": True},
+                {"ticker": "^N225", "name": "Nikkei 225", "group": "Asia", "last": 40000.0,
+                 "last_date": "2026-12-19", "day_pct": 0.5, "corr": 0.45, "beta": 0.3,
+                 "timing": "same day", "is_level": False}]}
+    lines = notify.overnight(glob)
+    assert "S&amp;P 500 +1.2% · VIX (US volatility) 14.20 (-5.0%) · Nikkei 225 +0.5%" in lines
+    assert any("S&amp;P 500 has the strongest" in x or "S&P 500 has the strongest" in x for x in lines)
+    assert notify.overnight(None) == [] and notify.overnight({"rows": []}) == []
+    text = notify.global_text(glob)
+    assert "<b>United States</b>" in text and "<b>Asia</b>" in text
+    assert "corr +0.41 next day" in text and "corr +0.45 same day" in text
+    b = notify.brief(_snap(), dict(notify.DEFAULTS), glob)
+    assert "<b>Overnight</b>" in b and b.index("Overnight") < b.index("RELIANCE")

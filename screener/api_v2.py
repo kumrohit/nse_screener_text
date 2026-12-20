@@ -151,6 +151,49 @@ def universe_activate(body: UniverseIn) -> StatusOut:
     return status()
 
 
+# ------------------------------------------------------------------ global markets
+class GlobalRow(BaseModel):
+    ticker: str
+    name: str
+    group: str
+    last: float
+    last_date: str
+    day_pct: float | None = None
+    week_pct: float | None = None
+    month_pct: float | None = None
+    corr: float | None = Field(None, description="correlation of daily returns with Nifty 50, last year")
+    beta: float | None = Field(None, description="Nifty's average % move per 1% move here")
+    n: int = 0
+    timing: str = Field(description="'same day' or 'next Indian session'")
+    is_level: bool = Field(False, description="a yield or volatility level, not a price")
+
+
+class NiftyRef(BaseModel):
+    last: float | None = None
+    last_date: str | None = None
+    day_pct: float | None = None
+
+
+class GlobalOut(BaseModel):
+    fetched_at: str | None
+    error: str | None = None
+    nifty: NiftyRef
+    rows: list[GlobalRow]
+
+
+@router.get("/markets/global", response_model=GlobalOut)
+def markets_global(refresh: bool = False) -> GlobalOut:
+    """US, Asian and European indices, oil, gold, the dollar, US yields
+    and volatility: their moves and their measured link to Nifty 50
+    (Yahoo Finance, cached for a few hours; indicative)."""
+    from . import global_markets
+    try:
+        snap = global_markets.snapshot(refresh=refresh)
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(503, detail=[f"Couldn't fetch global markets from Yahoo: {exc}"[:300]]) from None
+    return GlobalOut(**snap)
+
+
 # ------------------------------------------------------------------ catalog
 class ConditionInfo(BaseModel):
     type: str

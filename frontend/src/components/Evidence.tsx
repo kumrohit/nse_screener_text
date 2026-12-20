@@ -4,6 +4,7 @@ import { ScreenPooled } from "../pages/Cohorts";
 import { actions } from "../state";
 import { VerdictPanel } from "./Verdict";
 import { Badge, Button, ErrorBox, fmt, Panel, Pct, Spinner } from "./ui";
+import { Term } from "./Term";
 
 const p100 = (v: number | null | undefined) => (v == null ? null : 100 * v);
 
@@ -22,9 +23,9 @@ function Backtest({ d }: { d: BacktestOut }) {
       <table className="w-full text-[12px]">
         <thead className="text-[11px] text-faint">
           <tr className="[&>th]:px-3 [&>th]:py-1.5 [&>th]:text-right [&>th:first-child]:text-left">
-            <th>Hold</th><th>Events</th><th title="average return after costs">Net return</th><th title="same-date average of every stock in the universe">Universe avg</th>
-            <th>Excess (mean)</th><th>Excess (median)</th><th title="share of events beating the index, net">Hit rate</th>
-            <th title="bootstrap 5–95% range of the mean excess">5–95% range</th><th title="average of the worst 5% of events">Worst 5%</th><th />
+            <th><Term>Hold</Term></th><th><Term>Events</Term></th><th><Term>Net return</Term></th><th><Term>Universe avg</Term></th>
+            <th><Term>Excess (mean)</Term></th><th><Term>Excess (median)</Term></th><th><Term>Hit rate</Term></th>
+            <th><Term>5–95% range</Term></th><th><Term>Worst 5%</Term></th><th />
           </tr>
         </thead>
         <tbody>

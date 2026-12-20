@@ -116,3 +116,6 @@ export type Scorecard = Schemas["Scorecard"];
 export const fetchScorecards = () => unwrap(api.GET("/api/v2/scorecards"));
 export const fetchScorecard = (hash: string) =>
   unwrap(api.GET("/api/v2/scorecards/{spec_hash}", { params: { path: { spec_hash: hash } } }));
+export type GlobalOut = Schemas["GlobalOut"];
+export const fetchGlobal = (refresh = false) =>
+  unwrap(api.GET("/api/v2/markets/global", { params: { query: { refresh } } }));

@@ -323,7 +323,9 @@ What it sends (weekdays, IST, all on end-of-day data):
   retire, watch or promote, and which are closest to a verdict. The same
   table is on the dashboard's Cohorts page, and each screen's verdict is in
   its Evidence tab.
-- **08:45, pre-market brief**: watchlist sorted by distance to the stop,
+- **08:45, pre-market brief**: overnight US close, oil, the dollar and
+  Asia's open (also `/global` any time), then the watchlist sorted by
+  distance to the stop,
   and board meetings / results / ex-dates on your names today and ahead.
 
 Each alert is sent once (dedupe log). Alerts that fall in quiet hours
@@ -398,7 +400,15 @@ as a forward cohort ("Track these matches"). The Evidence tab shows the
 screen's backtest (net of costs against the same-date index average, per
 holding period, with a 5–95% range, a verdict, events per month and
 parameter sensitivity), its forward cohorts and how trade management did
-across them, and the research note behind a preset. The Near misses tab
+across them, and the research note behind a preset. Today also has a **Global markets** panel: US, European and Asian indices,
+Brent, gold, the dollar, USD/INR, the US 10-year yield, VIX and India VIX,
+with their day, week and month moves and how strongly each has moved with
+Nifty 50 over the last year (correlation and beta). Markets that settle
+after Indian close are paired with Nifty's next session, Asia with the
+same day. Yahoo Finance, cached in `data/global/` for three hours. Hover
+any underlined column name in the dashboard for a one-line meaning.
+
+The Near misses tab
 lists stocks that fail exactly one condition of an all-of screen, with the
 value that missed, and counts which condition stops the most.
 Pairs: same-sector pairs (short leg F&O-eligible) ranked by distance or by
