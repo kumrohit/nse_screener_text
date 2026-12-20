@@ -337,3 +337,24 @@ def test_scorecards_follow_the_protocol(tmp_path, monkeypatch):
     assert not r["promotion"] and "5 more forward cohort(s)" in r["needs"]
     one = client.get(f"/api/v2/scorecards/{r['spec_hash']}").json()
     assert one["n_forward"] == 1
+
+
+def test_universe_without_industries_does_not_crash(monkeypatch):
+    """NSE Full / ETF universes carry no industry: watchlist, symbol and
+    near-miss rows must show null, not crash (seen 20 Dec) or say 'nan'."""
+    import numpy as np
+
+    from screener import api_v2
+    st = api_v2._state()
+    uni = st["universe"].copy()
+    uni["industry"] = np.nan
+    monkeypatch.setitem(st, "universe", uni)
+    item = client.post("/api/v2/watchlist", json={"symbol": "PULLBK"}).json()
+    try:
+        r = client.get("/api/v2/watchlist")
+        assert r.status_code == 200, r.text
+        assert all(i["industry"] is None for i in r.json()["items"])
+        assert client.get("/api/v2/symbols/PULLBK").json()["industry"] is None
+    finally:
+        client.delete(f"/api/v2/watchlist/{item['id']}")
+    assert api_v2._text(float("nan")) is None and api_v2._text("Banks") == "Banks"

@@ -522,8 +522,8 @@ def near_misses(body: NearMissIn) -> NearMissOut:
         meta = uni.loc[sym] if uni is not None and sym in uni.index else None
         r3 = panel["close"].iloc[i] / panel["close"].iloc[i - 63] - 1 if i >= 63 else None
         found.append(NearMiss(
-            symbol=sym, name=None if meta is None else str(meta.get("name", sym)),
-            industry=None if meta is None or pd.isna(meta.get("industry")) else str(meta["industry"]),
+            symbol=sym, name=None if meta is None else _text(meta.get("name")),
+            industry=None if meta is None else _text(meta.get("industry")),
             close=_num(last["close"]), ret_3m_pct=_num(100 * r3) if r3 is not None else None,
             failed_index=k, failed=ev[k]["description"], evidence=ev[k]["evidence"]))
     counts: dict[int, int] = {}
@@ -600,8 +600,8 @@ def symbol_detail(symbol: str, days: int = 250) -> SymbolOut:
     meta = row.iloc[0].to_dict() if row is not None and len(row) else {}
     last = panel.iloc[-1]
     return SymbolOut(
-        symbol=symbol.upper(), name=meta.get("name"),
-        industry=meta.get("industry"),
+        symbol=symbol.upper(), name=_text(meta.get("name")),
+        industry=_text(meta.get("industry")),
         in_index_today=bool(last.get("in_index", True)),
         last={k: _num(last.get(k)) for k in _LAST_FIELDS},
         bars=bars, ema_20=line("ema_20"), ema_50=line("ema_50"),
@@ -753,6 +753,19 @@ def _bench_move(bench, start, end) -> float | None:
     return round(100 * (float(z.iloc[-1]) / float(a.iloc[-1]) - 1), 2)
 
 
+def _text(v) -> str | None:
+    """Universe metadata as text: NSE Full and the ETF list have no
+    industry (NaN), which must come out as null, not crash or read 'nan'."""
+    if v is None:
+        return None
+    try:
+        if pd.isna(v):
+            return None
+    except (TypeError, ValueError):
+        pass
+    return str(v)
+
+
 def _enrich(entry: dict, st: dict) -> WatchItem:
     from . import data_ingest  # noqa: F401  (benchmark already in state)
     sym = entry["symbol"]
@@ -763,8 +776,8 @@ def _enrich(entry: dict, st: dict) -> WatchItem:
         row = uni[uni["symbol"] == sym]
         meta = row.iloc[0].to_dict() if len(row) else {}
     spec_d = entry.get("spec") or None
-    item = dict(id=entry["id"], symbol=sym, name=meta.get("name"),
-                industry=meta.get("industry"),
+    item = dict(id=entry["id"], symbol=sym, name=_text(meta.get("name")),
+                industry=_text(meta.get("industry")),
                 tagged_date=entry["tagged_date"], days_held=0,
                 close_at_tag=entry["close_at_tag"],
                 stop=entry.get("stop"), note=entry.get("note"),
@@ -1439,9 +1452,9 @@ def movers(as_of: str | None = None, limit: int = 15,
         linked = mine[mine["uid"].isin(links.get(day, []))]
         rows.append(MoverRow(
             **_move(day, r, links.get(day, [])), symbol=sym,
-            name=(str(uni.at[sym, "name"]) if uni is not None and sym in uni.index
+            name=(_text(uni.at[sym, "name"]) if uni is not None and sym in uni.index
                   and "name" in uni.columns else None),
-            sector=(str(uni.at[sym, "industry"]) if uni is not None and sym in uni.index
+            sector=(_text(uni.at[sym, "industry"]) if uni is not None and sym in uni.index
                     and "industry" in uni.columns else None),
             linked=[_event(x) for x in linked.itertuples(index=False)][:3]))
     notes = [f"Flagged: abnormal return (vs the sector's median that day, or "
