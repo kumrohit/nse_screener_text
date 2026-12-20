@@ -33,8 +33,8 @@ export const fetchStatus = () => unwrap(api.GET("/api/v2/status"));
 export const fetchPresets = () => unwrap(api.GET("/api/v2/presets"));
 export const fetchFrequent = () =>
   unwrap(api.GET("/api/v2/screens/frequent", { params: { query: { days: 120, limit: 8 } } }));
-export const runScreen = (spec: Spec, as_of: string | null) =>
-  unwrap(api.POST("/api/v2/screens/run", { body: { spec, as_of } }));
+export const runScreen = (spec: Spec, as_of: string | null, log = false) =>
+  unwrap(api.POST("/api/v2/screens/run", { body: { spec, as_of, log } }));
 export const validateSpec = (spec: Spec) =>
   unwrap(api.POST("/api/v2/screens/validate", { body: { spec } }));
 export const fetchSymbol = (symbol: string, days = 250) =>

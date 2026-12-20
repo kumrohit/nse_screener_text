@@ -251,7 +251,7 @@ class Bot:
 
     def _run_spec(self, cid, spec, name):
         from . import api_v2
-        res = api_v2.run(api_v2.RunIn(spec=spec))
+        res = api_v2.run(api_v2.RunIn(spec=spec, log=True))
         lines = [f"🔎 <b>{esc(name)}</b> · {esc(res.as_of)}",
                  f"<i>{esc(res.english)}</i>",
                  f"{res.n_matches} of {res.universe_size} match"]

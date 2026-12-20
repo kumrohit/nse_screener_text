@@ -377,6 +377,10 @@ def list_presets() -> list[PresetOut]:
 class RunIn(BaseModel):
     spec: dict[str, Any]
     as_of: str | None = Field(None, description="YYYY-MM-DD or latest")
+    log: bool = Field(False, description=(
+        "append to data/screen_log.jsonl (the replay trail, and what 'your most-run "
+        "screens' counts). True for a screen you run on purpose; the Today page's "
+        "automatic refreshes and the bot's digest leave it off"))
 
 
 class MatchRow(BaseModel):
@@ -431,6 +435,11 @@ def run(body: RunIn) -> RunOut:
                             else (None if pd.isna(v) else str(v)))
                         for k, v in r.items() if k in MatchRow.model_fields})
             for r in res.to_dict("records")]
+    if body.log:
+        from . import webapp
+        webapp._log_run(s, str(pd.Timestamp(day).date()),
+                        {"matched": len(rows), "evaluated": len(panels)},
+                        [{"symbol": r.symbol} for r in rows], dsl.spec_hash(s), uid)
     return RunOut(as_of=str(pd.Timestamp(day).date()),
                   english=dsl.describe(s), spec_hash=dsl.spec_hash(s),
                   universe_size=len(panels), n_matches=len(rows),

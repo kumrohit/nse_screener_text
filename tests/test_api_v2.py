@@ -295,3 +295,18 @@ def test_universes_list_and_switch(tmp_path, monkeypatch):
         assert client.get("/api/v2/pairs").status_code == 422
     finally:
         webapp._ACTIVE_UNIVERSE = "nifty500"
+
+
+def test_run_logs_only_when_asked():
+    from screener import webapp
+    n = lambda: len(webapp.LOG_FILE.read_text().splitlines()) if webapp.LOG_FILE.exists() else 0  # noqa: E731
+    before = n()
+    assert client.post("/api/v2/screens/run", json={"spec": SPEC}).status_code == 200
+    assert n() == before                                   # Today's auto-refresh: not logged
+    r = client.post("/api/v2/screens/run", json={"spec": SPEC, "log": True}).json()
+    assert n() == before + 1
+    import json
+    e = json.loads(webapp.LOG_FILE.read_text().splitlines()[-1])
+    assert e["spec_hash"] == r["spec_hash"] and e["matched"] == [m["symbol"] for m in r["matches"]]
+    freq = client.get("/api/v2/screens/frequent").json()
+    assert any(f["runs"] >= 1 for f in freq)

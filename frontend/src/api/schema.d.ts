@@ -1325,6 +1325,12 @@ export interface components {
              * @description YYYY-MM-DD or latest
              */
             as_of?: string | null;
+            /**
+             * Log
+             * @description append to data/screen_log.jsonl (the replay trail, and what 'your most-run screens' counts). True for a screen you run on purpose; the Today page's automatic refreshes and the bot's digest leave it off
+             * @default false
+             */
+            log: boolean;
         };
         /** RunOut */
         RunOut: {

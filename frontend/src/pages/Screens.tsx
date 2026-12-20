@@ -151,7 +151,7 @@ export function Screens() {
     queryKey: ["validate", JSON.stringify(debounced)],
     queryFn: () => validateSpec(debounced),
   });
-  const run = useMutation({ mutationFn: (s: Spec) => runScreen(s, asOf) });
+  const run = useMutation({ mutationFn: (s: Spec) => runScreen(s, asOf, true) });
   const track = useMutation({
     mutationFn: (symbols: string[]) => createCohort(check.data!.spec!, symbols, name, asOf),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["cohorts"] }),
