@@ -1220,6 +1220,74 @@
     }
    }
   },
+  "/api/v2/scorecards": {
+   "get": {
+    "tags": [
+     "v2"
+    ],
+    "summary": "Scorecards",
+    "description": "Every screen with at least one cohort: the weekly review table\n(EVIDENCE_PROTOCOL.md \u00a74).",
+    "operationId": "scorecards_api_v2_scorecards_get",
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "items": {
+          "$ref": "#/components/schemas/Scorecard"
+         },
+         "type": "array",
+         "title": "Response Scorecards Api V2 Scorecards Get"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v2/scorecards/{spec_hash}": {
+   "get": {
+    "tags": [
+     "v2"
+    ],
+    "summary": "Scorecard One",
+    "operationId": "scorecard_one_api_v2_scorecards__spec_hash__get",
+    "parameters": [
+     {
+      "name": "spec_hash",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Spec Hash"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Scorecard"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/api/v2/cohorts/{cohort_id}/trade-management": {
    "get": {
     "tags": [
@@ -4016,6 +4084,113 @@
      "config_hash"
     ],
     "title": "RunOut"
+   },
+   "Scorecard": {
+    "properties": {
+     "spec_hash": {
+      "type": "string",
+      "title": "Spec Hash"
+     },
+     "name": {
+      "type": "string",
+      "title": "Name"
+     },
+     "n_forward": {
+      "type": "integer",
+      "title": "N Forward",
+      "description": "forward (out-of-sample) cohorts"
+     },
+     "n_replay": {
+      "type": "integer",
+      "title": "N Replay"
+     },
+     "days_elapsed": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Days Elapsed",
+      "description": "days since the first forward cohort's entry"
+     },
+     "verdict": {
+      "type": "string",
+      "title": "Verdict",
+      "description": "retain | watch | retire | insufficient_evidence"
+     },
+     "eligible": {
+      "type": "boolean",
+      "title": "Eligible",
+      "description": ">= 6 forward cohorts and >= 90 days"
+     },
+     "oos_mean_excess": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Oos Mean Excess",
+      "description": "20-bar out-of-sample mean excess, net"
+     },
+     "oos_hit_rate": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Oos Hit Rate"
+     },
+     "oos_n_cohorts": {
+      "type": "integer",
+      "title": "Oos N Cohorts",
+      "description": "cohorts that have reached 20 bars",
+      "default": 0
+     },
+     "is_mean_excess": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Is Mean Excess",
+      "description": "20-bar backtest mean excess, net"
+     },
+     "promotion": {
+      "type": "boolean",
+      "title": "Promotion",
+      "description": "\u00a73: eligible, OOS mean > 0, hit rate >= 55%, backtest agrees in sign"
+     },
+     "needs": {
+      "type": "string",
+      "title": "Needs",
+      "description": "what's missing before a verdict, in words"
+     }
+    },
+    "type": "object",
+    "required": [
+     "spec_hash",
+     "name",
+     "n_forward",
+     "n_replay",
+     "verdict",
+     "eligible",
+     "promotion",
+     "needs"
+    ],
+    "title": "Scorecard",
+    "description": "The evidence protocol's verdict for one screen (EVIDENCE_PROTOCOL.md,\nsigned 2026-07-25): retirement per \u00a72, promotion per \u00a73, at 20 bars."
    },
    "ScreenBatchIn": {
     "properties": {

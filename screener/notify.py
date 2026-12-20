@@ -42,6 +42,7 @@ DEFAULTS = {
     "mutes": {},                 # {"screen:<hash>" | "symbol:<SYM>": until iso}
     "digest_time": "19:40",      # weekdays, IST: update (if run_update) then digest
     "brief_time": "08:45",       # weekdays, IST
+    "review_time": "10:00",      # Saturdays, IST: the weekly evidence review
     "run_update": True,
     "also_update": ["nse_etf", "nse_full"],   # after the digest, if backfilled
     "capital": None,             # default for /size
@@ -478,6 +479,39 @@ def brief(snap: dict, settings: dict) -> str:
         lines.append("<b>Coming up</b>")
         lines += [f"• {esc(e['date'])} {esc(e['symbol'])}: {esc(e['title'])}" for e in soon[:5]]
     return "\n".join(lines)
+
+
+# ------------------------------------------------------------------ weekly review
+def review(cards: list[dict]) -> str:
+    """The weekly evidence review (EVIDENCE_PROTOCOL.md §4), from the
+    /api/v2/scorecards rows. Pure."""
+    if not cards:
+        return ("🗂 <b>Weekly review</b>\nNo tracked screens yet. Track a screen's matches "
+                "(dashboard, Screens → Track these matches) to start an out-of-sample record.")
+    word = {"retain": "retain", "retire": "RETIRE", "watch": "watch",
+            "insufficient_evidence": "not enough yet"}
+    eligible = [c for c in cards if c["eligible"]]
+    lines = [f"🗂 <b>Weekly review</b> · {len(cards)} tracked screens, {len(eligible)} eligible for a verdict"]
+    for c in [c for c in cards if c["verdict"] == "retire" or c["promotion"]] + \
+             [c for c in cards if c["verdict"] == "watch"]:
+        tag = "⬆️ meets the promotion bar" if c["promotion"] else f"⚠️ {word[c['verdict']]}"
+        lines.append(f"• <b>{esc(c['name'])}</b>: {tag} (20-bar excess {pct(_p(c['oos_mean_excess']))}, "
+                     f"hit {pct(_p(c['oos_hit_rate']), 0, False)})")
+    if eligible and not any(c["verdict"] in ("retire", "watch") or c["promotion"] for c in eligible):
+        lines.append("Every eligible screen is holding up (retain).")
+    closest = sorted([c for c in cards if not c["eligible"]], key=lambda c: -c["n_forward"])[:5]
+    if closest:
+        lines.append("")
+        lines.append("<b>Closest to a verdict</b>")
+        lines += [f"• {esc(c['name'])}: {c['n_forward']}/6 cohorts, {c['days_elapsed'] or 0}/90 days"
+                  for c in closest]
+    lines.append("")
+    lines.append("Rules: EVIDENCE_PROTOCOL.md (signed 25 Jul). Note anything surprising in REVIEW_LOG.md.")
+    return "\n".join(lines)
+
+
+def _p(v):
+    return None if v is None else 100 * v
 
 
 # ------------------------------------------------------------------ delivery rules

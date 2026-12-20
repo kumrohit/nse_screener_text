@@ -323,3 +323,17 @@ def test_near_misses_fail_exactly_one_condition():
         assert m["symbol"] not in matched and m["failed"] and m["evidence"]
     one = {"conditions": [{"type": "compare", "left": "close", "op": ">", "right": "ema_50"}]}
     assert client.post("/api/v2/screens/near-misses", json={"spec": one}).json()["note"]
+
+
+def test_scorecards_follow_the_protocol(tmp_path, monkeypatch):
+    from screener import config
+    monkeypatch.setattr(config, "DATA_DIR", tmp_path)
+    assert client.get("/api/v2/scorecards").json() == []
+    client.post("/api/v2/cohorts", json={"spec": SPEC, "symbols": ["PULLBK"], "name": "t"})
+    rows = client.get("/api/v2/scorecards").json()
+    assert len(rows) == 1
+    r = rows[0]
+    assert r["n_forward"] == 1 and r["verdict"] == "insufficient_evidence" and not r["eligible"]
+    assert not r["promotion"] and "5 more forward cohort(s)" in r["needs"]
+    one = client.get(f"/api/v2/scorecards/{r['spec_hash']}").json()
+    assert one["n_forward"] == 1

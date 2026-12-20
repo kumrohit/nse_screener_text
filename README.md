@@ -313,6 +313,11 @@ What it sends (weekdays, IST, all on end-of-day data):
 - **After the digest**: updates NSE ETFs and NSE Full too, if they've been
   backfilled (`/settings` shows it; set `also_update` in
   `data/notify/settings.json` to change the list).
+- **Saturdays 10:00, weekly review** (also `/review`): which tracked
+  screens are eligible for a verdict under EVIDENCE_PROTOCOL.md, any to
+  retire, watch or promote, and which are closest to a verdict. The same
+  table is on the dashboard's Cohorts page, and each screen's verdict is in
+  its Evidence tab.
 - **08:45, pre-market brief**: watchlist sorted by distance to the stop,
   and board meetings / results / ex-dates on your names today and ahead.
 

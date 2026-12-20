@@ -2,6 +2,7 @@ import { useMutation, useQuery } from "@tanstack/react-query";
 import { fetchCohorts, fetchPresets, runBacktest, type BacktestOut, type Spec } from "../api/client";
 import { ScreenPooled } from "../pages/Cohorts";
 import { actions } from "../state";
+import { VerdictPanel } from "./Verdict";
 import { Badge, Button, ErrorBox, fmt, Panel, Pct, Spinner } from "./ui";
 
 const p100 = (v: number | null | undefined) => (v == null ? null : 100 * v);
@@ -104,6 +105,7 @@ export function Evidence({ spec, specHash }: { spec: Spec; specHash: string | nu
         {bt.error && <ErrorBox error={bt.error} />}
       </Panel>
 
+      {specHash && mine.length > 0 && <VerdictPanel specHash={specHash} />}
       <Panel title="Forward cohorts" right={mine.length ? <button type="button" className="hover:text-accent" onClick={() => actions.go("cohorts")}>open Cohorts →</button> : undefined}>
         {mine.length === 0 ? (
           <p className="p-3 text-xs text-muted">None yet. Run the screen and use “Track these matches” to start an out-of-sample record.</p>

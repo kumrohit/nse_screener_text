@@ -54,6 +54,7 @@ COMMANDS = [
     ("unfollow", "stop alerts for a screen: /unfollow 2"),
     ("mute", "mute alerts: /mute RELIANCE 3d · /mute screen 2 1w · /mute pairs 1d"),
     ("settings", "show settings; /settings privacy on, quiet 22:00 07:00, capital 500000"),
+    ("review", "weekly evidence review: which screens hold up out of sample"),
     ("status", "data freshness and bot health"),
     ("update", "run the data update now"),
     ("help", "this list"),
@@ -535,6 +536,19 @@ class Bot:
                          or "none"),
             f"Linked chats: {len(s['chats'])}"]))
 
+    def cmd_review(self, cid, args, rest):
+        self.heavy(cid, lambda c: self.reply(c, self._review_text()))
+
+    def _review_text(self) -> str:
+        from . import api_v2
+        return notify.review([c.model_dump() for c in api_v2.scorecards()])
+
+    def review_job(self) -> None:
+        s = self.settings()
+        text = self._review_text()
+        for c in notify.chat_ids(s):
+            self.reply(c, text)
+
     def cmd_update(self, cid, args, rest):
         if self.update_running:
             return self.reply(cid, "An update is already running.")
@@ -627,6 +641,9 @@ class Bot:
             if (_hm(s["brief_time"]) <= now.time() < dt.time(15, 30)
                     and state.get("brief_day") != today):
                 jobs.append("brief")
+        if (now.weekday() == 5 and now.time() >= _hm(s.get("review_time", "10:00"))
+                and state.get("review_day") != today):
+            jobs.append("review")
         if state.get("queue") and not notify.in_quiet(s, now):
             jobs.append("flush")
         return jobs
@@ -642,6 +659,9 @@ class Bot:
             elif job == "brief":
                 self.pool.submit(self._guard, self.brief_job)
                 self._mark_started("brief_day", now)
+            elif job == "review":
+                self.pool.submit(self._guard, self.review_job)
+                self._mark_started("review_day", now)
             elif job == "flush":
                 notify.flush_queue(self.tg, self.settings(), now, pace=self.pace)
 

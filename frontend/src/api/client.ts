@@ -112,3 +112,7 @@ export const activateUniverse = (id: string) => unwrap(api.POST("/api/v2/univers
 export type NearMissOut = Schemas["NearMissOut"];
 export const fetchNearMisses = (spec: Spec, as_of: string | null) =>
   unwrap(api.POST("/api/v2/screens/near-misses", { body: { spec, as_of, limit: 40 } }));
+export type Scorecard = Schemas["Scorecard"];
+export const fetchScorecards = () => unwrap(api.GET("/api/v2/scorecards"));
+export const fetchScorecard = (hash: string) =>
+  unwrap(api.GET("/api/v2/scorecards/{spec_hash}", { params: { path: { spec_hash: hash } } }));

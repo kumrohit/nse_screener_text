@@ -288,7 +288,7 @@ def test_due_jobs(linked):
     fri_evening = dt.datetime(2026, 12, 18, 19, 41)
     assert b.due(fri_evening) == ["evening"]
     assert b.due(dt.datetime(2026, 12, 18, 19, 30)) == []
-    assert b.due(dt.datetime(2026, 12, 19, 20, 0)) == []          # Saturday
+    assert b.due(dt.datetime(2026, 12, 19, 20, 0)) == ["review"]    # Saturday: weekly review only
     assert b.due(dt.datetime(2026, 12, 21, 8, 46)) == ["brief"]   # Monday
     assert b.due(dt.datetime(2026, 12, 21, 16, 0)) == []          # brief too late now
     st = notify.load_state()
@@ -434,3 +434,20 @@ def test_watched_symbol_without_data_is_named():
 def test_short_name():
     assert notify.short_name("Screening for: uptrend (close > EMA50)") == "Uptrend (close > EMA50)"
     assert len(notify.short_name("x" * 200)) == 60
+
+
+def test_weekly_review_text_and_schedule(linked):
+    card = {"name": "Breakout + volume", "n_forward": 7, "days_elapsed": 120, "eligible": True,
+            "verdict": "retain", "promotion": True, "oos_mean_excess": 0.021, "oos_hit_rate": 0.58}
+    weak = dict(card, name="Dip buy", promotion=False, verdict="retire", oos_mean_excess=-0.01, oos_hit_rate=0.4)
+    young = dict(card, name="New one", eligible=False, verdict="insufficient_evidence", promotion=False,
+                 n_forward=2, days_elapsed=30)
+    text = notify.review([card, weak, young])
+    assert "2 eligible for a verdict" in text
+    assert "<b>Breakout + volume</b>: ⬆️ meets the promotion bar (20-bar excess +2.1%, hit 58%)" in text
+    assert "<b>Dip buy</b>: ⚠️ RETIRE" in text and "New one: 2/6 cohorts, 30/90 days" in text
+    assert "No tracked screens" in notify.review([])
+    b = bot_mod.Bot(FakeTelegram(), pace=0)
+    assert "review" in b.due(dt.datetime(2026, 12, 19, 10, 5))       # Saturday
+    assert "review" not in b.due(dt.datetime(2026, 12, 19, 9, 55))
+    assert "review" not in b.due(dt.datetime(2026, 12, 20, 10, 5))   # Sunday

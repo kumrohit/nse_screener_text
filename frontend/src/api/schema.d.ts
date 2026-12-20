@@ -467,6 +467,44 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v2/scorecards": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Scorecards
+         * @description Every screen with at least one cohort: the weekly review table
+         *     (EVIDENCE_PROTOCOL.md §4).
+         */
+        get: operations["scorecards_api_v2_scorecards_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/scorecards/{spec_hash}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Scorecard One */
+        get: operations["scorecard_one_api_v2_scorecards__spec_hash__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v2/cohorts/{cohort_id}/trade-management": {
         parameters: {
             query?: never;
@@ -1451,6 +1489,67 @@ export interface components {
              * @default ret_3m_pct (descending)
              */
             sort: string;
+        };
+        /**
+         * Scorecard
+         * @description The evidence protocol's verdict for one screen (EVIDENCE_PROTOCOL.md,
+         *     signed 2026-07-25): retirement per §2, promotion per §3, at 20 bars.
+         */
+        Scorecard: {
+            /** Spec Hash */
+            spec_hash: string;
+            /** Name */
+            name: string;
+            /**
+             * N Forward
+             * @description forward (out-of-sample) cohorts
+             */
+            n_forward: number;
+            /** N Replay */
+            n_replay: number;
+            /**
+             * Days Elapsed
+             * @description days since the first forward cohort's entry
+             */
+            days_elapsed?: number | null;
+            /**
+             * Verdict
+             * @description retain | watch | retire | insufficient_evidence
+             */
+            verdict: string;
+            /**
+             * Eligible
+             * @description >= 6 forward cohorts and >= 90 days
+             */
+            eligible: boolean;
+            /**
+             * Oos Mean Excess
+             * @description 20-bar out-of-sample mean excess, net
+             */
+            oos_mean_excess?: number | null;
+            /** Oos Hit Rate */
+            oos_hit_rate?: number | null;
+            /**
+             * Oos N Cohorts
+             * @description cohorts that have reached 20 bars
+             * @default 0
+             */
+            oos_n_cohorts: number;
+            /**
+             * Is Mean Excess
+             * @description 20-bar backtest mean excess, net
+             */
+            is_mean_excess?: number | null;
+            /**
+             * Promotion
+             * @description §3: eligible, OOS mean > 0, hit rate >= 55%, backtest agrees in sign
+             */
+            promotion: boolean;
+            /**
+             * Needs
+             * @description what's missing before a verdict, in words
+             */
+            needs: string;
         };
         /** ScreenBatchIn */
         ScreenBatchIn: {
@@ -3003,6 +3102,57 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CohortItem"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    scorecards_api_v2_scorecards_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Scorecard"][];
+                };
+            };
+        };
+    };
+    scorecard_one_api_v2_scorecards__spec_hash__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                spec_hash: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Scorecard"];
                 };
             };
             /** @description Validation Error */

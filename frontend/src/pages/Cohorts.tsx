@@ -6,6 +6,7 @@ import {
   type TradeMgmt,
 } from "../api/client";
 import { Table, type Column } from "../components/Table";
+import { ReviewTable } from "../components/Verdict";
 import { Badge, Button, ErrorBox, fmt, Panel, Pct, Spinner } from "../components/ui";
 import { actions } from "../state";
 
@@ -200,7 +201,7 @@ export function Cohorts() {
   const [sel, setSel] = useState<string | null>(null);
   const [mode, setMode] = useState<"all" | "forward" | "replay">("all");
   const rows = useMemo(() => (q.data?.cohorts ?? []).filter((c) => mode === "all" || c.mode === mode), [q.data, mode]);
-  const current = rows.find((c) => c.cohort_id === sel) ?? rows.find((c) => c.entry_date) ?? null;
+  const current = rows.find((c) => c.cohort_id === sel) ?? null;
   const cols: Column<CohortItem>[] = [
     { key: "label", label: "Cohort", value: (c) => c.label, render: (c) => <span className="block max-w-[150px] truncate" title={c.english}>{c.label}</span> },
     { key: "mode", label: "", value: (c) => c.mode, render: (c) => <Badge tone={c.mode === "forward" ? "up" : "muted"}>{c.mode === "forward" ? "fwd" : "replay"}</Badge> },
@@ -226,8 +227,12 @@ export function Cohorts() {
           : <p className="px-3 text-sm text-muted">No cohorts yet. Run a screen and press “Track these matches” (set an as-of date first for a replay cohort).</p>)}
       </aside>
       <main className="min-h-0 overflow-auto p-4">
-        {current ? (current.entry_date ? <Detail key={current.cohort_id} c={current} /> : <p className="text-sm text-muted">This cohort is pending: it enters at the next open.</p>)
-          : q.data && <p className="text-sm text-muted">Pick a cohort.</p>}
+        {current ? (
+          <>
+            <button type="button" onClick={() => setSel(null)} className="mb-2 text-xs text-muted hover:text-accent">← weekly review</button>
+            {current.entry_date ? <Detail key={current.cohort_id} c={current} /> : <p className="text-sm text-muted">This cohort is pending: it enters at the next open.</p>}
+          </>
+        ) : <ReviewTable />}
       </main>
     </div>
   );

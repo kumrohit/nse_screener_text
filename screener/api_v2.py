@@ -1729,6 +1729,89 @@ class CohortCreateIn(BaseModel):
     as_of: str | None = Field(None, description="a past date makes a replay cohort")
 
 
+class Scorecard(BaseModel):
+    """The evidence protocol's verdict for one screen (EVIDENCE_PROTOCOL.md,
+    signed 2026-07-25): retirement per §2, promotion per §3, at 20 bars."""
+    spec_hash: str
+    name: str
+    n_forward: int = Field(description="forward (out-of-sample) cohorts")
+    n_replay: int
+    days_elapsed: int | None = Field(None, description="days since the first forward cohort's entry")
+    verdict: str = Field(description="retain | watch | retire | insufficient_evidence")
+    eligible: bool = Field(description=">= 6 forward cohorts and >= 90 days")
+    oos_mean_excess: float | None = Field(None, description="20-bar out-of-sample mean excess, net")
+    oos_hit_rate: float | None = None
+    oos_n_cohorts: int = Field(0, description="cohorts that have reached 20 bars")
+    is_mean_excess: float | None = Field(None, description="20-bar backtest mean excess, net")
+    promotion: bool = Field(description="§3: eligible, OOS mean > 0, hit rate >= 55%, backtest agrees in sign")
+    needs: str = Field(description="what's missing before a verdict, in words")
+
+
+def _scorecard(st: dict, spec_hash: str, name: str, cohorts: list[dict]) -> Scorecard:
+    import json as _json
+
+    from . import cohorts as cohorts_mod, webapp
+    uid = _universe_id()
+    log = []
+    if webapp.BACKTEST_LOG_FILE.exists():
+        log = [webapp.migrate_backtest_log_entry(_json.loads(x))
+               for x in webapp.BACKTEST_LOG_FILE.read_text().strip().splitlines() if x]
+    sc = cohorts_mod.scorecard(uid, spec_hash, st.get("panels_all", st["panels"]),
+                               config.liquidity_gate_cr(uid), backtest_log_entries=log)
+    ret = sc.get("retirement") or {}
+    h20 = (sc.get("horizons") or {}).get(20) or (sc.get("horizons") or {}).get("20") or {}
+    is20 = (sc.get("in_sample") or {}).get(20) or (sc.get("in_sample") or {}).get("20") or {}
+    is_mean = _num(((is20.get("excess_net") or {}).get("mean")) if is20 else None)
+    oos_mean, hit = _num(h20.get("mean_excess_net")), _num(h20.get("hit_rate"))
+    eligible = bool(ret.get("eligible"))
+    promotion = bool(eligible and oos_mean is not None and oos_mean > 0 and hit is not None
+                     and hit >= 0.55 and is_mean is not None and is_mean > 0)
+    n_fwd = sum(1 for c in cohorts if c.get("mode", "forward") == "forward")
+    days = ret.get("days_elapsed")
+    short = []
+    if n_fwd < ret.get("min_cohorts", 6):
+        short.append(f"{ret.get('min_cohorts', 6) - n_fwd} more forward cohort(s)")
+    if days is None or days < ret.get("min_days", 90):
+        short.append(f"{ret.get('min_days', 90) - (days or 0)} more day(s)")
+    return Scorecard(
+        spec_hash=spec_hash, name=name, n_forward=n_fwd, n_replay=len(cohorts) - n_fwd,
+        days_elapsed=days, verdict=str(ret.get("verdict", "insufficient_evidence")),
+        eligible=eligible, oos_mean_excess=oos_mean, oos_hit_rate=hit,
+        oos_n_cohorts=int(h20.get("n_cohorts") or 0), is_mean_excess=is_mean,
+        promotion=promotion, needs=" and ".join(short) if short else "nothing: verdict is live")
+
+
+def _screen_names() -> dict[str, str]:
+    names = {dsl.spec_hash(p["spec"]): p["name"] for p in presets.active_presets()}
+    return names
+
+
+@router.get("/scorecards", response_model=list[Scorecard])
+def scorecards() -> list[Scorecard]:
+    """Every screen with at least one cohort: the weekly review table
+    (EVIDENCE_PROTOCOL.md §4)."""
+    st = _state()
+    by_hash: dict[str, list[dict]] = {}
+    for c in _cohorts_list(st):
+        by_hash.setdefault(c["spec_hash"], []).append(c)
+    names = _screen_names()
+    out = []
+    for h, cs in by_hash.items():
+        name = names.get(h) or _cohort_label(cs[0])[0]
+        out.append(_scorecard(st, h, name, cs))
+    order = {"retire": 0, "watch": 1, "retain": 2, "insufficient_evidence": 3}
+    out.sort(key=lambda x: (not x.promotion, order.get(x.verdict, 9), -x.n_forward))
+    return out
+
+
+@router.get("/scorecards/{spec_hash}", response_model=Scorecard)
+def scorecard_one(spec_hash: str) -> Scorecard:
+    st = _state()
+    cs = [c for c in _cohorts_list(st) if c["spec_hash"] == spec_hash]
+    name = _screen_names().get(spec_hash) or (_cohort_label(cs[0])[0] if cs else spec_hash)
+    return _scorecard(st, spec_hash, name, cs)
+
+
 @router.post("/cohorts", response_model=CohortItem)
 def cohort_create(body: CohortCreateIn) -> CohortItem:
     """Track a screen's matches forward, equal weight (out-of-sample
