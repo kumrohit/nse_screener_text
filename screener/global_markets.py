@@ -4,14 +4,15 @@ Daily closes for the US, Asian and European indices, oil, gold, the
 dollar, US yields and volatility, with their moves and how strongly each
 has actually been linked to Nifty 50 over the last year.
 
-Timing decides which link is measured. Asian markets trade while India
-does, so their link is same-day. The US, Europe (whose close comes after
-India's), and the commodity, currency and rate markets that trade around
-the clock settle after Nifty closes at 15:30 IST: what they did on day t
-shows up in Nifty on the next Indian session. So for those the link is
-corr(their return on day t, Nifty's return on the next session). The
-beta reads "a 1% move here has gone with about b% on Nifty", an average
-over the last year, not a forecast.
+Timing decides which link matters. Asia trades while India does; the US
+settles after Nifty closes at 15:30 IST, so its day t shows up in Nifty's
+next session; Europe, the rupee, oil and gold straddle both. So each
+market's link is measured both ways, corr(its day t, Nifty's day t) and
+corr(its day t, Nifty's next session), and the stronger is shown with its
+timing. On real data (Dec 2026) that picks next session for the US (S&P
+0.23 vs 0.00 same day) and same day for Asia, Europe (DAX 0.29 vs 0.17),
+USD/INR, oil and gold. The beta reads "a 1% move here has gone with about
+b% on Nifty", an average over the last year, not a forecast.
 
 Source: Yahoo Finance (yfinance), cached in data/global/closes.parquet
 and refreshed when older than REFRESH_HOURS. Indicative, end of day.
@@ -27,7 +28,8 @@ import pandas as pd
 from . import config, storage
 
 NIFTY = "^NSEI"
-# ticker, name, group, settles after Indian close
+# ticker, name, group, mostly settles after Indian close (display grouping only;
+# the timing of the link is measured, see link_best)
 MARKETS: list[tuple[str, str, str, bool]] = [
     ("^GSPC", "S&P 500", "United States", True),
     ("^IXIC", "Nasdaq Composite", "United States", True),
@@ -82,6 +84,12 @@ def closes(refresh: bool = False, fetch=None) -> tuple[pd.DataFrame, dict]:
         if df is None or df.empty:
             raise RuntimeError("Yahoo returned no data")
         df = df.sort_index()
+        # Yahoo's FX has weekend bars; keep a weekend row only if NSE traded
+        # (budget-day Saturday sessions)
+        weekend = df.index.dayofweek >= 5
+        if NIFTY in df:
+            weekend &= df[NIFTY].isna()
+        df = df[~weekend]
         d.mkdir(parents=True, exist_ok=True)
         storage.write_parquet_atomic(df, store)
         meta = {"fetched_ts": time.time(),
@@ -131,17 +139,27 @@ def link_to_nifty(other: pd.Series, nifty: pd.Series, after_close: bool,
     return corr, beta, len(pair)
 
 
+def link_best(other: pd.Series, nifty: pd.Series) -> tuple[float | None, float | None, int, bool]:
+    """Both timings; the one with the larger |correlation|. Returns
+    (corr, beta, n, next_session)."""
+    same = link_to_nifty(other, nifty, after_close=False)
+    nxt = link_to_nifty(other, nifty, after_close=True)
+    if nxt[0] is not None and (same[0] is None or abs(nxt[0]) > abs(same[0])):
+        return (*nxt, True)
+    return (*same, False)
+
+
 def snapshot(refresh: bool = False, fetch=None) -> dict:
     df, meta = closes(refresh=refresh, fetch=fetch)
     nifty = df[NIFTY] if NIFTY in df else pd.Series(dtype=float)
     rows = []
-    for ticker, name, group, after in MARKETS:
+    for ticker, name, group, _settles_late in MARKETS:
         if ticker not in df:
             continue
         s = df[ticker].dropna()
         if s.empty:
             continue
-        corr, beta, n = link_to_nifty(s, nifty, after)
+        corr, beta, n, after = link_best(s, nifty)
         rows.append({
             "ticker": ticker, "name": name, "group": group, "last": float(s.iloc[-1]),
             "last_date": str(s.index[-1].date()),

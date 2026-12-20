@@ -58,3 +58,21 @@ def test_snapshot_and_cache(tmp_path, monkeypatch):
         raise RuntimeError("rate limited")
     again = gm.snapshot(refresh=True, fetch=broken)       # keeps the cache, says so
     assert again["rows"] and "refresh failed" in again["error"]
+
+
+def test_link_best_picks_the_stronger_timing():
+    df = _frame()
+    c, b, n, nxt = gm.link_best(df["^GSPC"], df[gm.NIFTY])
+    assert nxt and c > 0.6
+    c, b, n, nxt = gm.link_best(df["^N225"], df[gm.NIFTY])
+    assert not nxt and c > 0.5
+
+
+def test_weekend_fx_bars_dropped(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "DATA_DIR", tmp_path)
+    df = _frame(60)
+    sunday = df.index[-1] + pd.Timedelta(days=(6 - df.index[-1].dayofweek) or 7)
+    extra = pd.DataFrame({gm.NIFTY: [np.nan], "^GSPC": [np.nan], "^N225": [np.nan]}, index=[sunday])
+    extra["USDINR=X"] = 90.0
+    got, _ = gm.closes(refresh=True, fetch=lambda t: pd.concat([df, extra]))
+    assert sunday not in got.index

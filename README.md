@@ -403,9 +403,10 @@ parameter sensitivity), its forward cohorts and how trade management did
 across them, and the research note behind a preset. Today also has a **Global markets** panel: US, European and Asian indices,
 Brent, gold, the dollar, USD/INR, the US 10-year yield, VIX and India VIX,
 with their day, week and month moves and how strongly each has moved with
-Nifty 50 over the last year (correlation and beta). Markets that settle
-after Indian close are paired with Nifty's next session, Asia with the
-same day. Yahoo Finance, cached in `data/global/` for three hours. Hover
+Nifty 50 over the last year (correlation and beta), measured against
+Nifty both on the same day and on its next session, with the stronger shown
+(the US links to the next session; Asia, Europe, the rupee, oil and gold to
+the same day). Yahoo Finance, cached in `data/global/` for three hours. Hover
 any underlined column name in the dashboard for a one-line meaning.
 
 The Near misses tab

@@ -69,8 +69,8 @@ export function GlobalMarkets() {
             })}
           </table>
           <p className="border-t border-line px-3 py-2 text-[11px] text-muted">
-            Correlation and beta are measured over the last year of daily returns against Nifty 50. Markets that settle after
-            Indian close are paired with Nifty's next session, so an overnight move in the US shows up in tomorrow's open.
+            Correlation and beta: the last year of daily returns against Nifty 50, measured both on the same day and against
+            Nifty's next session; the stronger is shown. The US links to the next session, because it trades after Indian close.
             Yahoo Finance, refreshed every few hours; indicative, not a forecast.
             {d.error && <span className="text-down"> {d.error}</span>}
           </p>

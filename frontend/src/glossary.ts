@@ -72,9 +72,9 @@ const G: Record<string, string> = {
   "exit": "Spread level at which the trade is closed.",
   "setup": "Whether the stock still meets the screen it was tagged from.",
   // global markets
-  "corr": "Correlation of daily returns with Nifty 50 over the last year, −1 to +1. For markets that settle after Indian close (US, Europe, oil, gold, FX), it's their day against Nifty's next session.",
+  "corr": "Correlation of daily returns with Nifty 50 over the last year, −1 to +1. Measured both against Nifty the same day and the next session; the stronger is shown (see Timing).",
   "beta": "Nifty 50's average % move for a 1% move in this market, over the last year. Indicative, not a forecast.",
-  "timing": "Same day: trades while India does (Asia). Next session: settles after Nifty closes, so it shows up in Nifty's next day.",
+  "timing": "When the link shows up in Nifty. Same day: it moves with Nifty during Indian hours (Asia, Europe, the rupee). Next session: it settles after Nifty closes, so it shows up in the next day's open (the US).",
   "week": "Change over the last 5 sessions.",
   "month": "Change over the last 21 sessions.",
 };
