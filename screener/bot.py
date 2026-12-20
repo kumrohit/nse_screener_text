@@ -515,13 +515,15 @@ class Bot:
                     s["capital"] = _float(args[1])
                 elif key == "update":
                     s["run_update"] = args[1].lower() in ("on", "yes", "true", "1")
+                elif key == "autotrack":
+                    s["auto_track"] = args[1].lower() in ("on", "yes", "true", "1")
                 elif key in s["alerts"]:
                     s["alerts"][key] = args[1].lower() in ("on", "yes", "true", "1")
                 else:
                     raise ValueError
             except (IndexError, ValueError):
                 return self.reply(cid, "Try: /settings privacy on · quiet 22:00 07:00 · digest 19:40 · "
-                                       "brief 08:45 · capital 500000 · update off · pairs off · pair_oos 50")
+                                       "brief 08:45 · capital 500000 · update off · autotrack off · pairs off · pair_oos 50")
             notify.save_settings(s)
         live = {k: v for k, v in s["mutes"].items() if v > notify.now_ist().isoformat()}
         self.reply(cid, "\n".join([
@@ -531,6 +533,7 @@ class Bot:
             f"Weekdays: {'update + ' if s['run_update'] else ''}digest {s['digest_time']}, brief {s['brief_time']}",
             f"Capital for /size: {money(s.get('capital'), s['privacy'])}",
             f"Pair alerts: tradeable, out-of-sample reversion ≥ {s['pair_min_oos']:.0%}",
+            f"Weekly auto-tracking of followed screens (Fridays): {'on' if s.get('auto_track') else 'off'}",
             "Alerts: " + ", ".join(f"{k} {'on' if v else 'off'}" for k, v in s["alerts"].items()),
             "Mutes: " + (", ".join(f"{esc(k.split(':', 1)[1][:16])} to {v[5:16]}" for k, v in live.items())
                          or "none"),
@@ -601,7 +604,44 @@ class Bot:
         cur.update(new_state)
         cur["digest_day"] = notify.now_ist().date().isoformat()
         notify.save_state(cur)
+        self.auto_track(s, snap)
         self.update_other_universes(s)
+
+    def auto_track(self, s: dict, snap: dict) -> list[str]:
+        """Fridays: freeze each followed screen's matches as a forward
+        cohort, so the screens you actually use build the 6 cohorts / 90
+        days the evidence protocol needs (EVIDENCE_PROTOCOL.md §2) instead
+        of a few cohorts spread over many screens. Once per data day; not
+        on stale data; screens with no matches are skipped."""
+        from . import api_v2
+        now = notify.now_ist()
+        if (not s.get("auto_track") or now.weekday() != s.get("auto_track_weekday", 4)
+                or snap.get("stale") or snap["as_of"] != now.date().isoformat()):
+            return []
+        state = notify.load_state()
+        if state.get("tracked_for") == snap["as_of"]:
+            return []
+        made = []
+        for scr in snap["screens"]:
+            syms = [m["symbol"] for m in scr.get("matches", [])][:200]
+            spec = next((x["spec"] for x in notify.alert_screens(s)
+                         if x.get("spec_hash") == scr.get("spec_hash")), None)
+            if not syms or spec is None:
+                continue
+            try:
+                api_v2.cohort_create(api_v2.CohortCreateIn(
+                    spec=spec, symbols=syms, name=f"weekly · {scr['name'][:80]}"))
+                made.append(f"{scr['name']} ({len(syms)})")
+            except Exception as exc:  # noqa: BLE001 — never blocks the rest of the evening
+                log.warning("auto-track %s failed: %s", scr["name"], exc)
+        cur = notify.load_state()
+        cur["tracked_for"] = snap["as_of"]
+        notify.save_state(cur)
+        if made:
+            for c in notify.chat_ids(s):
+                self.reply(c, "📌 Tracking this week's matches as forward cohorts (enter at Monday's "
+                              "open): " + esc(", ".join(made)) + ". /review for where each stands.")
+        return made
 
     def update_other_universes(self, s: dict) -> None:
         """After the digest, so it isn't delayed: refresh the other

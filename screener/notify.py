@@ -45,6 +45,8 @@ DEFAULTS = {
     "review_time": "10:00",      # Saturdays, IST: the weekly evidence review
     "run_update": True,
     "also_update": ["nse_etf", "nse_full"],   # after the digest, if backfilled
+    "auto_track": True,          # Fridays: track each followed screen's matches as a cohort
+    "auto_track_weekday": 4,     # 0 = Monday ... 4 = Friday
     "capital": None,             # default for /size
     "pair_min_oos": 0.5,         # alert only on pairs that reverted this often out of sample
     "alerts": {"new_match": True, "watchlist": True, "pairs": True,
@@ -506,7 +508,9 @@ def review(cards: list[dict]) -> str:
         lines += [f"• {esc(c['name'])}: {c['n_forward']}/6 cohorts, {c['days_elapsed'] or 0}/90 days"
                   for c in closest]
     lines.append("")
-    lines.append("Rules: EVIDENCE_PROTOCOL.md (signed 25 Jul). Note anything surprising in REVIEW_LOG.md.")
+    lines.append("Rules: EVIDENCE_PROTOCOL.md (signed 25 Jul). Weekly cohorts of one screen share "
+                 "names, so they aren't independent: read early verdicts as indicative. "
+                 "Note anything surprising in REVIEW_LOG.md.")
     return "\n".join(lines)
 
 

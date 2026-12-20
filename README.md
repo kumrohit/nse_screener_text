@@ -313,6 +313,11 @@ What it sends (weekdays, IST, all on end-of-day data):
 - **After the digest**: updates NSE ETFs and NSE Full too, if they've been
   backfilled (`/settings` shows it; set `also_update` in
   `data/notify/settings.json` to change the list).
+- **Fridays, after the digest, weekly tracking**: each followed screen's
+  matches become a forward cohort (entering Monday's open), so the screens
+  you use reach the protocol's 6 cohorts / 90 days; `/settings autotrack
+  off` to stop. Weekly cohorts of one screen share names, so they aren't
+  independent; the review says so.
 - **Saturdays 10:00, weekly review** (also `/review`): which tracked
   screens are eligible for a verdict under EVIDENCE_PROTOCOL.md, any to
   retire, watch or promote, and which are closest to a verdict. The same

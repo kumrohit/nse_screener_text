@@ -451,3 +451,29 @@ def test_weekly_review_text_and_schedule(linked):
     assert "review" in b.due(dt.datetime(2026, 12, 19, 10, 5))       # Saturday
     assert "review" not in b.due(dt.datetime(2026, 12, 19, 9, 55))
     assert "review" not in b.due(dt.datetime(2026, 12, 20, 10, 5))   # Sunday
+
+
+def test_auto_track_fridays_once(demo_bot, monkeypatch):
+    from screener import api_v2
+    b, tg = demo_bot
+    preset = api_v2.list_presets()[0]
+    b.handle(msg(f"/follow {preset.id}"))
+    s = notify.load_settings()
+    snap = notify.snapshot(s)
+    snap["screens"].append({"name": "empty", "spec_hash": "nope", "matches": []})
+    fri = dt.datetime.fromisoformat(snap["as_of"] + "T19:45")
+    made = []
+    monkeypatch.setattr(api_v2, "cohort_create", lambda body: made.append(body) or None)
+    monkeypatch.setattr(notify, "now_ist", lambda: fri)
+    if fri.weekday() != 4:
+        s["auto_track_weekday"] = fri.weekday()
+    assert snap["screens"][0]["matches"]                     # the demo preset matches something
+    got = b.auto_track(s, snap)
+    assert len(got) == 1 and len(made) == 1
+    assert made[0].name.startswith("weekly · ") and made[0].symbols
+    assert "Tracking this week's matches" in tg.texts()[-1]
+    assert b.auto_track(s, snap) == []                       # once per data day
+    st = notify.load_state(); st.pop("tracked_for"); notify.save_state(st)
+    assert b.auto_track(dict(s, auto_track=False), snap) == []
+    assert b.auto_track(dict(s, auto_track_weekday=(fri.weekday() + 1) % 7), snap) == []
+    assert b.auto_track(s, dict(snap, stale=True)) == []
