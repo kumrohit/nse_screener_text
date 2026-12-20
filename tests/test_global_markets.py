@@ -71,7 +71,7 @@ def test_link_best_picks_the_stronger_timing():
 def test_weekend_fx_bars_dropped(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "DATA_DIR", tmp_path)
     df = _frame(60)
-    sunday = df.index[-1] + pd.Timedelta(days=(6 - df.index[-1].dayofweek) or 7)
+    sunday = df.index[-1] + pd.Timedelta(days=(6 - df.index[-1].day_of_week) or 7)
     extra = pd.DataFrame({gm.NIFTY: [np.nan], "^GSPC": [np.nan], "^N225": [np.nan]}, index=[sunday])
     extra["USDINR=X"] = 90.0
     got, _ = gm.closes(refresh=True, fetch=lambda t: pd.concat([df, extra]))

@@ -86,7 +86,7 @@ def closes(refresh: bool = False, fetch=None) -> tuple[pd.DataFrame, dict]:
         df = df.sort_index()
         # Yahoo's FX has weekend bars; keep a weekend row only if NSE traded
         # (budget-day Saturday sessions)
-        weekend = df.index.dayofweek >= 5
+        weekend = df.index.day_of_week >= 5
         if NIFTY in df:
             weekend &= df[NIFTY].isna()
         df = df[~weekend]
