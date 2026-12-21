@@ -57,9 +57,11 @@ Formation methodology — locked, see ROADMAP.md Item 21:
 """
 from __future__ import annotations
 
+import datetime as dt
 import itertools
 import json
 import os
+import time
 from concurrent.futures import ProcessPoolExecutor
 
 import numpy as np
@@ -606,12 +608,47 @@ def _panel_mtime(universe_id: str) -> float | None:
     return store.stat().st_mtime if store.exists() else None
 
 
+# How often the pairs are re-chosen. Choosing them takes a year of
+# history, so one more day barely changes the answer, and on a slow
+# machine it is minutes of work. "weekly": keep the pairs until the next
+# Saturday REFORM_AT (IST), after the weekly review; their live z-scores
+# still move every day. "daily": re-choose after every data update.
+REFORM = "weekly"
+REFORM_WEEKDAY = 5                   # Saturday
+REFORM_AT = (11, 0)                  # IST, after the 10:00 weekly review
+_IST = dt.timezone(dt.timedelta(hours=5, minutes=30))
+
+
+def reform_boundary(now: dt.datetime | None = None) -> float:
+    """Epoch seconds of the most recent re-forming time (Saturday 11:00
+    IST); pairs formed before it are due to be re-chosen."""
+    now = (now or dt.datetime.now(dt.timezone.utc)).astimezone(_IST)
+    d = now.date() - dt.timedelta(days=(now.weekday() - REFORM_WEEKDAY) % 7)
+    b = dt.datetime.combine(d, dt.time(*REFORM_AT), tzinfo=_IST)
+    if b > now:
+        b -= dt.timedelta(days=7)
+    return b.timestamp()
+
+
+def formed_at(universe_id: str) -> float | None:
+    """When the cached pairs were chosen (epoch seconds), or None."""
+    meta_path = _meta_path(universe_id)
+    if not meta_path.exists():
+        return None
+    try:
+        meta = json.loads(meta_path.read_text())
+    except (json.JSONDecodeError, OSError):
+        return None
+    return meta.get("formed_at") or meta_path.stat().st_mtime
+
+
 def save(universe_id: str, formed: pd.DataFrame) -> None:
     storage.write_parquet_atomic(formed, config.pairs_store(universe_id),
                                  index=False)
     storage.write_json_atomic(_meta_path(universe_id), {
         "schema_version": SCHEMA_VERSION,
         "panel_mtime": _panel_mtime(universe_id),
+        "formed_at": time.time(),
     })
 
 
@@ -627,7 +664,11 @@ def _load_cached(universe_id: str) -> pd.DataFrame | None:
     if meta.get("schema_version") != SCHEMA_VERSION:
         return None
     if meta.get("panel_mtime") != _panel_mtime(universe_id):
-        return None
+        if REFORM != "weekly":
+            return None
+        made = meta.get("formed_at") or meta_path.stat().st_mtime
+        if made < reform_boundary():
+            return None
     return storage.read_parquet(path)
 
 
@@ -651,6 +692,21 @@ def load_or_form(universe_id: str, panels: dict[str, pd.DataFrame],
         cached = _load_cached(universe_id)
         if cached is not None:
             return cached
+        # The web server and the bot both ask after an update: the second
+        # waits for the first and reads its result instead of forming too.
+        try:
+            with storage.file_lock(f"pairs-{universe_id}", wait=1800):
+                cached = _load_cached(universe_id)
+                if cached is not None:
+                    return cached
+                formed = form_pairs(universe_id, panels, universe_df,
+                                    min_turnover_cr, fno_symbols,
+                                    formation_window, require_fno=require_fno,
+                                    max_workers=max_workers)
+                save(universe_id, formed)
+                return formed
+        except storage.Busy:
+            pass                 # the other process is stuck: form here
         formed = form_pairs(universe_id, panels, universe_df, min_turnover_cr,
                             fno_symbols, formation_window,
                             require_fno=require_fno, max_workers=max_workers)

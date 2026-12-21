@@ -699,3 +699,15 @@ def flush_queue(tg, settings: dict, when: dt.datetime | None = None, pace: float
     state["queue"] = []
     save_state(state)
     return deliver(tg, settings, [Alert(**q) for q in queue], when, pace)
+
+
+def tradingview_url(symbol: str, other: str | None = None) -> str:
+    """A TradingView chart for an NSE symbol, or the ratio of two
+    (`other`) for a pair. TradingView writes '&' and '-' as '_'
+    (M&M -> NSE:M_M, BAJAJ-AUTO -> NSE:BAJAJ_AUTO)."""
+    from urllib.parse import quote
+
+    def tv(s: str) -> str:
+        return "NSE:" + s.upper().replace("&", "_").replace("-", "_")
+    sym = tv(symbol) + (f"/{tv(other)}" if other else "")
+    return "https://www.tradingview.com/chart/?symbol=" + quote(sym, safe="")

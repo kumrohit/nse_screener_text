@@ -1,4 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
+import { tradingViewUrl } from "../tradingview";
 import { ColorType, createChart, HistogramSeries, LineSeries, LineStyle, type Time } from "lightweight-charts";
 import { useEffect, useRef, useState } from "react";
 import { fetchPairDetail, fetchPairs, fetchStatus, pairsCsvUrl, type PairDetail, type PairRow, type PairsQuery } from "../api/client";
@@ -110,6 +111,8 @@ function Detail({ row, entry }: { row: PairRow; entry: number }) {
       right={<span className="flex gap-2">
         <button className="hover:text-fg" onClick={() => actions.openSymbol(row.short_leg)}>{row.short_leg} chart</button>
         <button className="hover:text-fg" onClick={() => actions.openSymbol(row.long_leg)}>{row.long_leg} chart</button>
+        <a className="hover:text-fg" href={tradingViewUrl(row.short_leg, row.long_leg)} target="_blank" rel="noopener noreferrer"
+          title={`${row.short_leg} ÷ ${row.long_leg} price ratio on TradingView`}>Ratio on TradingView ↗</a>
       </span>}>
       {q.isLoading && <div className="p-3"><Spinner /></div>}
       {q.error && <div className="p-3"><ErrorBox error={q.error} /></div>}

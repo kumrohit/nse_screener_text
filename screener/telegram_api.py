@@ -106,7 +106,7 @@ class Telegram:
 
 
 def keyboard(buttons) -> dict:
-    """[[(label, callback_data), ...], ...] -> inline keyboard. A single
+    """[[(label, callback_data | https-url), ...], ...] -> inline keyboard. A single
     flat row is accepted too. callback_data is capped at 64 bytes by
     Telegram, so it's checked here rather than failing at send time."""
     rows = buttons if buttons and isinstance(buttons[0], list) else [buttons]
@@ -114,6 +114,9 @@ def keyboard(buttons) -> dict:
     for row in rows:
         r = []
         for label, data in row:
+            if data.startswith("https://"):          # a link, not a callback
+                r.append({"text": label, "url": data})
+                continue
             if len(data.encode()) > 64:
                 raise TelegramError(f"button data too long: {data!r}")
             r.append({"text": label, "callback_data": data})

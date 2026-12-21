@@ -3,6 +3,7 @@ import {
   CandlestickSeries, ColorType, createChart, createSeriesMarkers, HistogramSeries, LineSeries, LineStyle, type Time,
 } from "lightweight-charts";
 import { useEffect, useRef, useState } from "react";
+import { tradingViewUrl } from "../tradingview";
 import { addWatch, fetchSymbol, fetchSymbolEvents, fetchWatchlist, type SymbolOut, type UnusualMove } from "../api/client";
 import { EventsPanel } from "./Events";
 import { IntradayChart, RANGES, type Range } from "./IntradayChart";
@@ -109,6 +110,7 @@ export function SymbolDrawer() {
       if (t.tagName === "INPUT" || t.tagName === "TEXTAREA") return;
       if (e.key === "Escape") actions.openSymbol(null);
       if (e.key === "s" && symbol) actions.sizeSymbols([symbol]);
+      if (e.key === "t" && symbol) window.open(tradingViewUrl(symbol), "_blank", "noopener");
     };
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
@@ -128,6 +130,11 @@ export function SymbolDrawer() {
         <div className="flex shrink-0 items-center gap-2">
           <WatchButton symbol={symbol} />
           <Button onClick={() => actions.sizeSymbols([symbol])} title="Size a position (s)">Size</Button>
+          <a href={tradingViewUrl(symbol)} target="_blank" rel="noopener noreferrer"
+            title="Open the full chart on TradingView in a new tab (t)"
+            className="rounded border border-line px-2.5 py-1 text-xs font-medium text-fg transition-colors hover:bg-raised">
+            TradingView ↗
+          </a>
           <button type="button" onClick={() => actions.openSymbol(null)} className="rounded px-2 py-1 text-sm text-muted hover:bg-raised hover:text-fg" aria-label="Close">
             ✕
           </button>

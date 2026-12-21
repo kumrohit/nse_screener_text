@@ -103,7 +103,11 @@ def _warm_loop() -> None:
     last = None
     while True:
         try:
-            key = (_ACTIVE_UNIVERSE, _store_mtime(_ACTIVE_UNIVERSE))
+            from . import pairs as _pairs
+            # the Saturday re-forming time is part of the key, so the
+            # weekly re-choice of pairs happens here, not on a page load
+            key = (_ACTIVE_UNIVERSE, _store_mtime(_ACTIVE_UNIVERSE),
+                   _pairs.reform_boundary())
             if key != last:
                 t = _time.perf_counter()
                 took = _warm_up() or {}

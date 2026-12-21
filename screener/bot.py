@@ -320,7 +320,8 @@ class Bot:
         cap += [f"📰 {esc(e.date)} {esc(e.title)}" for e in recent]
         cap += [f"📅 {esc(e.date)} {esc(e.title)}" for e in upcoming]
         self.tg.send_photo(cid, png, "\n".join(cap),
-                           buttons=[[("👁 Watch", f"watch:{sym}"), ("📐 Size", f"size:{sym}")]])
+                           buttons=[[("👁 Watch", f"watch:{sym}"), ("📐 Size", f"size:{sym}")],
+                                    [("📈 TradingView", notify.tradingview_url(sym))]])
 
     def cmd_why(self, cid, args, rest):
         sym = _sym(args)

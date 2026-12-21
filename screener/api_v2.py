@@ -1423,6 +1423,11 @@ def pairs_list(method: Literal["distance", "cointegration"] = "distance",
         "Discovery and monitoring only: no fills, costs, stops or P&L "
         "(those belong to pairstrader).",
     ]
+    made = pairs_mod.formed_at(_universe_id())
+    if made and pairs_mod.REFORM == "weekly":
+        when = pd.Timestamp(made, unit="s", tz="Asia/Kolkata").strftime("%a %d %b")
+        notes.insert(0, f"Pairs chosen {when}; they are re-chosen every Saturday "
+                        f"after the weekly review. Z-scores use today's prices.")
     if method == "cointegration" and n_q == 0:
         notes.insert(0, f"No pair passes false-discovery control: {n_p} of {n} "
                         f"pass p < 0.05, about the {0.05 * n:.0f} chance alone "

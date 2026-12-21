@@ -317,9 +317,10 @@ class TestCache:
         pd.testing.assert_frame_equal(first, second)
 
     def test_cache_invalidates_on_panel_store_mtime_change(
-            self, tmp_data_dir):
+            self, tmp_data_dir, monkeypatch):
         import time
         from screener import panel_store
+        monkeypatch.setattr(pairs, "REFORM", "daily")
         panels, uni = self._setup(tmp_data_dir, seed=17)
         pairs.load_or_form("nifty500", panels, uni, 0, {"A"})
         cached_before = pairs._load_cached("nifty500")
@@ -328,6 +329,34 @@ class TestCache:
         time.sleep(1.01)
         panel_store.save("nifty500", panels)  # rewrite -> new mtime
         assert pairs._load_cached("nifty500") is None
+
+    def test_weekly_keeps_pairs_through_new_data_until_saturday(
+            self, tmp_data_dir, monkeypatch):
+        import json
+        import time
+        from screener import panel_store
+        panels, uni = self._setup(tmp_data_dir, seed=17)
+        pairs.load_or_form("nifty500", panels, uni, 0, {"A"})
+        time.sleep(1.01)
+        panel_store.save("nifty500", panels)          # the evening update
+        assert pairs._load_cached("nifty500") is not None
+        meta = pairs._meta_path("nifty500")           # formed before Saturday
+        m = json.loads(meta.read_text())
+        m["formed_at"] = pairs.reform_boundary() - 60
+        meta.write_text(json.dumps(m))
+        assert pairs._load_cached("nifty500") is None
+        assert pairs.formed_at("nifty500") == m["formed_at"]
+
+    def test_reform_boundary_is_saturday_11_ist(self):
+        import datetime as dt
+        ist = dt.timezone(dt.timedelta(hours=5, minutes=30))
+        mon = dt.datetime(2026, 12, 21, 23, 0, tzinfo=ist)
+        b = dt.datetime.fromtimestamp(pairs.reform_boundary(mon), ist)
+        assert (b.weekday(), b.hour, b.date()) == (5, 11, dt.date(2026, 12, 19))
+        sat_early = dt.datetime(2026, 12, 26, 10, 59, tzinfo=ist)
+        assert pairs.reform_boundary(sat_early) == pairs.reform_boundary(mon)
+        sat_late = dt.datetime(2026, 12, 26, 11, 0, tzinfo=ist)
+        assert pairs.reform_boundary(sat_late) > pairs.reform_boundary(mon)
 
     def test_stale_after_schema_version_bump(self, tmp_data_dir, monkeypatch):
         panels, uni = self._setup(tmp_data_dir, seed=19)

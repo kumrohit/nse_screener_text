@@ -526,3 +526,14 @@ def test_network_errors_never_carry_the_token():
     with pytest.raises(telegram_api.TelegramError) as e:
         tg.get_updates(None, 1)
     assert "SECRETPART" not in str(e.value) and "<token>" in str(e.value)
+
+
+def test_tradingview_urls_and_link_buttons():
+    from screener import notify, telegram_api
+    assert notify.tradingview_url("RELIANCE").endswith("symbol=NSE%3ARELIANCE")
+    assert notify.tradingview_url("M&M").endswith("symbol=NSE%3AM_M")
+    assert notify.tradingview_url("BAJAJ-AUTO").endswith("NSE%3ABAJAJ_AUTO")
+    assert notify.tradingview_url("HDFCBANK", "ICICIBANK").endswith(
+        "NSE%3AHDFCBANK%2FNSE%3AICICIBANK")
+    kb = telegram_api.keyboard([[("a", "watch:X"), ("b", "https://x.test/" + "y" * 100)]])
+    assert kb["inline_keyboard"][0][1] == {"text": "b", "url": "https://x.test/" + "y" * 100}
