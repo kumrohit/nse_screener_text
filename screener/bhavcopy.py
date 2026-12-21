@@ -343,10 +343,25 @@ def probe(years: int = 5) -> list[tuple[str, str]]:
     return out
 
 
-def update_bhavcopy_store() -> pd.DataFrame:
+PUBLISHED_AFTER_IST = dt.time(18, 0)   # the day's file is normally up by then
+
+
+def _last_fetchable(now_utc: dt.datetime | None = None) -> dt.date:
+    """Today, once NSE has normally published today's file (18:00 IST);
+    before that, yesterday. Until 21 Dec the loop stopped at yesterday
+    regardless, so the evening update never got the day it ran on (Nifty
+    500 hid it by taking that bar from Yahoo; NSE Full and the ETFs, which
+    now update from this store alone, would always lag a day)."""
+    now = (now_utc or dt.datetime.now(dt.timezone.utc)) + dt.timedelta(hours=5, minutes=30)
+    today = now.date()
+    return today if now.time() >= PUBLISHED_AFTER_IST else today - dt.timedelta(days=1)
+
+
+def update_bhavcopy_store(now_utc: dt.datetime | None = None) -> pd.DataFrame:
     """Fetch any missing business days since the store's last date (or
-    the last 10 calendar days on first run) and append. A 404 (weekend
-    or holiday) is skipped, not treated as a failure — NSE's calendar is
+    the last 10 calendar days on first run), up to today once its file is
+    normally out, and append. A 404 (weekend, holiday, or today's file
+    not out yet) is skipped, not treated as a failure — NSE's calendar is
     the source of truth, not a hardcoded holiday list."""
     if config.BHAVCOPY_STORE.exists():
         store = storage.read_parquet(config.BHAVCOPY_STORE)
@@ -357,10 +372,10 @@ def update_bhavcopy_store() -> pd.DataFrame:
             "delivery_pct"])
         start = dt.date.today() - dt.timedelta(days=10)
 
-    today = dt.date.today()
+    last = _last_fetchable(now_utc)
     frames = []
     d = start
-    while d < today:
+    while d <= last:
         day_df = fetch_day(d)
         if day_df is not None:
             frames.append(day_df)

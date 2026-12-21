@@ -57,3 +57,34 @@ def test_yahoo_primary_keeps_yahoo(monkeypatch, tmp_path):
     store.parent.mkdir(parents=True, exist_ok=True)
     _bars("AAA", ["2026-12-15"]).to_parquet(store, index=False)
     assert not data_ingest._nse_only("nse_full", _bars("AAA", ["2026-12-16"]))
+
+
+def test_bhavcopy_update_fetches_today_after_publication(tmp_path, monkeypatch):
+    import datetime as dt
+
+    from screener import bhavcopy
+    monkeypatch.setattr(config, "BHAVCOPY_STORE", tmp_path / "bhav.parquet")
+    monkeypatch.setattr(bhavcopy.time, "sleep", lambda s: None)
+    b = _bars("AAA", ["2026-12-18"])
+    b["delivery_pct"] = 50.0
+    b.to_parquet(config.BHAVCOPY_STORE, index=False)
+    asked = []
+
+    def fake(d, legacy_fallback=True):
+        asked.append(d)
+        if d.weekday() >= 5:
+            return None
+        out = _bars("AAA", [str(d)])
+        out["delivery_pct"] = 50.0
+        return out
+    monkeypatch.setattr(bhavcopy, "fetch_day", fake)
+    utc = lambda ist: ist - dt.timedelta(hours=5, minutes=30)  # noqa: E731
+    # Monday 21 Dec, 17:00 IST: today's file isn't out yet
+    store = bhavcopy.update_bhavcopy_store(utc(dt.datetime(2026, 12, 21, 17, 0)))
+    assert asked == [dt.date(2026, 12, 19), dt.date(2026, 12, 20)]
+    assert store["date"].max() == pd.Timestamp("2026-12-18")
+    # 19:40 IST: today is included
+    asked.clear()
+    store = bhavcopy.update_bhavcopy_store(utc(dt.datetime(2026, 12, 21, 19, 40)))
+    assert dt.date(2026, 12, 21) in asked and store["date"].max() == pd.Timestamp("2026-12-21")
+    assert bhavcopy._last_fetchable(utc(dt.datetime(2026, 12, 22, 0, 30))) == dt.date(2026, 12, 21)
