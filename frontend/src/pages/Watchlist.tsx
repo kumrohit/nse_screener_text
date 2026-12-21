@@ -4,16 +4,20 @@ import { deleteWatch, fetchStatus, fetchWatchlist, patchWatch, type WatchItem } 
 import { Table, type Column } from "../components/Table";
 import { Badge, Button, ErrorBox, fmt, Panel, Pct, Spinner } from "../components/ui";
 import { actions, useApp } from "../state";
+import { Term } from "../components/Term";
+import { setupTip } from "../glossary";
 
 function Setup({ i }: { i: WatchItem }) {
   if (i.still_holds === null || i.still_holds === undefined)
     return <span className="text-faint" title={i.screen ?? "Added from the chart, no screen to re-check"}>—</span>;
   const tip = i.conditions.map((c) => `${c.holds ? "✓" : "✗"} ${c.english}`).join("\n");
   const held = i.conditions.filter((c) => c.holds).length;
+  if (i.still_holds)
+    return <Term tip={`Still meets every condition of the screen you added it from.\n\n${i.screen ?? ""}\n\n${tip}`} focusable={false}><Badge tone="up">holds</Badge></Term>;
   return (
-    <span title={`${i.screen ?? ""}\n\n${tip}`}>
-      {i.still_holds ? <Badge tone="up">holds</Badge> : <Badge tone="down">{held}/{i.conditions.length} hold</Badge>}
-    </span>
+    <Term tip={`Setup broken: ${setupTip(i.conditions, i.screen)}\n\nAll conditions:\n${tip}`} focusable={false}>
+      <Badge tone="down">{held}/{i.conditions.length} hold</Badge>
+    </Term>
   );
 }
 

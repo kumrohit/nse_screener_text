@@ -71,6 +71,7 @@ const G: Record<string, string> = {
   "short / long": "Which leg to short and which to buy when the spread is stretched.",
   "exit": "Spread level at which the trade is closed.",
   "setup": "Whether the stock still meets the screen it was tagged from.",
+  "setup broken": "The stock no longer meets every condition of the screen you added it from, so the reason you picked it has gone (for example, it fell back below the breakout level or volume dried up). Not a sell signal by itself: check the chart and your stop.",
   // global markets
   "corr": "Correlation of daily returns with Nifty 50 over the last year, −1 to +1. Measured both against Nifty the same day and the next session; the stronger is shown (see Timing).",
   "beta": "Nifty 50's average % move for a 1% move in this market, over the last year. Indicative, not a forecast.",
@@ -81,4 +82,11 @@ const G: Record<string, string> = {
 
 export function define(label: string): string | undefined {
   return G[label.trim().toLowerCase()];
+}
+
+/** Hover text for a watchlist setup: the meaning plus which conditions fail. */
+export function setupTip(conditions: { english: string; holds: boolean | null }[], screen?: string | null): string {
+  const failing = conditions.filter((c) => c.holds === false).map((c) => `✗ ${c.english}`);
+  return [G["setup broken"], screen ? `Screen: ${screen}` : "", failing.length ? `No longer true:\n${failing.join("\n")}` : ""]
+    .filter(Boolean).join("\n\n");
 }

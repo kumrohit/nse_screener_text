@@ -5,6 +5,7 @@ import { EventLine } from "../components/Events";
 import { Badge, Button, ErrorBox, fmt, Panel, Pct, Spinner } from "../components/ui";
 import { actions, useApp } from "../state";
 import { Term } from "../components/Term";
+import { setupTip } from "../glossary";
 import { GlobalMarkets } from "../components/GlobalMarkets";
 import { Shortlist } from "../components/Shortlist";
 
@@ -115,7 +116,7 @@ function WatchPanel() {
               <td>
                 <span className="font-mono">{w.symbol}</span>
                 {w.stop_hit && <Badge tone="down">stop hit</Badge>}
-                {w.still_holds === false && <span className="ml-1 text-[10px] text-down" title="no longer meets the screen it was tagged from">setup broken</span>}
+                {w.still_holds === false && <span className="ml-1 text-[10px] text-down"><Term tip={setupTip(w.conditions, w.screen)} focusable={false}>setup broken</Term></span>}
                 {w.close == null && <span className="ml-1 text-[10px] text-faint">{w.universe_id !== st?.universe_id ? `in ${w.universe_id}` : "no data"}</span>}
               </td>
               <td className="num">{fmt(w.close, 2)}</td>

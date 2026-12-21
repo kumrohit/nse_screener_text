@@ -35,7 +35,7 @@ export function Term({ children, k, tip, focusable = true }: {
           id={id}
           role="tooltip"
           style={{ left: at.x, top: at.y, transform: `translate(-50%, ${at.below ? "0" : "-100%"})` }}
-          className="pointer-events-none fixed z-[1000] max-w-[280px] rounded border border-line bg-raised px-2.5 py-1.5 text-left text-[11.5px] font-normal normal-case leading-snug tracking-normal text-fg shadow-lg"
+          className="pointer-events-none fixed z-[1000] max-w-[300px] whitespace-pre-line rounded border border-line bg-raised px-2.5 py-1.5 text-left text-[11.5px] font-normal normal-case leading-snug tracking-normal text-fg shadow-lg"
         >
           {text}
         </div>,
