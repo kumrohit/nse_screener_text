@@ -358,3 +358,30 @@ def test_universe_without_industries_does_not_crash(monkeypatch):
     finally:
         client.delete(f"/api/v2/watchlist/{item['id']}")
     assert api_v2._text(float("nan")) is None and api_v2._text("Banks") == "Banks"
+
+
+def test_follow_and_picks(tmp_path, monkeypatch):
+    from screener import config, presets
+    monkeypatch.setattr(config, "DATA_DIR", tmp_path)
+    assert client.get("/api/v2/screens/followed").json() == []
+    p = next(x for x in presets.active_presets() if x["id"] == "weekly_up_daily_dip")
+    rows = client.post("/api/v2/screens/followed",
+                       json={"name": "Screening for: dip", "spec": {**p["spec"], "as_of": "2026-01-02"}}).json()
+    assert len(rows) == 1 and rows[0]["name"] == "Dip" and "as_of" not in rows[0]["spec"]
+    again = client.post("/api/v2/screens/followed", json={"name": "Dip again", "spec": p["spec"]}).json()
+    assert len(again) == 1 and again[0]["name"] == "Dip again"        # same screen: replaced, not duplicated
+    assert client.post("/api/v2/screens/followed", json={"name": "x", "spec": {"conditions": []}}).status_code == 422
+    pk = client.get("/api/v2/picks", params={"min_turnover_cr": 0, "n": 3}).json()
+    assert pk["screens"][0]["source"] == "followed"
+    run_syms = {m["symbol"] for m in client.post("/api/v2/screens/run", json={"spec": p["spec"]}).json()["matches"]}
+    assert {x["symbol"] for x in pk["picks"]} <= run_syms and len(pk["picks"]) <= 3
+    vr = [x["vol_ratio"] or 0 for x in pk["picks"]]
+    assert vr == sorted(vr, reverse=True)
+    for x in pk["picks"]:
+        assert x["stop"] is None or x["stop"] < x["close"]
+    strict = client.get("/api/v2/picks", params={"min_turnover_cr": 1e9}).json()
+    assert strict["picks"] == [] and strict["considered"] == pk["considered"]
+    by_value = client.get("/api/v2/picks", params={"min_turnover_cr": 0, "rank": "turnover"}).json()
+    to = [x["turnover_cr"] or 0 for x in by_value["picks"]]
+    assert to == sorted(to, reverse=True)
+    assert client.delete(f"/api/v2/screens/followed/{rows[0]['spec_hash']}").json() == []

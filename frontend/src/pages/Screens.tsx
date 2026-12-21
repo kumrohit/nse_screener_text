@@ -5,6 +5,7 @@ import {
 } from "../api/client";
 import { Builder } from "../components/Builder";
 import { Evidence } from "../components/Evidence";
+import { FollowButton } from "../components/Follow";
 import { NearMisses } from "../components/NearMisses";
 import { Table, type Column } from "../components/Table";
 import { Badge, Button, ErrorBox, fmt, Panel, Pct, Spinner } from "../components/ui";
@@ -182,6 +183,7 @@ export function Screens() {
           <h1 className="truncate text-lg font-semibold">{name}</h1>
           {hash && <span className="font-mono text-[11px] text-faint">#{hash}</span>}
           <div className="ml-auto flex items-center gap-2">
+            <FollowButton name={name} spec={spec} hash={hash} disabled={!valid} />
             <span className="text-[11px] text-faint">Ctrl+Enter</span>
             <Button primary onClick={doRun} disabled={!valid || run.isPending}>{run.isPending ? "Running…" : `Run${asOf ? ` as of ${asOf}` : ""}`}</Button>
           </div>

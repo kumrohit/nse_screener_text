@@ -217,6 +217,70 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v2/screens/followed": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Followed List
+         * @description Screens you follow: shown on Today, used for the bot's alerts and
+         *     weekly tracking, and for the shortlist (stored in
+         *     data/notify/settings.json, so the dashboard and the bot share it).
+         */
+        get: operations["followed_list_api_v2_screens_followed_get"];
+        put?: never;
+        /** Followed Add */
+        post: operations["followed_add_api_v2_screens_followed_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/screens/followed/{spec_hash}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Followed Remove */
+        delete: operations["followed_remove_api_v2_screens_followed__spec_hash__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/picks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Picks
+         * @description A volume-ranked shortlist from the latest close: every stock matched
+         *     by a screen you follow or one of your three most-run screens, above a
+         *     liquidity floor, ranked by relative volume (volume against its own
+         *     20-session average: unusual interest) or by value traded. Not a
+         *     backtested signal; see the note.
+         */
+        get: operations["picks_api_v2_picks_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v2/screens/near-misses": {
         parameters: {
             query?: never;
@@ -861,6 +925,28 @@ export interface components {
              */
             movers: boolean;
         };
+        /** FollowIn */
+        FollowIn: {
+            /** Name */
+            name: string;
+            /** Spec */
+            spec: {
+                [key: string]: unknown;
+            };
+        };
+        /** FollowedScreen */
+        FollowedScreen: {
+            /** Name */
+            name: string;
+            /** Spec */
+            spec: {
+                [key: string]: unknown;
+            };
+            /** Spec Hash */
+            spec_hash: string;
+            /** English */
+            english: string;
+        };
         /** FrequentScreen */
         FrequentScreen: {
             /** Spec Hash */
@@ -1427,6 +1513,85 @@ export interface components {
              * @description defaults the model filled in beyond what you said
              */
             assumptions?: string[];
+        };
+        /** Pick */
+        Pick: {
+            /** Symbol */
+            symbol: string;
+            /** Name */
+            name?: string | null;
+            /** Industry */
+            industry?: string | null;
+            /** Close */
+            close?: number | null;
+            /** Day Pct */
+            day_pct?: number | null;
+            /**
+             * Vol Ratio
+             * @description volume / average of the previous 20 sessions
+             */
+            vol_ratio?: number | null;
+            /**
+             * Turnover Cr
+             * @description value traded on the day, ₹ crore
+             */
+            turnover_cr?: number | null;
+            /**
+             * Avg Turnover Cr
+             * @description median daily value traded, last 20 sessions
+             */
+            avg_turnover_cr?: number | null;
+            /** Atr Pct */
+            atr_pct?: number | null;
+            /**
+             * Stop
+             * @description close minus 2 ATR(20): where 1R sits
+             */
+            stop?: number | null;
+            /**
+             * Screens
+             * @description which of your screens it matched
+             */
+            screens: string[];
+        };
+        /** PickScreen */
+        PickScreen: {
+            /** Name */
+            name: string;
+            /** Spec Hash */
+            spec_hash: string;
+            /**
+             * Source
+             * @enum {string}
+             */
+            source: "followed" | "most_run";
+            /** N Matches */
+            n_matches: number;
+            /** Error */
+            error?: string | null;
+        };
+        /** PicksOut */
+        PicksOut: {
+            /** As Of */
+            as_of: string;
+            /**
+             * Rank
+             * @enum {string}
+             */
+            rank: "rel_volume" | "turnover";
+            /** Min Turnover Cr */
+            min_turnover_cr: number;
+            /** Screens */
+            screens: components["schemas"]["PickScreen"][];
+            /**
+             * Considered
+             * @description distinct matches across those screens, before the liquidity floor
+             */
+            considered: number;
+            /** Picks */
+            picks: components["schemas"]["Pick"][];
+            /** Note */
+            note: string;
         };
         /** PooledStrategy */
         PooledStrategy: {
@@ -2679,6 +2844,124 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RunOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    followed_list_api_v2_screens_followed_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FollowedScreen"][];
+                };
+            };
+        };
+    };
+    followed_add_api_v2_screens_followed_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FollowIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FollowedScreen"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    followed_remove_api_v2_screens_followed__spec_hash__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                spec_hash: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FollowedScreen"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    picks_api_v2_picks_get: {
+        parameters: {
+            query?: {
+                n?: number;
+                rank?: "rel_volume" | "turnover";
+                min_turnover_cr?: number;
+                as_of?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PicksOut"];
                 };
             };
             /** @description Validation Error */

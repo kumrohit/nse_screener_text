@@ -119,3 +119,12 @@ export const fetchScorecard = (hash: string) =>
 export type GlobalOut = Schemas["GlobalOut"];
 export const fetchGlobal = (refresh = false) =>
   unwrap(api.GET("/api/v2/markets/global", { params: { query: { refresh } } }));
+export type FollowedScreen = Schemas["FollowedScreen"];
+export type PicksOut = Schemas["PicksOut"];
+export const fetchFollowed = () => unwrap(api.GET("/api/v2/screens/followed"));
+export const followScreen = (name: string, spec: Spec) =>
+  unwrap(api.POST("/api/v2/screens/followed", { body: { name, spec } }));
+export const unfollowScreen = (hash: string) =>
+  unwrap(api.DELETE("/api/v2/screens/followed/{spec_hash}", { params: { path: { spec_hash: hash } } }));
+export const fetchPicks = (rank: "rel_volume" | "turnover", min_turnover_cr: number, as_of: string | null) =>
+  unwrap(api.GET("/api/v2/picks", { params: { query: { n: 5, rank, min_turnover_cr, as_of } } }));

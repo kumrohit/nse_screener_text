@@ -1,11 +1,12 @@
-import { useQuery } from "@tanstack/react-query";
-import { useState } from "react";
-import { fetchFrequent, fetchMovers, fetchPresets, fetchStatus, fetchWatchEvents, fetchWatchlist, runScreen, type Spec } from "../api/client";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useState } from "react";
+import { fetchFrequent, fetchMovers, fetchPresets, fetchStatus, fetchWatchEvents, fetchWatchlist, fetchFollowed, followScreen, unfollowScreen, runScreen, type Spec } from "../api/client";
 import { EventLine } from "../components/Events";
 import { Badge, Button, ErrorBox, fmt, Panel, Pct, Spinner } from "../components/ui";
 import { actions, useApp } from "../state";
 import { Term } from "../components/Term";
 import { GlobalMarkets } from "../components/GlobalMarkets";
+import { Shortlist } from "../components/Shortlist";
 
 interface Pin { hash: string; name: string; english: string; spec: Spec; runs?: number; id?: string }
 
@@ -144,26 +145,34 @@ function WatchPanel() {
   );
 }
 
-function PinEditor({ all, pinned, onClose }: { all: Pin[]; pinned: string[]; onClose: () => void }) {
-  const [sel, setSel] = useState<string[]>(pinned);
-  const toggle = (h: string) => setSel((s) => (s.includes(h) ? s.filter((x) => x !== h) : [...s, h]));
+function FollowEditor({ all, followed, onClose }: { all: Pin[]; followed: string[]; onClose: () => void }) {
+  const qc = useQueryClient();
+  const [busy, setBusy] = useState<string | null>(null);
+  const toggle = async (p: Pin) => {
+    setBusy(p.hash);
+    try {
+      const rows = followed.includes(p.hash) ? await unfollowScreen(p.hash) : await followScreen(tidy(p.name), p.spec);
+      qc.setQueryData(["followed"], rows);
+      void qc.invalidateQueries({ queryKey: ["picks"] });
+    } finally { setBusy(null); }
+  };
   return (
-    <Panel title="Choose pinned screens" right={<span>{sel.length} pinned</span>} className="mb-4">
+    <Panel title="Follow screens" right={<span>{followed.length} followed · also used by the bot and the shortlist</span>} className="mb-4">
       <ul className="max-h-80 overflow-auto px-3 py-2">
         {all.map((p) => (
           <li key={p.hash}>
             <label className="flex cursor-pointer items-center gap-2 py-1 text-[12.5px]">
-              <input type="checkbox" checked={sel.includes(p.hash)} onChange={() => toggle(p.hash)} className="accent-[var(--color-accent)]" />
+              <input type="checkbox" checked={followed.includes(p.hash)} disabled={busy === p.hash}
+                onChange={() => void toggle(p)} className="accent-[var(--color-accent)]" />
               <span className="truncate">{tidy(p.name)}</span>
               {p.runs ? <span className="text-[11px] text-faint">· run {p.runs}× recently</span> : null}
             </label>
           </li>
         ))}
       </ul>
-      <div className="flex gap-2 border-t border-line px-3 py-2">
-        <Button primary onClick={() => { actions.setPinned(sel); onClose(); }}>Save</Button>
-        <Button onClick={() => { actions.setPinned(null); onClose(); }} title="Use your most-run screens">Reset to most-run</Button>
-        <Button onClick={onClose}>Cancel</Button>
+      <div className="flex items-center gap-2 border-t border-line px-3 py-2 text-[11px] text-muted">
+        <Button onClick={onClose}>Done</Button>
+        Any screen, including your own, can be followed from the Screens page with “☆ Follow”.
       </div>
     </Panel>
   );
@@ -173,19 +182,38 @@ export function Today() {
   const asOf = useApp((s) => s.asOf);
   const pinned = useApp((s) => s.pinned);
   const [editing, setEditing] = useState(false);
+  const qc = useQueryClient();
+  const fol = useQuery({ queryKey: ["followed"], queryFn: fetchFollowed });
   const freq = useQuery({ queryKey: ["frequent"], queryFn: fetchFrequent });
   const presets = useQuery({ queryKey: ["presets"], queryFn: fetchPresets });
   const status = useQuery({ queryKey: ["status"], queryFn: fetchStatus });
 
-  if (freq.isLoading || presets.isLoading) return <Spinner />;
+  // one-time move of screens pinned in this browser (before 21 Dec) to the
+  // server-side followed list the bot and shortlist share
+  useEffect(() => {
+    if (!pinned || !fol.data || !freq.data || !presets.data || fol.data.length) return;
+    const pool = [...freq.data.map((f) => ({ hash: f.spec_hash, name: f.name, spec: f.spec })),
+      ...presets.data.map((p) => ({ hash: p.spec_hash, name: p.name, spec: p.spec }))];
+    void (async () => {
+      let rows = fol.data;
+      for (const h of pinned) {
+        const p = pool.find((x) => x.hash === h);
+        if (p) rows = await followScreen(tidy(p.name), p.spec);
+      }
+      qc.setQueryData(["followed"], rows);
+      actions.setPinned(null);
+    })();
+  }, [pinned, fol.data, freq.data, presets.data, qc]);
+
+  if (freq.isLoading || presets.isLoading || fol.isLoading) return <Spinner />;
   if (freq.error) return <ErrorBox error={freq.error} />;
   const frequent: Pin[] = (freq.data ?? []).map((f) => ({ hash: f.spec_hash, name: f.name, english: f.english, spec: f.spec, runs: f.runs }));
   const fromPresets: Pin[] = (presets.data ?? []).map((p) => ({ hash: p.spec_hash, name: p.name, english: p.english, spec: p.spec, id: p.id }));
   const starters = STARTER_PRESETS.map((id) => fromPresets.find((p) => p.id === id)).filter((p): p is Pin => !!p);
-  const all = [...frequent, ...fromPresets.filter((p) => !frequent.some((f) => f.hash === p.hash))];
-  const shown = pinned
-    ? pinned.map((h) => all.find((p) => p.hash === h)).filter((p): p is Pin => !!p)
-    : frequent.length ? frequent.slice(0, 6) : starters;
+  const followed: Pin[] = (fol.data ?? []).map((f) => ({ hash: f.spec_hash, name: f.name, english: f.english, spec: f.spec }));
+  const all = [...followed, ...frequent.filter((f) => !followed.some((x) => x.hash === f.hash)),
+    ...fromPresets.filter((p) => !frequent.some((f) => f.hash === p.hash) && !followed.some((x) => x.hash === p.hash))];
+  const shown = followed.length ? followed : frequent.length ? frequent.slice(0, 6) : starters;
   const s = status.data;
 
   return (
@@ -199,21 +227,22 @@ export function Today() {
           </span>
         )}
         <div className="ml-auto">
-          <Button onClick={() => setEditing((e) => !e)}>{pinned ? "Edit pinned" : "Pin screens"}</Button>
+          <Button onClick={() => setEditing((e) => !e)}>{followed.length ? "Edit followed screens" : "Follow screens"}</Button>
         </div>
       </div>
-      {editing && <PinEditor all={all} pinned={shown.map((p) => p.hash)} onClose={() => setEditing(false)} />}
+      {editing && <FollowEditor all={all} followed={followed.map((p) => p.hash)} onClose={() => setEditing(false)} />}
+      <div className="mb-4"><Shortlist asOf={asOf} /></div>
       <div className="mb-4 grid grid-cols-1 gap-3 xl:grid-cols-2">
         <WatchPanel />
         {s?.mode !== "demo" && s?.features.movers && <MoversPanel asOf={asOf} />}
         {!asOf && <GlobalMarkets />}
       </div>
-      {!pinned && !editing && (
+      {!followed.length && !editing && (
         <p className="mb-3 text-xs text-faint">
           {frequent.length
             ? "Showing your most-run screens of the last 120 days."
             : "No screen history yet, so here are four core presets."}{" "}
-          Pin your own with “Pin screens”.
+          Follow your own with “Follow screens”, or “☆ Follow” on any screen in Screens.
         </p>
       )}
       {shown.length ? (
@@ -221,7 +250,7 @@ export function Today() {
           {shown.map((p) => <ScreenCard key={p.hash} pin={p} asOf={asOf} />)}
         </div>
       ) : (
-        <Panel><p className="px-3 py-6 text-sm text-muted">No screens pinned yet. Choose some with “Pin screens”, or run one from Screens.</p></Panel>
+        <Panel><p className="px-3 py-6 text-sm text-muted">No screens yet. Follow some with “Follow screens”, or run one from Screens.</p></Panel>
       )}
     </div>
   );

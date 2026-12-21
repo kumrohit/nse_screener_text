@@ -13,7 +13,7 @@ import math
 from typing import Any, Literal
 
 import pandas as pd
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Query, HTTPException
 from pydantic import BaseModel, Field
 
 from . import config, data_version, dsl, evaluator, panel_store, presets, spec, universes
@@ -488,6 +488,167 @@ def run(body: RunIn) -> RunOut:
                   universe_size=len(panels), n_matches=len(rows),
                   matches=rows, data_version=data_version.current_id(uid),
                   config_hash=config.config_hash())
+
+
+# ------------------------------------------------------------------ followed screens
+class FollowedScreen(BaseModel):
+    name: str
+    spec: dict[str, Any]
+    spec_hash: str
+    english: str
+
+
+class FollowIn(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+    spec: dict[str, Any]
+
+
+def _followed_raw() -> list[dict]:
+    from . import notify
+    return list(notify.load_settings().get("screens") or [])
+
+
+def _followed_out(rows: list[dict]) -> list[FollowedScreen]:
+    return [FollowedScreen(name=r["name"], spec=r["spec"], spec_hash=r["spec_hash"],
+                           english=dsl.describe(r["spec"])) for r in rows]
+
+
+def _clean_spec(raw: dict) -> dict:
+    try:
+        s = spec.parse(raw).to_dict()
+    except spec.SpecError as exc:
+        raise HTTPException(422, detail=exc.messages) from None
+    s.pop("as_of", None)                  # a followed screen always runs on the latest day
+    return s
+
+
+@router.get("/screens/followed", response_model=list[FollowedScreen])
+def followed_list() -> list[FollowedScreen]:
+    """Screens you follow: shown on Today, used for the bot's alerts and
+    weekly tracking, and for the shortlist (stored in
+    data/notify/settings.json, so the dashboard and the bot share it)."""
+    return _followed_out(_followed_raw())
+
+
+@router.post("/screens/followed", response_model=list[FollowedScreen])
+def followed_add(body: FollowIn) -> list[FollowedScreen]:
+    from . import notify
+    s = _clean_spec(body.spec)
+    h = dsl.spec_hash(s)
+    st = notify.load_settings()
+    rows = [r for r in st.get("screens") or [] if r.get("spec_hash") != h]
+    rows.append({"name": notify.short_name(body.name), "spec": s, "spec_hash": h})
+    st["screens"] = rows
+    notify.save_settings(st)
+    return _followed_out(rows)
+
+
+@router.delete("/screens/followed/{spec_hash}", response_model=list[FollowedScreen])
+def followed_remove(spec_hash: str) -> list[FollowedScreen]:
+    from . import notify
+    st = notify.load_settings()
+    rows = [r for r in st.get("screens") or [] if r.get("spec_hash") != spec_hash]
+    st["screens"] = rows
+    notify.save_settings(st)
+    return _followed_out(rows)
+
+
+# ------------------------------------------------------------------ shortlist
+class PickScreen(BaseModel):
+    name: str
+    spec_hash: str
+    source: Literal["followed", "most_run"]
+    n_matches: int
+    error: str | None = None
+
+
+class Pick(BaseModel):
+    symbol: str
+    name: str | None = None
+    industry: str | None = None
+    close: float | None = None
+    day_pct: float | None = None
+    vol_ratio: float | None = Field(None, description="volume / average of the previous 20 sessions")
+    turnover_cr: float | None = Field(None, description="value traded on the day, ₹ crore")
+    avg_turnover_cr: float | None = Field(None, description="median daily value traded, last 20 sessions")
+    atr_pct: float | None = None
+    stop: float | None = Field(None, description="close minus 2 ATR(20): where 1R sits")
+    screens: list[str] = Field(description="which of your screens it matched")
+
+
+class PicksOut(BaseModel):
+    as_of: str
+    rank: Literal["rel_volume", "turnover"]
+    min_turnover_cr: float
+    screens: list[PickScreen]
+    considered: int = Field(description="distinct matches across those screens, before the liquidity floor")
+    picks: list[Pick]
+    note: str
+
+
+@router.get("/picks", response_model=PicksOut)
+def picks(n: int = Query(5, ge=1, le=25), rank: Literal["rel_volume", "turnover"] = "rel_volume",
+          min_turnover_cr: float = Query(5.0, ge=0), as_of: str | None = None) -> PicksOut:
+    """A volume-ranked shortlist from the latest close: every stock matched
+    by a screen you follow or one of your three most-run screens, above a
+    liquidity floor, ranked by relative volume (volume against its own
+    20-session average: unusual interest) or by value traded. Not a
+    backtested signal; see the note."""
+    from . import trade_mgmt
+    st = _state()
+    panels_all = st.get("panels_all", st["panels"])
+    uni = st["universe"].set_index("symbol") if st["universe"] is not None else None
+    chosen: list[tuple[dict, str]] = [(r, "followed") for r in _followed_raw()]
+    seen = {r["spec_hash"] for r, _ in chosen}
+    for f in frequent(days=120, limit=3):
+        if f.spec_hash not in seen:
+            chosen.append(({"name": f.name, "spec": f.spec, "spec_hash": f.spec_hash}, "most_run"))
+            seen.add(f.spec_hash)
+    by_sym: dict[str, list[str]] = {}
+    out_screens, day = [], None
+    for r, src in chosen:
+        name = r["name"].removeprefix("Screening for:").strip()
+        try:
+            res = run(RunIn(spec=r["spec"], as_of=as_of))
+            day = day or res.as_of
+            out_screens.append(PickScreen(name=name, spec_hash=r["spec_hash"], source=src,
+                                          n_matches=res.n_matches))
+            for m in res.matches:
+                by_sym.setdefault(m.symbol, []).append(name)
+        except HTTPException as exc:
+            out_screens.append(PickScreen(name=name, spec_hash=r["spec_hash"], source=src, n_matches=0,
+                                          error="; ".join(map(str, exc.detail))[:200]))
+    rows = []
+    for sym, names in by_sym.items():
+        p = panels_all.get(sym)
+        if p is None or p.empty:
+            continue
+        if day is not None:
+            p = p.loc[:pd.Timestamp(day)]
+        if len(p) < 21:
+            continue
+        last = p.iloc[-1]
+        avg_to = _num(p["turnover_cr"].iloc[-20:].median()) if "turnover_cr" in p else None
+        if avg_to is not None and avg_to < min_turnover_cr:
+            continue
+        atr = trade_mgmt.wilder_atr(p, 20).iloc[-1]
+        meta = uni.loc[sym] if uni is not None and sym in uni.index else None
+        rows.append(Pick(
+            symbol=sym, name=None if meta is None else _text(meta.get("name")),
+            industry=None if meta is None else _text(meta.get("industry")),
+            close=_num(last["close"]), day_pct=_num(100 * (last["close"] / p["close"].iloc[-2] - 1)),
+            vol_ratio=_num(last.get("vol_ratio")), turnover_cr=_num(last.get("turnover_cr")),
+            avg_turnover_cr=avg_to, atr_pct=_num(last.get("atr_pct")),
+            stop=_num(last["close"] - 2 * atr) if pd.notna(atr) else None, screens=names))
+    key = (lambda x: (x.vol_ratio or 0, len(x.screens))) if rank == "rel_volume" \
+        else (lambda x: (x.turnover_cr or 0, len(x.screens)))
+    rows.sort(key=key, reverse=True)
+    return PicksOut(
+        as_of=day or str(st["as_of"]), rank=rank, min_turnover_cr=min_turnover_cr, screens=out_screens,
+        considered=len(by_sym), picks=rows[:n],
+        note=("From the latest close, for the next session. High relative volume marks unusual interest, "
+              "not direction, and this ranking hasn't been backtested: size every position from its stop "
+              "and treat the list as candidates to check, not signals."))
 
 
 class NearMissIn(BaseModel):

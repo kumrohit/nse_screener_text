@@ -507,13 +507,31 @@ def global_text(glob: dict) -> str:
     return "\n".join(lines)
 
 
-def brief(snap: dict, settings: dict, glob: dict | None = None) -> str:
+def shortlist(pk: dict | None, privacy: bool = False) -> list[str]:
+    """Lines for the top-N volume shortlist (/api/v2/picks). Pure."""
+    if not pk or not pk.get("picks"):
+        return []
+    how = "relative volume" if pk["rank"] == "rel_volume" else "value traded"
+    out = ["", f"<b>Shortlist</b>: top {len(pk['picks'])} by {how} from {esc(pk['as_of'])}'s matches "
+           f"({pk['considered']} names across {len(pk['screens'])} screens)"]
+    for p in pk["picks"]:
+        vol = f"{p['vol_ratio']:.1f}× vol" if p.get("vol_ratio") is not None else "vol —"
+        to = money((p.get("turnover_cr") or 0) * 1e7, privacy)
+        out.append(f"• <b>{esc(p['symbol'])}</b> {price(p.get('close'))} {pct(p.get('day_pct'))} · {vol} · {to}"
+                   + (f" · stop {price(p['stop'])}" if p.get("stop") else "")
+                   + f" · {esc(', '.join(p['screens'])[:60])}")
+    out.append("<i>Volume marks interest, not direction; not backtested.</i>")
+    return out
+
+
+def brief(snap: dict, settings: dict, glob: dict | None = None, pk: dict | None = None) -> str:
     """Pre-market: overnight markets, watchlist stops, what's scheduled
     today on watched names."""
     today = now_ist().date().isoformat()
     lines = [f"🌅 <b>Pre-market · {esc(today)}</b> (data through {esc(snap['as_of'])})"]
     lines += overnight(glob)
-    if glob and glob.get("rows"):
+    lines += shortlist(pk, settings.get("privacy", False))
+    if (glob and glob.get("rows")) or (pk and pk.get("picks")):
         lines.append("")
     if not snap["watch"]:
         lines.append("Your watchlist is empty: /watch SYMBOL to add one.")

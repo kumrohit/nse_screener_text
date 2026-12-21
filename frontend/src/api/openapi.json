@@ -377,6 +377,208 @@
     }
    }
   },
+  "/api/v2/screens/followed": {
+   "get": {
+    "tags": [
+     "v2"
+    ],
+    "summary": "Followed List",
+    "description": "Screens you follow: shown on Today, used for the bot's alerts and\nweekly tracking, and for the shortlist (stored in\ndata/notify/settings.json, so the dashboard and the bot share it).",
+    "operationId": "followed_list_api_v2_screens_followed_get",
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "items": {
+          "$ref": "#/components/schemas/FollowedScreen"
+         },
+         "type": "array",
+         "title": "Response Followed List Api V2 Screens Followed Get"
+        }
+       }
+      }
+     }
+    }
+   },
+   "post": {
+    "tags": [
+     "v2"
+    ],
+    "summary": "Followed Add",
+    "operationId": "followed_add_api_v2_screens_followed_post",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/FollowIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "items": {
+          "$ref": "#/components/schemas/FollowedScreen"
+         },
+         "type": "array",
+         "title": "Response Followed Add Api V2 Screens Followed Post"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v2/screens/followed/{spec_hash}": {
+   "delete": {
+    "tags": [
+     "v2"
+    ],
+    "summary": "Followed Remove",
+    "operationId": "followed_remove_api_v2_screens_followed__spec_hash__delete",
+    "parameters": [
+     {
+      "name": "spec_hash",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Spec Hash"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "array",
+         "items": {
+          "$ref": "#/components/schemas/FollowedScreen"
+         },
+         "title": "Response Followed Remove Api V2 Screens Followed  Spec Hash  Delete"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v2/picks": {
+   "get": {
+    "tags": [
+     "v2"
+    ],
+    "summary": "Picks",
+    "description": "A volume-ranked shortlist from the latest close: every stock matched\nby a screen you follow or one of your three most-run screens, above a\nliquidity floor, ranked by relative volume (volume against its own\n20-session average: unusual interest) or by value traded. Not a\nbacktested signal; see the note.",
+    "operationId": "picks_api_v2_picks_get",
+    "parameters": [
+     {
+      "name": "n",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer",
+       "maximum": 25,
+       "minimum": 1,
+       "default": 5,
+       "title": "N"
+      }
+     },
+     {
+      "name": "rank",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "enum": [
+        "rel_volume",
+        "turnover"
+       ],
+       "type": "string",
+       "default": "rel_volume",
+       "title": "Rank"
+      }
+     },
+     {
+      "name": "min_turnover_cr",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "number",
+       "minimum": 0,
+       "default": 5.0,
+       "title": "Min Turnover Cr"
+      }
+     },
+     {
+      "name": "as_of",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "As Of"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/PicksOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/api/v2/screens/near-misses": {
    "post": {
     "tags": [
@@ -2285,6 +2487,56 @@
     "title": "Features",
     "description": "What the active universe supports, so pages can explain a gap\ninstead of showing an error."
    },
+   "FollowIn": {
+    "properties": {
+     "name": {
+      "type": "string",
+      "maxLength": 120,
+      "minLength": 1,
+      "title": "Name"
+     },
+     "spec": {
+      "additionalProperties": true,
+      "type": "object",
+      "title": "Spec"
+     }
+    },
+    "type": "object",
+    "required": [
+     "name",
+     "spec"
+    ],
+    "title": "FollowIn"
+   },
+   "FollowedScreen": {
+    "properties": {
+     "name": {
+      "type": "string",
+      "title": "Name"
+     },
+     "spec": {
+      "additionalProperties": true,
+      "type": "object",
+      "title": "Spec"
+     },
+     "spec_hash": {
+      "type": "string",
+      "title": "Spec Hash"
+     },
+     "english": {
+      "type": "string",
+      "title": "English"
+     }
+    },
+    "type": "object",
+    "required": [
+     "name",
+     "spec",
+     "spec_hash",
+     "english"
+    ],
+    "title": "FollowedScreen"
+   },
    "FrequentScreen": {
     "properties": {
      "spec_hash": {
@@ -3908,6 +4160,228 @@
      "spec_hash"
     ],
     "title": "ParseOut"
+   },
+   "Pick": {
+    "properties": {
+     "symbol": {
+      "type": "string",
+      "title": "Symbol"
+     },
+     "name": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Name"
+     },
+     "industry": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Industry"
+     },
+     "close": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Close"
+     },
+     "day_pct": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Day Pct"
+     },
+     "vol_ratio": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Vol Ratio",
+      "description": "volume / average of the previous 20 sessions"
+     },
+     "turnover_cr": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Turnover Cr",
+      "description": "value traded on the day, \u20b9 crore"
+     },
+     "avg_turnover_cr": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Avg Turnover Cr",
+      "description": "median daily value traded, last 20 sessions"
+     },
+     "atr_pct": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Atr Pct"
+     },
+     "stop": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Stop",
+      "description": "close minus 2 ATR(20): where 1R sits"
+     },
+     "screens": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Screens",
+      "description": "which of your screens it matched"
+     }
+    },
+    "type": "object",
+    "required": [
+     "symbol",
+     "screens"
+    ],
+    "title": "Pick"
+   },
+   "PickScreen": {
+    "properties": {
+     "name": {
+      "type": "string",
+      "title": "Name"
+     },
+     "spec_hash": {
+      "type": "string",
+      "title": "Spec Hash"
+     },
+     "source": {
+      "type": "string",
+      "enum": [
+       "followed",
+       "most_run"
+      ],
+      "title": "Source"
+     },
+     "n_matches": {
+      "type": "integer",
+      "title": "N Matches"
+     },
+     "error": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Error"
+     }
+    },
+    "type": "object",
+    "required": [
+     "name",
+     "spec_hash",
+     "source",
+     "n_matches"
+    ],
+    "title": "PickScreen"
+   },
+   "PicksOut": {
+    "properties": {
+     "as_of": {
+      "type": "string",
+      "title": "As Of"
+     },
+     "rank": {
+      "type": "string",
+      "enum": [
+       "rel_volume",
+       "turnover"
+      ],
+      "title": "Rank"
+     },
+     "min_turnover_cr": {
+      "type": "number",
+      "title": "Min Turnover Cr"
+     },
+     "screens": {
+      "items": {
+       "$ref": "#/components/schemas/PickScreen"
+      },
+      "type": "array",
+      "title": "Screens"
+     },
+     "considered": {
+      "type": "integer",
+      "title": "Considered",
+      "description": "distinct matches across those screens, before the liquidity floor"
+     },
+     "picks": {
+      "items": {
+       "$ref": "#/components/schemas/Pick"
+      },
+      "type": "array",
+      "title": "Picks"
+     },
+     "note": {
+      "type": "string",
+      "title": "Note"
+     }
+    },
+    "type": "object",
+    "required": [
+     "as_of",
+     "rank",
+     "min_turnover_cr",
+     "screens",
+     "considered",
+     "picks",
+     "note"
+    ],
+    "title": "PicksOut"
    },
    "PooledStrategy": {
     "properties": {

@@ -500,3 +500,17 @@ def test_overnight_and_global_text():
     assert "corr +0.41 next day" in text and "corr +0.45 same day" in text
     b = notify.brief(_snap(), dict(notify.DEFAULTS), glob)
     assert "<b>Overnight</b>" in b and b.index("Overnight") < b.index("RELIANCE")
+
+
+def test_shortlist_lines():
+    pk = {"as_of": "2026-12-18", "rank": "rel_volume", "considered": 40,
+          "screens": [{"name": "a"}, {"name": "b"}],
+          "picks": [{"symbol": "M&M", "close": 3100.0, "day_pct": 2.1, "vol_ratio": 3.4, "turnover_cr": 812.0,
+                     "stop": 2990.0, "screens": ["Breakout", "Uptrend"]}]}
+    lines = notify.shortlist(pk)
+    assert "top 1 by relative volume from 2026-12-18's matches (40 names across 2 screens)" in lines[1]
+    assert "<b>M&amp;M</b> 3,100.00 +2.1% · 3.4× vol · ₹812.00 cr · stop 2,990.00 · Breakout, Uptrend" in lines[2]
+    assert "₹•••" in notify.shortlist(pk, privacy=True)[2]
+    assert notify.shortlist(None) == [] and notify.shortlist({"picks": []}) == []
+    b = notify.brief(_snap(), dict(notify.DEFAULTS), None, pk)
+    assert "<b>Shortlist</b>" in b

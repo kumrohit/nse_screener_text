@@ -409,6 +409,20 @@ Nifty both on the same day and on its next session, with the stronger shown
 the same day). Yahoo Finance, cached in `data/global/` for three hours. Hover
 any underlined column name in the dashboard for a one-line meaning.
 
+**Follow screens.** “☆ Follow” on the Screens page (or “Follow screens” on
+Today) adds a screen to the list the dashboard and the bot share
+(`data/notify/settings.json`): followed screens are the cards on Today, the
+bot alerts on their new matches and tracks them weekly, and they feed the
+shortlist. With none followed, your most-run screens are used.
+
+**Shortlist.** Today opens with the top 5 stocks by **relative volume**
+(volume against its own 20-session average) or by **value traded**, taken
+from the latest close's matches of every followed screen plus your three
+most-run screens, above a liquidity floor (default ₹5 cr a day, median of
+20 sessions). Each row shows which screens it came from and a 2-ATR stop.
+The bot puts the same list in the 08:45 brief and answers `/picks`. It's a
+ranking, not a backtested signal: volume marks interest, not direction.
+
 The Near misses tab
 lists stocks that fail exactly one condition of an all-of screen, with the
 value that missed, and counts which condition stops the most.
