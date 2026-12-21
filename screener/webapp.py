@@ -47,7 +47,7 @@ from . import memo, storage
 WARM_EVERY_SECONDS = 60
 
 
-def _warm_up() -> None:
+def _warm_up() -> dict[str, float]:
     """Get the expensive first-use work done in the background, so pages
     don't wait for it: load the panels, form pairs (~45 s after new
     data, measured 21 Dec), compute the day's stock-specific moves, run
@@ -57,13 +57,17 @@ def _warm_up() -> None:
     logged and the page that needs it will report it."""
     import sys as _sys
     uid = _ACTIVE_UNIVERSE
+    import time as _time
+    took: dict[str, float] = {}
     if not config.price_store(uid).exists() or _demo_forced():
-        return
+        return took
+    t = _time.perf_counter()
     try:
         st = _load_state(uid)
     except Exception as exc:  # noqa: BLE001 — the first request will report it
         print(f"[startup] warm-up failed: {exc}", file=_sys.stderr)
-        return
+        return took
+    took["load"] = _time.perf_counter() - t
     steps = []
     from . import pairs as pairs_mod, universe as uni_mod
     if uid in pairs_mod.SUPPORTED_UNIVERSES and config.fno_list_file().exists():
@@ -81,10 +85,13 @@ def _warm_up() -> None:
     steps.append(("screens", lambda: api_v2.picks(n=5)))
     steps.append(("cohorts", lambda: api_v2._cohorts_list(st)))
     for name, fn in steps:
+        t = _time.perf_counter()
         try:
             fn()
         except Exception as exc:  # noqa: BLE001
             print(f"[warm-up] {name} failed: {exc}", file=_sys.stderr)
+        took[name] = _time.perf_counter() - t
+    return took
 
 
 def _warm_loop() -> None:
@@ -99,9 +106,10 @@ def _warm_loop() -> None:
             key = (_ACTIVE_UNIVERSE, _store_mtime(_ACTIVE_UNIVERSE))
             if key != last:
                 t = _time.perf_counter()
-                _warm_up()
+                took = _warm_up() or {}
                 last = key
-                print(f"[warm-up] {key[0]} ready in {_time.perf_counter() - t:.1f}s",
+                parts = ", ".join(f"{k} {v:.0f}s" for k, v in took.items())
+                print(f"[warm-up] {key[0]} ready in {_time.perf_counter() - t:.1f}s ({parts})",
                       file=_sys.stderr, flush=True)
         except Exception as exc:  # noqa: BLE001 — never kill the loop
             print(f"[warm-up] failed: {exc}", file=_sys.stderr, flush=True)
