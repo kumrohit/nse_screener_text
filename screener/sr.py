@@ -76,7 +76,18 @@ def sr_levels(panel: pd.DataFrame, i: int, k: int = PIVOT_K,
 
 def nearest_levels(panel: pd.DataFrame, i: int, **kw
                    ) -> tuple[float | None, float | None]:
-    """(nearest support at/below close, nearest resistance above close)."""
+    """(nearest support at/below close, nearest resistance above close).
+    Memoized per panel and bar for the default settings (several screens
+    and the shortlist ask for the same bar)."""
+    if kw:
+        return _nearest_levels(panel, i, **kw)
+    from . import memo
+    return memo.get(panel, ("sr_at", int(i) % len(panel) if len(panel) else i),
+                    lambda: _nearest_levels(panel, i))
+
+
+def _nearest_levels(panel: pd.DataFrame, i: int, **kw
+                    ) -> tuple[float | None, float | None]:
     close = panel["close"].iloc[i]
     levels = sr_levels(panel, i, **kw)
     supports = [l for l, _ in levels if l <= close]

@@ -755,3 +755,18 @@ class TestTwoTierDeletion:
         cohorts.list_cohorts("u", pmap, 0)   # refresh pass
         after = cohorts._load_all("u")[0]
         assert after == before               # tombstones never advance
+
+
+def test_list_cohorts_cache_returns_copies_and_sees_file_changes(tmp_path, monkeypatch):
+    from screener import cohorts, config, demo
+    monkeypatch.setattr(config, "DATA_DIR", tmp_path)
+    panels, uni, _ = demo.build_demo()
+    spec = {"conditions": [{"type": "compare", "left": "close", "op": ">", "right": "ema_50"}]}
+    cohorts.create_cohort(universe_id="nifty500", spec=spec, symbols=["PULLBK"],
+                          weights={"PULLBK": 1.0}, name="a")
+    one = cohorts.list_cohorts("nifty500", panels, 0)
+    one[0]["name"] = "mutated by a caller"
+    assert cohorts.list_cohorts("nifty500", panels, 0)[0]["name"] == "a"
+    cohorts.create_cohort(universe_id="nifty500", spec=spec, symbols=["STEADY"],
+                          weights={"STEADY": 1.0}, name="b")
+    assert len(cohorts.list_cohorts("nifty500", panels, 0)) == 2

@@ -60,8 +60,9 @@ def _dir():
 
 def _yahoo(tickers: list[str]) -> pd.DataFrame:
     import yfinance as yf
+    # a page waits on this when the cache is old: never hang on Yahoo
     raw = yf.download(tickers, period=HISTORY, interval="1d", auto_adjust=False,
-                      progress=False, threads=True, group_by="column")
+                      progress=False, threads=True, group_by="column", timeout=20)
     closes = raw["Close"] if isinstance(raw.columns, pd.MultiIndex) else raw[["Close"]]
     closes.index = pd.to_datetime(closes.index).tz_localize(None).normalize()
     return closes.dropna(how="all")

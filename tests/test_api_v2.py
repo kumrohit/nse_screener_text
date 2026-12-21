@@ -385,3 +385,11 @@ def test_follow_and_picks(tmp_path, monkeypatch):
     to = [x["turnover_cr"] or 0 for x in by_value["picks"]]
     assert to == sorted(to, reverse=True)
     assert client.delete(f"/api/v2/screens/followed/{rows[0]['spec_hash']}").json() == []
+
+
+def test_picks_callable_directly_as_the_bot_does():
+    """The bot calls api_v2.picks(n=5) in-process: defaults must be plain
+    values, not FastAPI Query objects (found 21 Dec: TypeError)."""
+    from screener import api_v2
+    out = api_v2.picks(n=5)
+    assert out.min_turnover_cr == 5.0 and out.rank == "rel_volume"

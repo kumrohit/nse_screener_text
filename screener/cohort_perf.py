@@ -107,6 +107,14 @@ def _max_drawdown(curve: pd.Series) -> dict:
            "trough_date": str(trough_date.date())}
 
 
+# evaluate_performance is a pure function of the cohort's frozen fields
+# and the data; the weekly-review table asked for each cohort once per
+# screen and again on every refresh (~2 s, 21 Dec). Results are kept per
+# data object (the panels dict) and handed out as copies.
+_PERF_CACHE: dict = {}
+_PERF_CACHE_MAX = 4000
+
+
 def evaluate_performance(cohort: dict, panels: dict[str, pd.DataFrame],
                          universe_symbols: list[str],
                          min_turnover_cr: float,
@@ -115,6 +123,32 @@ def evaluate_performance(cohort: dict, panels: dict[str, pd.DataFrame],
                          cost_pct: float = backtest.DEFAULT_COST_PCT,
                          daily_baseline: pd.Series | None = None
                          ) -> dict | None:
+    import copy
+    import json
+    key = (id(panels), id(benchmark), len(universe_symbols), float(min_turnover_cr or 0),
+           end_date, float(cost_pct),
+           json.dumps({k: cohort.get(k) for k in ("cohort_id", "entry_date", "symbols", "weights",
+                                                   "mode", "as_of", "status")},
+                      sort_keys=True, default=str))
+    hit = _PERF_CACHE.get(key)
+    if hit is not None and hit[0] is panels:
+        return copy.deepcopy(hit[1])
+    out = _evaluate_performance(cohort, panels, universe_symbols, min_turnover_cr,
+                                end_date, benchmark, cost_pct, daily_baseline)
+    if len(_PERF_CACHE) >= _PERF_CACHE_MAX:
+        _PERF_CACHE.clear()
+    _PERF_CACHE[key] = (panels, out)
+    return copy.deepcopy(out)
+
+
+def _evaluate_performance(cohort: dict, panels: dict[str, pd.DataFrame],
+                          universe_symbols: list[str],
+                          min_turnover_cr: float,
+                          end_date: str | None = None,
+                          benchmark: pd.Series | None = None,
+                          cost_pct: float = backtest.DEFAULT_COST_PCT,
+                          daily_baseline: pd.Series | None = None
+                          ) -> dict | None:
     """The locked metric set (ROADMAP Item 17): cumulative return g/n,
     excess vs. the same-entry-date universe baseline and vs. Nifty,
     annualised vol, max drawdown with dates, hit rates, best/worst

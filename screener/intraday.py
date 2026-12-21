@@ -57,7 +57,7 @@ def _yahoo(symbol: str, interval: str, days: int) -> pd.DataFrame:
     days = min(days, YAHOO_MAX_DAYS[interval])
     raw = yf.Ticker(f"{symbol}{config.YF_SUFFIX}").history(
         period=f"{days}d", interval=interval, auto_adjust=False,
-        prepost=False, actions=False)
+        prepost=False, actions=False, timeout=20)
     return normalize(raw)
 
 

@@ -164,7 +164,9 @@ class TestStartupWarmUp:
         monkeypatch.setattr(webapp, "_load_state",
                             lambda uid: calls.append(uid) or {"panels": {}})
         webapp._warm_up()
-        assert calls == [webapp._ACTIVE_UNIVERSE]
+        # loads the active universe (later warm-up steps may ask for it again,
+        # from the cache)
+        assert calls and set(calls) == {webapp._ACTIVE_UNIVERSE}
 
     def test_warm_up_never_raises(self, tmp_path, monkeypatch, capsys):
         from screener import webapp

@@ -65,6 +65,7 @@ Methodology — locked, see ROADMAP.md Item 16:
 """
 from __future__ import annotations
 
+import copy as _copy
 import datetime as _dt
 import json as _json
 import uuid as _uuid
@@ -518,9 +519,16 @@ def create_cohort(*, universe_id: str, spec: dict, symbols: list[str],
     return cohort
 
 
+# list_cohorts refreshes every cohort against the data; the weekly-review
+# table asked for that once per screen (31 passes, ~6 s on 21 Dec). The
+# refreshed list only changes when the data (the panels object) or the
+# cohort file does, so it's kept until either changes.
+_LIST_CACHE: dict = {}
+
+
 def list_cohorts(universe_id: str, panels: dict[str, pd.DataFrame],
-                 min_turnover_cr: float, spec_hash: str | None = None
-                 ) -> list[dict]:
+                 min_turnover_cr: float, spec_hash: str | None = None,
+                 copy: bool = True) -> list[dict]:
     """Every cohort for this universe, refreshed against current data
     (lazy — see `refresh_cohort`) before returning. Persists any
     lifecycle change (pending->active, a newly-frozen milestone,
@@ -530,18 +538,30 @@ def list_cohorts(universe_id: str, panels: dict[str, pd.DataFrame],
     every cohort refreshed in this pass, rather than each active cohort
     with an unfrozen milestone recomputing the same universe-wide scan
     — see `refresh_cohort`'s docstring."""
-    cohorts = _load_all(universe_id)
-    changed = False
-    baseline_cache: dict = {}
-    for c in cohorts:
-        before = _json.dumps(c, sort_keys=True)
-        refresh_cohort(c, panels, min_turnover_cr, _baseline_cache=baseline_cache)
-        if _json.dumps(c, sort_keys=True) != before:
-            changed = True
-    if changed:
-        _save_all(universe_id, cohorts)
-    cohorts = [c for c in cohorts
-              if c.get("status") != STATUS_DELETED]
+    path = config.cohorts_file(universe_id)
+    key = (universe_id, id(panels), float(min_turnover_cr or 0))
+    mtime = path.stat().st_mtime_ns if path.exists() else None
+    hit = _LIST_CACHE.get(key)
+    if hit is not None and hit[0] == mtime and hit[1] is panels:
+        cohorts = hit[2]
+    else:
+        cohorts = _load_all(universe_id)
+        changed = False
+        baseline_cache: dict = {}
+        for c in cohorts:
+            before = _json.dumps(c, sort_keys=True)
+            refresh_cohort(c, panels, min_turnover_cr, _baseline_cache=baseline_cache)
+            if _json.dumps(c, sort_keys=True) != before:
+                changed = True
+        if changed:
+            _save_all(universe_id, cohorts)
+            mtime = path.stat().st_mtime_ns if path.exists() else None
+        _LIST_CACHE.clear()                 # one universe's data at a time
+        _LIST_CACHE[key] = (mtime, panels, cohorts)
+    # copies unless the caller promises not to modify them (read-only
+    # summaries): the cached list is shared
+    cohorts = [_copy.deepcopy(c) if copy else c for c in cohorts
+               if c.get("status") != STATUS_DELETED]
     if spec_hash:
         cohorts = [c for c in cohorts if c["spec_hash"] == spec_hash]
     return cohorts
@@ -752,7 +772,7 @@ def scorecard(universe_id: str, spec_hash: str,
     which stays keyed on the frozen 60-bar milestone (a live, still-
     drifting number would make a retirement verdict flap)."""
     cohorts = list_cohorts(universe_id, panels, min_turnover_cr,
-                           spec_hash=spec_hash)
+                           spec_hash=spec_hash, copy=False)    # read-only here
     forward_cohorts = [c for c in cohorts if c["mode"] == MODE_FORWARD]
     replay_cohorts = [c for c in cohorts if c["mode"] == MODE_REPLAY]
     per_horizon = _aggregate_scorecard_horizons(forward_cohorts)

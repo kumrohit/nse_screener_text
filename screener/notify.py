@@ -105,18 +105,20 @@ def chat_ids(settings: dict) -> list[int]:
 
 
 # ------------------------------------------------------------------ token + linking
-def bot_token() -> str | None:
+def bot_token(file_first: bool = False) -> str | None:
     """TELEGRAM_BOT_TOKEN from the environment, else the project's
-    git-ignored .env (KEY=value lines)."""
+    git-ignored .env (KEY=value lines). `file_first`: read .env before
+    the environment, for a running bot noticing `bot-setup --new-token`
+    (its environment still holds the token it started with)."""
     tok = os.environ.get("TELEGRAM_BOT_TOKEN")
-    if tok:
+    if tok and not file_first:
         return tok.strip()
     env = ROOT / ".env"
     if env.exists():
         for line in env.read_text().splitlines():
             if line.strip().startswith("TELEGRAM_BOT_TOKEN="):
                 return line.split("=", 1)[1].strip().strip('"').strip("'")
-    return None
+    return tok.strip() if tok else None
 
 
 def save_token(token: str) -> Path:

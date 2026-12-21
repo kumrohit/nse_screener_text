@@ -10,7 +10,7 @@ result carries the data version and config hash it was computed with.
 from __future__ import annotations
 
 import math
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 import pandas as pd
 from fastapi import APIRouter, Query, HTTPException
@@ -587,8 +587,10 @@ class PicksOut(BaseModel):
 
 
 @router.get("/picks", response_model=PicksOut)
-def picks(n: int = Query(5, ge=1, le=25), rank: Literal["rel_volume", "turnover"] = "rel_volume",
-          min_turnover_cr: float = Query(5.0, ge=0), as_of: str | None = None) -> PicksOut:
+def picks(n: Annotated[int, Query(ge=1, le=25)] = 5,
+          rank: Literal["rel_volume", "turnover"] = "rel_volume",
+          min_turnover_cr: Annotated[float, Query(ge=0)] = 5.0,
+          as_of: str | None = None) -> PicksOut:
     """A volume-ranked shortlist from the latest close: every stock matched
     by a screen you follow or one of your three most-run screens, above a
     liquidity floor, ranked by relative volume (volume against its own

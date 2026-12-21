@@ -42,25 +42,70 @@ from pydantic import BaseModel
 
 from . import (allocate, backtest, cohort_perf, cohorts as cohorts_mod, data_ingest,
               config, dsl, evaluator, explain, panel_store, universes)
-from . import storage
+from . import memo, storage
+
+WARM_EVERY_SECONDS = 60
+
 
 def _warm_up() -> None:
-    """Load (or rebuild) the panels in the background as the server
-    starts, so the first page isn't a 40-second wait behind `_lock`."""
+    """Get the expensive first-use work done in the background, so pages
+    don't wait for it: load the panels, form pairs (~45 s after new
+    data, measured 21 Dec), compute the day's stock-specific moves, run
+    the followed and most-run screens (fills the weekly-bar and
+    support/resistance memo: a weekly screen's first run was ~8 s), and
+    refresh the cohorts. Each step is best-effort: a failure here is
+    logged and the page that needs it will report it."""
+    import sys as _sys
+    uid = _ACTIVE_UNIVERSE
+    if not config.price_store(uid).exists() or _demo_forced():
+        return
     try:
-        if config.price_store(_ACTIVE_UNIVERSE).exists() and not _demo_forced():
-            st = _load_state(_ACTIVE_UNIVERSE)
-            from . import pairs as pairs_mod, universe as uni_mod
-            if (_ACTIVE_UNIVERSE in pairs_mod.SUPPORTED_UNIVERSES
-                    and config.fno_list_file().exists()):
-                # pairs formation is ~1 min after new data; do it now too
-                pairs_mod.load_or_form(
-                    _ACTIVE_UNIVERSE, st["panels"], st["universe"],
-                    config.liquidity_gate_cr(_ACTIVE_UNIVERSE),
-                    uni_mod.fetch_fno_eligible())
+        st = _load_state(uid)
     except Exception as exc:  # noqa: BLE001 — the first request will report it
-        import sys as _sys
         print(f"[startup] warm-up failed: {exc}", file=_sys.stderr)
+        return
+    steps = []
+    from . import pairs as pairs_mod, universe as uni_mod
+    if uid in pairs_mod.SUPPORTED_UNIVERSES and config.fno_list_file().exists():
+        steps.append(("pairs", lambda: pairs_mod.load_or_form(
+            uid, st["panels"], st["universe"], config.liquidity_gate_cr(uid),
+            uni_mod.fetch_fno_eligible())))
+    from . import api_v2
+    steps.append(("moves", lambda: api_v2._move_frames(st)))
+
+    def weekly():
+        from . import indicators
+        for p in panel_store.members_at(st.get("panels_pit", st["panels"]), "latest").values():
+            memo.get(p, "weekly", lambda p=p: indicators.compute_weekly_panel(p))
+    steps.append(("weekly bars", weekly))
+    steps.append(("screens", lambda: api_v2.picks(n=5)))
+    steps.append(("cohorts", lambda: api_v2._cohorts_list(st)))
+    for name, fn in steps:
+        try:
+            fn()
+        except Exception as exc:  # noqa: BLE001
+            print(f"[warm-up] {name} failed: {exc}", file=_sys.stderr)
+
+
+def _warm_loop() -> None:
+    """Warm up at start, then again whenever the data changes (the 19:40
+    update, a manual update, a universe switch), so the first page after
+    an update is as quick as any other."""
+    import sys as _sys
+    import time as _time
+    last = None
+    while True:
+        try:
+            key = (_ACTIVE_UNIVERSE, _store_mtime(_ACTIVE_UNIVERSE))
+            if key != last:
+                t = _time.perf_counter()
+                _warm_up()
+                last = key
+                print(f"[warm-up] {key[0]} ready in {_time.perf_counter() - t:.1f}s",
+                      file=_sys.stderr, flush=True)
+        except Exception as exc:  # noqa: BLE001 — never kill the loop
+            print(f"[warm-up] failed: {exc}", file=_sys.stderr, flush=True)
+        _time.sleep(WARM_EVERY_SECONDS)
 
 
 from contextlib import asynccontextmanager  # noqa: E402
@@ -69,7 +114,7 @@ from contextlib import asynccontextmanager  # noqa: E402
 @asynccontextmanager
 async def _lifespan(_app):
     if _os.environ.get("SCREENER_NO_WARMUP", "") in ("", "0"):
-        threading.Thread(target=_warm_up, name="warm-up", daemon=True).start()
+        threading.Thread(target=_warm_loop, name="warm-up", daemon=True).start()
     yield
 
 
@@ -193,11 +238,15 @@ def _load_state(universe_id: str = universes.DEFAULT_UNIVERSE) -> dict:
             # All keyed by id(panels) — a GC-reused id could otherwise serve
             # stale ranks/baselines/dates after a rebuild.
             cross_section._CACHE.clear()
+            memo.clear()
+            cohort_perf._PERF_CACHE.clear()
+            cohorts_mod._LIST_CACHE.clear()
             backtest._BASELINE_CACHE.clear()
             backtest._DAILY_BASELINE_CACHE.clear()
             backtest._COMMON_DATES_CACHE.clear()
         else:
             from . import demo
+            memo.clear()
             panels, uni, bench = demo.build_demo()
             entry.update(mode="demo", panels=panels, panels_all=panels,
                          panels_pit=panels,
@@ -277,6 +326,7 @@ def activate_universe(universe_id: str) -> dict:
     with _lock:
         for uid in [u for u in _state if u != universe_id]:
             del _state[uid]
+        memo.clear()            # it holds references to the dropped panels
     return _load_state(universe_id)
 
 
@@ -1606,6 +1656,9 @@ if _APP_DIR.exists():
 # panels a second time.
 if __name__ == "__main__":
     import uvicorn
+    storage.trim_log(config.DATA_DIR / "logs" / "webapp.log")
     port = _resolve_port()
     print(f"NSE screener dashboard: http://127.0.0.1:{port}/app/")
-    uvicorn.run("screener.webapp:app", host="127.0.0.1", port=port)
+    # no per-request access log: it grew the service log by every page
+    # view; errors and tracebacks are still logged
+    uvicorn.run("screener.webapp:app", host="127.0.0.1", port=port, access_log=False)

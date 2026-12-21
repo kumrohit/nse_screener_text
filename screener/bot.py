@@ -600,6 +600,8 @@ class Bot:
             self.update_running = False
 
     def evening_job(self, late: bool = False) -> None:
+        from . import storage
+        storage.trim_log(notify.ROOT / "data" / "logs" / "bot.log")
         s = self.settings()
         chats = notify.chat_ids(s)
         if s.get("run_update"):
@@ -771,17 +773,48 @@ class Bot:
             log.warning("setMyCommands failed: %s", exc)
         log.info("bot running; linked chats: %s", notify.chat_ids(self.settings()))
         backoff = 5
+        rejected = False
         while True:
             try:
                 self.tick()
                 self.poll_once()
                 backoff = 5
+                rejected = False
             except KeyboardInterrupt:
                 raise
             except Exception as exc:  # noqa: BLE001 — network drops, Telegram hiccups
-                log.warning("poll error: %s; retrying in %ss", exc, backoff)
+                if "Unauthorized" in str(exc) and self.reload_token():
+                    continue
+                if "Unauthorized" in str(exc):
+                    if not rejected:
+                        log.error("Telegram rejected the bot token (revoked or replaced?). "
+                                  "Run `python3.12 -m screener.cli bot-setup --new-token`; the bot "
+                                  "picks the new token up by itself within a few minutes.")
+                    rejected = True
+                    backoff = 120
+                else:
+                    log.warning("poll error: %s; retrying in %ss", exc, backoff)
                 time.sleep(backoff)
                 backoff = min(backoff * 2, 300)
+
+    def reload_token(self) -> bool:
+        """After a rejection: if .env now holds a different token (from
+        `bot-setup --new-token`), switch to it without a restart."""
+        from . import telegram_api
+        fresh = notify.bot_token(file_first=True)
+        current = getattr(self.tg, "_token", None)
+        if not fresh or fresh == current:
+            return False
+        try:
+            tg = telegram_api.Telegram(fresh)
+            tg.get_me()
+        except Exception:  # noqa: BLE001
+            return False
+        self.tg = tg
+        import os
+        os.environ["TELEGRAM_BOT_TOKEN"] = fresh
+        log.info("switched to the new bot token from .env")
+        return True
 
 
 # ------------------------------------------------------------------ helpers
@@ -829,7 +862,27 @@ def main(argv=None) -> None:
     if not notify.chat_ids(notify.load_settings()):
         log.warning("no chat linked yet: run `python -m screener.cli bot-setup` and send the "
                     "/start code to your bot")
+    from . import storage
+    storage.trim_log(notify.ROOT / "data" / "logs" / "bot.log")
     bot = Bot(telegram_api.Telegram(token))
+    # one bot per machine: two would each send the digest and alerts.
+    # A second copy (a terminal run while the service is up, say) waits
+    # here as a standby and takes over if the first one stops.
+    try:
+        with storage.file_lock("telegram-bot", wait=0):
+            _run(bot)
+    except storage.Busy as busy:
+        log.warning("%s: this copy waits as a standby and takes over if it stops "
+                    "(Ctrl-C to quit)", busy)
+        try:
+            with storage.file_lock("telegram-bot", wait=10**9):
+                log.info("the other copy stopped; this one takes over")
+                _run(bot)
+        except KeyboardInterrupt:
+            log.info("stopped")
+
+
+def _run(bot) -> None:
     try:
         bot.run_forever()
     except KeyboardInterrupt:

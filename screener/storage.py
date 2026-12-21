@@ -122,6 +122,30 @@ class Busy(RuntimeError):
     """Another process holds the lock."""
 
 
+def trim_log(path, max_bytes: int = 5_000_000, keep_bytes: int = 1_000_000) -> bool:
+    """Keep a service log from growing without limit. launchd holds the
+    log open in append mode, so it can't be rotated by renaming; instead,
+    when it's over `max_bytes`, the previous contents go to `<name>.1`
+    and the file is cut down to its last `keep_bytes`. Called at service
+    start (every restart, and the bot's daily loop)."""
+    from pathlib import Path
+    p = Path(path)
+    try:
+        if not p.exists() or p.stat().st_size <= max_bytes:
+            return False
+        data = p.read_bytes()
+        p.with_name(p.name + ".1").write_bytes(data)
+        tail = data[-keep_bytes:]
+        nl = tail.find(b"\n")
+        tail = tail[nl + 1:] if nl >= 0 else tail
+        with open(p, "r+b") as f:
+            f.truncate(0)
+            f.write(tail)
+        return True
+    except OSError:
+        return False
+
+
 @contextlib.contextmanager
 def file_lock(name: str, wait: float = 0.0, lock_dir=None) -> Iterator[None]:
     """Exclusive advisory lock on data/.locks/<name>.lock, held for the

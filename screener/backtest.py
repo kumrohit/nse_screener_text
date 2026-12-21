@@ -53,13 +53,14 @@ not silently swept under a "close enough").
 from __future__ import annotations
 
 import copy as _copy
+import json as _json
 import random
 import time
 
 import numpy as np
 import pandas as pd
 
-from . import config, cross_section as cs_mod, dsl, evaluator
+from . import config, cross_section as cs_mod, dsl, evaluator, memo
 
 SURVIVORSHIP_NOTE = (
     "Survivorship caveat: this backtest runs over the CURRENT Nifty 500 "
@@ -523,10 +524,10 @@ def _condition_series(panel, c, *, symbol, sector_by_symbol,
                       breadth_df=None) -> pd.Series:
     ctype = c["type"]
     if c.get("timeframe") == "weekly":
-        if "panel" not in weekly_cache:
+        if "weekly" not in weekly_cache:
             from . import indicators
-            weekly_cache["panel"] = indicators.compute_weekly_panel(panel)
-        wp = weekly_cache["panel"]
+            weekly_cache["weekly"] = indicators.compute_weekly_panel(panel)
+        wp = weekly_cache["weekly"]
         wseries = _weekly_condition_series(wp, c)
         return _asof_map(panel.index, wp.index, wseries.to_numpy())
     if ctype == "rel_strength":
@@ -547,19 +548,40 @@ def _condition_series(panel, c, *, symbol, sector_by_symbol,
     return _CHEAP_DISPATCH[ctype](panel, c)
 
 
+# Condition types whose series depend on the symbol's own panel only
+# (and the stride), so one series serves every backtest and every
+# sensitivity variant that repeats the condition unchanged.
+_PANEL_PURE: set | None = None
+
+
+def _panel_pure(c: dict) -> bool:
+    global _PANEL_PURE
+    if _PANEL_PURE is None:
+        _PANEL_PURE = set(_CHEAP_DISPATCH) | set(_SR_TYPES) | set(EXPENSIVE_SYMBOL_TYPES)
+    return c.get("timeframe") == "weekly" or c["type"] in _PANEL_PURE
+
+
 def _symbol_signal(panel, screen, *, symbol, sector_by_symbol,
                   cap_tier_by_symbol=None, benchmark,
                   stride, dates_grid, cs_grid, breadth_df=None) -> pd.Series:
-    weekly_cache: dict = {}
-    series_list = [
-        _condition_series(panel, c, symbol=symbol,
-                          sector_by_symbol=sector_by_symbol,
-                          cap_tier_by_symbol=cap_tier_by_symbol,
-                          benchmark=benchmark, weekly_cache=weekly_cache,
-                          stride=stride, dates_grid=dates_grid,
-                          cs_grid=cs_grid, breadth_df=breadth_df)
-        for c in screen["conditions"]
-    ]
+    # the per-panel memo doubles as the weekly / support-resistance cache,
+    # so those survive across backtests instead of one call
+    weekly_cache = memo.slot(panel)
+
+    def series(c):
+        def compute():
+            return _condition_series(panel, c, symbol=symbol,
+                                     sector_by_symbol=sector_by_symbol,
+                                     cap_tier_by_symbol=cap_tier_by_symbol,
+                                     benchmark=benchmark, weekly_cache=weekly_cache,
+                                     stride=stride, dates_grid=dates_grid,
+                                     cs_grid=cs_grid, breadth_df=breadth_df)
+        if not _panel_pure(c):
+            return compute()
+        key = ("cond", _json.dumps(c, sort_keys=True, default=str), int(stride))
+        return memo.get(panel, key, compute)
+
+    series_list = [series(c) for c in screen["conditions"]]
     combined = series_list[0]
     op = (lambda a, b: a & b) if screen.get("logic", "AND") == "AND" \
         else (lambda a, b: a | b)
@@ -583,6 +605,12 @@ _DAILY_BASELINE_CACHE: dict[tuple, pd.Series] = {}
 
 
 def fwd_return_series(panel: pd.DataFrame, h: int) -> pd.Series:
+    """Next-open-entry forward return over `h` bars. Memoized per panel
+    (read-only: shared with every later caller)."""
+    return memo.get(panel, ("fwd", int(h)), lambda: _fwd_return_series(panel, h))
+
+
+def _fwd_return_series(panel: pd.DataFrame, h: int) -> pd.Series:
     entry = panel["open"].shift(-1)
     exit_ = panel["close"].shift(-h)
     with np.errstate(invalid="ignore", divide="ignore"):
@@ -595,7 +623,13 @@ def liquidity_series(panel: pd.DataFrame, min_turnover_cr: float
                       ) -> pd.Series:
     """Eligibility per date: liquid enough AND an index member that day
     (`in_index`, point-in-time membership) — the one gate signals and
-    baselines share, so neither sees a stock outside the index."""
+    baselines share, so neither sees a stock outside the index.
+    Memoized per panel (read-only)."""
+    return memo.get(panel, ("liq", float(min_turnover_cr or 0)),
+                    lambda: _liquidity_series(panel, min_turnover_cr))
+
+
+def _liquidity_series(panel: pd.DataFrame, min_turnover_cr: float) -> pd.Series:
     member = (panel["in_index"].astype(bool) if "in_index" in panel.columns
               else pd.Series(True, index=panel.index))
     if not min_turnover_cr:

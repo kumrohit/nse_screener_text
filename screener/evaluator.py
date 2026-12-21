@@ -9,6 +9,8 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
+from . import memo
+
 
 # ------------------------------------------------------------ helpers
 def _val(panel: pd.DataFrame, field, i: int):
@@ -451,7 +453,8 @@ def evaluate_symbol(panel: pd.DataFrame, screen: dict,
         if c.get("timeframe") == "weekly":
             nonlocal weekly
             if weekly is None:
-                weekly = indicators.compute_weekly_panel(panel)
+                weekly = memo.get(panel, "weekly",
+                                  lambda: indicators.compute_weekly_panel(panel))
             wi = _row_at(weekly, as_of)
             if wi is None:
                 return False
