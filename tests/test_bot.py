@@ -514,3 +514,15 @@ def test_shortlist_lines():
     assert notify.shortlist(None) == [] and notify.shortlist({"picks": []}) == []
     b = notify.brief(_snap(), dict(notify.DEFAULTS), None, pk)
     assert "<b>Shortlist</b>" in b
+
+
+def test_network_errors_never_carry_the_token():
+    import requests
+
+    class Boom:
+        def post(self, url, **kw):
+            raise requests.ConnectionError(f"Max retries exceeded with url: {url} (NameResolutionError)")
+    tg = telegram_api.Telegram("8738:SECRETPART", session=Boom())
+    with pytest.raises(telegram_api.TelegramError) as e:
+        tg.get_updates(None, 1)
+    assert "SECRETPART" not in str(e.value) and "<token>" in str(e.value)

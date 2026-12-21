@@ -30,15 +30,22 @@ class Telegram:
             raise TelegramError("that doesn't look like a bot token "
                                 "(BotFather gives '123456:ABC...')")
         self.base = f"{API}/bot{token}"
+        self._token = token
         self.s = session or requests.Session()
         self.timeout = timeout
 
     # ------------------------------------------------------------ core
     def call(self, method: str, data: dict | None = None, files=None,
              timeout: int | None = None) -> object:
+        import requests
         for attempt in range(4):
-            resp = self.s.post(f"{self.base}/{method}", data=data, files=files,
-                               timeout=timeout or self.timeout)
+            try:
+                resp = self.s.post(f"{self.base}/{method}", data=data, files=files,
+                                   timeout=timeout or self.timeout)
+            except requests.RequestException as exc:
+                # requests puts the full URL, token included, in its messages:
+                # never let that reach a log
+                raise TelegramError(f"{method}: {self.redact(str(exc))}") from None
             try:
                 body = resp.json()
             except ValueError:
@@ -51,6 +58,9 @@ class Telegram:
                 continue
             raise TelegramError(f"{method}: {body.get('description', resp.status_code)}")
         raise TelegramError(f"{method}: rate limited")
+
+    def redact(self, text: str) -> str:
+        return text.replace(self._token, "<token>") if self._token else text
 
     def get_me(self) -> dict:
         return self.call("getMe")
